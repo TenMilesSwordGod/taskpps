@@ -11,6 +11,9 @@ dependencies = [
     "uvicorn[standard]",
     "gunicorn",
     "sqlmodel>=0.0.22",
+    # 部署脚本用 pip 安装且不读取 uv.lock；SQLAlchemy 2.1 起 greenlet 不再默认安装，
+    # 这里显式声明 asyncio extra，避免新环境导入 taskpps.db.engine 时报缺 greenlet。
+    "sqlalchemy[asyncio]",
     "aiosqlite",
     "pydantic>=2.0",
     "paramiko",
