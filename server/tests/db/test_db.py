@@ -376,6 +376,94 @@ class TestRunRepository:
             assert runs[0].pipeline_file == "proj1/deploy.yaml"
 
     @pytest.mark.asyncio
+    async def test_list_runs_offset_pagination(self, db_engine, clean_db):
+        """offset/limit 分页结果应按创建时间倒序且页间不重复。"""
+        from datetime import datetime, timedelta
+
+        async with get_session_factory()() as session:
+            repo = RunRepository(session)
+            base = datetime(2026, 1, 1, 0, 0, 0)
+            for i in range(5):
+                run = await repo.create_run(f"pipe-{i}")
+                # 固定创建时间，避免测试受当前时钟精度影响
+                run.created_at = base + timedelta(minutes=i)
+                await session.commit()
+
+            first = await repo.list_runs(limit=2, offset=0)
+            second = await repo.list_runs(limit=2, offset=2)
+            third = await repo.list_runs(limit=2, offset=4)
+
+            assert [r.pipeline_name for r in first] == ["pipe-4", "pipe-3"]
+            assert [r.pipeline_name for r in second] == ["pipe-2", "pipe-1"]
+            assert [r.pipeline_name for r in third] == ["pipe-0"]
+            assert await repo.count_runs() == 5
+
+    @pytest.mark.asyncio
+    async def test_list_runs_search(self, db_engine, clean_db):
+        """关键字应匹配运行名、流水线名、运行 ID 以及项目名（不区分大小写）。"""
+        async with get_session_factory()() as session:
+            proj_repo = ProjectRepository(session)
+            repo = RunRepository(session)
+            project = await proj_repo.create_project("/opt/qa-project", name="QA Project")
+            nightly = await repo.create_run("deploy", display_name="nightly deploy")
+            await repo.create_run("build", display_name="unit tests", project_id=project.id)
+
+            hits = await repo.list_runs(search="NIGHTLY")
+            assert [r.id for r in hits] == [nightly.id]
+
+            project_hits = await repo.list_runs(search="qa project")
+            assert len(project_hits) == 1
+            assert project_hits[0].pipeline_name == "build"
+
+            id_hits = await repo.list_runs(search=nightly.id[:6])
+            assert len(id_hits) == 1
+            assert id_hits[0].id == nightly.id
+
+            assert await repo.count_runs(search="build") == 1
+
+    @pytest.mark.asyncio
+    async def test_list_runs_created_at_range(self, db_engine, clean_db):
+        """创建时间范围筛选应兼容带时区的入参，并同时作用于总数统计。"""
+        from datetime import datetime, timedelta, timezone
+
+        async with get_session_factory()() as session:
+            repo = RunRepository(session)
+            base = datetime(2026, 1, 1, 8, 0, 0)
+            for i in range(3):
+                run = await repo.create_run(f"pipe-{i}")
+                run.created_at = base + timedelta(days=i)
+                await session.commit()
+
+            after = await repo.list_runs(created_after=datetime(2026, 1, 2, 0, 0, tzinfo=timezone.utc))
+            before = await repo.list_runs(created_before=datetime(2026, 1, 2, 23, 59, tzinfo=timezone.utc))
+            both = await repo.list_runs(
+                created_after=datetime(2026, 1, 2, 0, 0, tzinfo=timezone.utc),
+                created_before=datetime(2026, 1, 2, 23, 59, tzinfo=timezone.utc),
+            )
+
+            assert {r.pipeline_name for r in after} == {"pipe-1", "pipe-2"}
+            assert {r.pipeline_name for r in before} == {"pipe-0", "pipe-1"}
+            assert [r.pipeline_name for r in both] == ["pipe-1"]
+            assert (
+                await repo.count_runs(created_after=datetime(2026, 1, 2, 0, 0, tzinfo=timezone.utc))
+            ) == 2
+
+    @pytest.mark.asyncio
+    async def test_list_distinct_project_pipelines(self, db_engine, clean_db):
+        """筛选选项应返回历史运行中出现过的 (project_id, pipeline_name) 去重组合。"""
+        async with get_session_factory()() as session:
+            proj_repo = ProjectRepository(session)
+            repo = RunRepository(session)
+            project = await proj_repo.create_project("/opt/p", name="P")
+            await repo.create_run("beta", project_id=project.id)
+            await repo.create_run("alpha", project_id=project.id)
+            await repo.create_run("alpha", project_id=project.id)
+            await repo.create_run("legacy")
+
+            pairs = await repo.list_distinct_project_pipelines()
+            assert set(pairs) == {(project.id, "beta"), (project.id, "alpha"), (None, "legacy")}
+
+    @pytest.mark.asyncio
     @pytest.mark.zentao("TC-S0773", domain="server/db", priority="P1")
     async def test_list_runs_same_name_different_file(self, db_engine, clean_db):
         async with get_session_factory()() as session:
@@ -742,4 +830,3 @@ class TestTaskRunRepositoryMore:
                 run.id, TaskStatus.FAILED, finished_at=datetime.now(timezone.utc)
             )
             assert count == 0
-

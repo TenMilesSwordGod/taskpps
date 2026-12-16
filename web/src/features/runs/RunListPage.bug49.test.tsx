@@ -55,9 +55,11 @@ const mockMutateAsync = vi.fn()
 const mockUseDeleteRun = vi.fn()
 const mockUseCleanRuns = vi.fn()
 const mockUseRunStats = vi.fn()
+const mockUseRunFilterOptions = vi.fn()
 
 vi.mock('@/api/runs', () => ({
-  useRuns: () => mockUseRuns(),
+  useRuns: (params?: unknown) => mockUseRuns(params),
+  useRunFilterOptions: () => mockUseRunFilterOptions(),
   useDeleteRun: () => mockUseDeleteRun(),
   useCleanRuns: () => mockUseCleanRuns(),
   useRunStats: () => mockUseRunStats(),
@@ -88,6 +90,8 @@ describe('Bug #49', () => {
     mockUseDeleteRun.mockReset()
     mockUseCleanRuns.mockReset()
     mockUseRunStats.mockReset()
+    mockUseRunFilterOptions.mockReset()
+    mockUseRunFilterOptions.mockReturnValue({ data: { projects: [] } })
     mockUseDeleteRun.mockReturnValue({ mutateAsync: vi.fn(), isPending: false })
     mockUseCleanRuns.mockReturnValue({ mutateAsync: vi.fn(), isPending: false })
     mockUseRunStats.mockReturnValue({ data: { total: 0, pending: 0, running: 0, success: 0, failed: 0, cancelled: 0, partial: 0 } })

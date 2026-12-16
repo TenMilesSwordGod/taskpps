@@ -31,9 +31,11 @@ const mockMutateAsync = vi.fn()
 const mockUseDeleteRun = vi.fn()
 const mockUseCleanRuns = vi.fn()
 const mockUseRunStats = vi.fn()
+const mockUseRunFilterOptions = vi.fn()
 
 vi.mock('@/api/runs', () => ({
-  useRuns: () => mockUseRuns(),
+  useRuns: (params?: unknown) => mockUseRuns(params),
+  useRunFilterOptions: () => mockUseRunFilterOptions(),
   useDeleteRun: () => mockUseDeleteRun(),
   useCleanRuns: () => mockUseCleanRuns(),
   useRunStats: () => mockUseRunStats(),
@@ -64,11 +66,17 @@ describe('RunListPage pagination', () => {
     mockUseDeleteRun.mockReset()
     mockUseCleanRuns.mockReset()
     mockUseRunStats.mockReset()
+    mockUseRunFilterOptions.mockReset()
+    mockUseRunFilterOptions.mockReturnValue({ data: { projects: [] } })
   })
 
-  it('可以切换到第 2 页', async () => {
+  it('可以切换到第 2 页并请求对应 offset', async () => {
     const items = Array.from({ length: 30 }, (_, i) => makeRun(i + 1))
-    mockUseRuns.mockReturnValue({ data: { items, total: 30 } })
+    mockUseRuns.mockImplementation((params?: { offset?: number; limit?: number }) => {
+      const offset = params?.offset ?? 0
+      const limit = params?.limit ?? 50
+      return { data: { items: items.slice(offset, offset + limit), total: items.length } }
+    })
     mockUseRunStats.mockReturnValue({ data: {} })
     mockUseDeleteRun.mockReturnValue({ mutateAsync: mockMutateAsync })
     mockUseCleanRuns.mockReturnValue({ mutateAsync: mockMutateAsync, isPending: false })
@@ -86,5 +94,58 @@ describe('RunListPage pagination', () => {
 
     await waitFor(() => expect(screen.getByText('run-13')).toBeTruthy())
     expect(screen.queryByText('run-1')).toBeNull()
+    await waitFor(() =>
+      expect(mockUseRuns).toHaveBeenCalledWith(expect.objectContaining({ offset: 12, limit: 12 })),
+    )
+  })
+
+  it('显示服务端总数并可翻到 50 条之后的最后一页', async () => {
+    const items = Array.from({ length: 70 }, (_, i) => makeRun(i + 1))
+    mockUseRuns.mockImplementation((params?: { offset?: number; limit?: number }) => {
+      const offset = params?.offset ?? 0
+      const limit = params?.limit ?? 50
+      return { data: { items: items.slice(offset, offset + limit), total: items.length } }
+    })
+    mockUseRunStats.mockReturnValue({ data: {} })
+    mockUseDeleteRun.mockReturnValue({ mutateAsync: mockMutateAsync })
+    mockUseCleanRuns.mockReturnValue({ mutateAsync: mockMutateAsync, isPending: false })
+
+    render(<RunListPage />, { wrapper: Wrapper })
+
+    await waitFor(() => expect(screen.getByText('run-1')).toBeTruthy())
+    expect(screen.getByText('共 70 条')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByTitle('6'))
+
+    await waitFor(() => expect(screen.getByText('run-70')).toBeInTheDocument())
+    expect(mockUseRuns).toHaveBeenCalledWith(expect.objectContaining({ offset: 60, limit: 12 }))
+  })
+
+  it('筛选条件变化时回到第 1 页并传递服务端筛选参数', async () => {
+    const items = Array.from({ length: 30 }, (_, i) => makeRun(i + 1))
+    mockUseRuns.mockImplementation((params?: { offset?: number; limit?: number; status?: string }) => {
+      const offset = params?.offset ?? 0
+      const limit = params?.limit ?? 50
+      const filtered = params?.status ? items.filter((r) => r.status === params.status) : items
+      return { data: { items: filtered.slice(offset, offset + limit), total: filtered.length } }
+    })
+    mockUseRunStats.mockReturnValue({ data: {} })
+    mockUseDeleteRun.mockReturnValue({ mutateAsync: mockMutateAsync })
+    mockUseCleanRuns.mockReturnValue({ mutateAsync: mockMutateAsync, isPending: false })
+
+    render(<RunListPage />, { wrapper: Wrapper })
+
+    await waitFor(() => expect(screen.getByText('run-1')).toBeTruthy())
+    fireEvent.click(screen.getByTitle('2'))
+    await waitFor(() =>
+      expect(mockUseRuns).toHaveBeenCalledWith(expect.objectContaining({ offset: 12 })),
+    )
+
+    fireEvent.click(screen.getByText('失败', { selector: '.ant-segmented-item-label' }))
+    await waitFor(() =>
+      expect(mockUseRuns).toHaveBeenLastCalledWith(
+        expect.objectContaining({ status: 'failed', offset: 0 }),
+      ),
+    )
   })
 })

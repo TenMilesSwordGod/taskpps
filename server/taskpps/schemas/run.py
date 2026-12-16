@@ -102,6 +102,20 @@ class RunListResponse(BaseModel):
     total: int
 
 
+class RunFilterProject(BaseModel):
+    """运行历史筛选下拉中的项目节点。"""
+
+    project_id: str | None = None
+    project_name: str | None = None
+    pipelines: list[str] = []
+
+
+class RunFilterOptionsResponse(BaseModel):
+    """运行历史筛选选项响应：只包含历史运行实际出现过的项目与流水线。"""
+
+    projects: list[RunFilterProject]
+
+
 class CleanRequest(BaseModel):
     older_than: int | None = None
     keep: int | None = None

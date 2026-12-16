@@ -32,9 +32,11 @@ const mockMutateAsync = vi.fn()
 const mockUseDeleteRun = vi.fn()
 const mockUseCleanRuns = vi.fn()
 const mockUseRunStats = vi.fn()
+const mockUseRunFilterOptions = vi.fn()
 
 vi.mock('@/api/runs', () => ({
   useRuns: (params?: unknown) => mockUseRuns(params),
+  useRunFilterOptions: () => mockUseRunFilterOptions(),
   useDeleteRun: () => mockUseDeleteRun(),
   useCleanRuns: () => mockUseCleanRuns(),
   useRunStats: () => mockUseRunStats(),
@@ -80,6 +82,8 @@ describe('<RunListPage /> Issue #55 - 删除弹窗自动关闭', () => {
     mockUseCleanRuns.mockReset()
     mockMutateAsync.mockReset()
     mockUseRunStats.mockReset()
+    mockUseRunFilterOptions.mockReset()
+    mockUseRunFilterOptions.mockReturnValue({ data: { projects: [] } })
     mockUseCleanRuns.mockReturnValue({ mutateAsync: vi.fn(), isPending: false })
     mockUseRunStats.mockReturnValue({ data: { total: 0, pending: 0, running: 0, success: 0, failed: 0, cancelled: 0, partial: 0 } })
   })
@@ -161,6 +165,8 @@ describe('<RunListPage /> Issue #95 - 自定义分页条数', () => {
     mockUseCleanRuns.mockReset()
     mockMutateAsync.mockReset()
     mockUseRunStats.mockReset()
+    mockUseRunFilterOptions.mockReset()
+    mockUseRunFilterOptions.mockReturnValue({ data: { projects: [] } })
     mockUseDeleteRun.mockReturnValue({ mutateAsync: vi.fn(), isPending: false })
     mockUseCleanRuns.mockReturnValue({ mutateAsync: vi.fn(), isPending: false })
     mockUseRunStats.mockReturnValue({ data: { total: 0, pending: 0, running: 0, success: 0, failed: 0, cancelled: 0, partial: 0 } })
@@ -168,7 +174,7 @@ describe('<RunListPage /> Issue #95 - 自定义分页条数', () => {
 
   it('默认分页条数应为 12', async () => {
     mockUseRuns.mockReturnValue({
-      data: { items: [makeRun({ id: 'r1' })] },
+      data: { items: [makeRun({ id: 'r1' })], total: 1 },
       isLoading: false,
     })
     render(<RunListPage />, { wrapper: Wrapper })
@@ -185,7 +191,7 @@ describe('<RunListPage /> Issue #95 - 自定义分页条数', () => {
   it('应支持切换分页条数', async () => {
     const items = Array.from({ length: 30 }, (_, i) => makeRun({ id: `r${i}`, pipeline_name: `Pipe${i}` }))
     mockUseRuns.mockReturnValue({
-      data: { items },
+      data: { items, total: items.length },
       isLoading: false,
     })
     render(<RunListPage />, { wrapper: Wrapper })
@@ -204,6 +210,8 @@ describe('<RunListPage /> UI 优化 - 统计与过滤', () => {
     mockUseCleanRuns.mockReset()
     mockMutateAsync.mockReset()
     mockUseRunStats.mockReset()
+    mockUseRunFilterOptions.mockReset()
+    mockUseRunFilterOptions.mockReturnValue({ data: { projects: [] } })
     mockUseDeleteRun.mockReturnValue({ mutateAsync: vi.fn(), isPending: false })
     mockUseCleanRuns.mockReturnValue({ mutateAsync: vi.fn(), isPending: false })
     mockUseRunStats.mockReturnValue({ data: { total: 0, pending: 0, running: 0, success: 0, failed: 0, cancelled: 0, partial: 0 } })
@@ -231,14 +239,13 @@ describe('<RunListPage /> UI 优化 - 统计与过滤', () => {
   })
 
   it('Segmented 状态过滤：选择"失败"仅展示失败记录', async () => {
-    mockUseRuns.mockReturnValue({
-      data: {
-        items: [
-          makeRun({ id: 'ok-1', pipeline_name: 'SuccessPipeline', status: 'success' }),
-          makeRun({ id: 'fail-1', pipeline_name: 'FailPipeline', status: 'failed' }),
-        ],
-      },
-      isLoading: false,
+    const allRuns = [
+      makeRun({ id: 'ok-1', pipeline_name: 'SuccessPipeline', status: 'success' }),
+      makeRun({ id: 'fail-1', pipeline_name: 'FailPipeline', status: 'failed' }),
+    ]
+    mockUseRuns.mockImplementation((params?: { status?: string }) => {
+      const items = params?.status ? allRuns.filter((r) => r.status === params.status) : allRuns
+      return { data: { items, total: items.length }, isLoading: false }
     })
     render(<RunListPage />, { wrapper: Wrapper })
     await waitFor(() => expect(screen.getByText('运行历史')).toBeInTheDocument())
@@ -248,25 +255,30 @@ describe('<RunListPage /> UI 优化 - 统计与过滤', () => {
     // 点击"失败"
     fireEvent.click(screen.getByText('失败', { selector: '.ant-segmented-item-label' }))
     await waitFor(() => {
+      expect(mockUseRuns).toHaveBeenLastCalledWith(
+        expect.objectContaining({ status: 'failed', offset: 0 }),
+      )
       expect(screen.queryByText('SuccessPipeline')).not.toBeInTheDocument()
       expect(screen.getByText('FailPipeline')).toBeInTheDocument()
     })
   })
 
   it('Segmented 状态过滤：选择"成功"仅展示成功记录', async () => {
-    mockUseRuns.mockReturnValue({
-      data: {
-        items: [
-          makeRun({ id: 'ok-2', pipeline_name: 'OkPipe', status: 'success' }),
-          makeRun({ id: 'run-2', pipeline_name: 'RunPipe', status: 'running' }),
-        ],
-      },
-      isLoading: false,
+    const allRuns = [
+      makeRun({ id: 'ok-2', pipeline_name: 'OkPipe', status: 'success' }),
+      makeRun({ id: 'run-2', pipeline_name: 'RunPipe', status: 'running' }),
+    ]
+    mockUseRuns.mockImplementation((params?: { status?: string }) => {
+      const items = params?.status ? allRuns.filter((r) => r.status === params.status) : allRuns
+      return { data: { items, total: items.length }, isLoading: false }
     })
     render(<RunListPage />, { wrapper: Wrapper })
     await waitFor(() => expect(screen.getByText('运行历史')).toBeInTheDocument())
     fireEvent.click(screen.getByText('成功', { selector: '.ant-segmented-item-label' }))
     await waitFor(() => {
+      expect(mockUseRuns).toHaveBeenLastCalledWith(
+        expect.objectContaining({ status: 'success', offset: 0 }),
+      )
       expect(screen.getByText('OkPipe')).toBeInTheDocument()
       expect(screen.queryByText('RunPipe')).not.toBeInTheDocument()
     })

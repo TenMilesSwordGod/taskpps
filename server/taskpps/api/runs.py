@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import datetime
 from pathlib import Path
 
 import yaml
@@ -29,6 +30,7 @@ from taskpps.schemas.run import (
     RetryCommandResponse,
     RetryRequest,
     RetryVersionsResponse,
+    RunFilterOptionsResponse,
     RunListResponse,
     RunResponse,
     RunStatsResponse,
@@ -154,14 +156,34 @@ async def get_run_stats(
     return await _pipeline_service.get_run_stats(pipeline=pipeline, project_id=project_id)
 
 
+@router.get("/filter-options", response_model=RunFilterOptionsResponse)
+async def get_run_filter_options():
+    """返回运行历史筛选下拉需要的项目/流水线选项。"""
+    # 必须声明在 /{run_id} 之前，否则会被动态路由当作 run_id 捕获
+    return await _pipeline_service.get_run_filter_options()
+
+
 @router.get("/", response_model=RunListResponse)
 async def list_runs(
     pipeline: str | None = Query(None),
     status: str | None = Query(None),
     project_id: str | None = Query(None),
     limit: int = Query(50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    search: str | None = Query(None),
+    created_after: datetime | None = Query(None),
+    created_before: datetime | None = Query(None),
 ):
-    runs_data = await _pipeline_service.list_runs(pipeline=pipeline, status=status, project_id=project_id, limit=limit)
+    runs_data = await _pipeline_service.list_runs(
+        pipeline=pipeline,
+        status=status,
+        project_id=project_id,
+        limit=limit,
+        offset=offset,
+        search=search,
+        created_after=created_after,
+        created_before=created_before,
+    )
     return runs_data
 
 

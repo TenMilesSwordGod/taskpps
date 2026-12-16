@@ -3,7 +3,7 @@ import logging
 from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from taskpps.models.artifact import Artifact
@@ -13,6 +13,63 @@ from taskpps.models.run import PipelineRun, RunStatus, TaskRetryRecord, TaskRun,
 from taskpps.models.trigger import Trigger
 
 logger = logging.getLogger("taskpps.db.repository")
+
+
+def _to_naive_utc(value: datetime) -> datetime:
+    """将带时区时间统一转换为无时区 UTC，供 SQLite 中无时区时间列比较。"""
+    # 为什么这么写：数据库里的 created_at 以无时区 UTC 存储（参见 delete_runs_older_than 的
+    # cutoff 处理），直接拿带时区对象比较会因 SQLite 驱动格式化差异导致边界判断错误。
+    if value.tzinfo is None:
+        return value
+    return value.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def _build_run_filter_conditions(
+    *,
+    pipeline: str | None = None,
+    status: str | None = None,
+    pipeline_id: str | None = None,
+    project_id: str | None = None,
+    pipeline_file: str | None = None,
+    definition_id: str | None = None,
+    search: str | None = None,
+    created_after: datetime | None = None,
+    created_before: datetime | None = None,
+) -> list:
+    """构建运行列表与总数统计共用的筛选条件，避免两处逻辑漂移。"""
+    conditions = []
+    if pipeline:
+        conditions.append(PipelineRun.pipeline_name == pipeline)
+    if pipeline_id:
+        conditions.append(PipelineRun.pipeline_id == pipeline_id)
+    if pipeline_file:
+        conditions.append(PipelineRun.pipeline_file == pipeline_file)
+    if status:
+        conditions.append(PipelineRun.status == status)
+    if project_id:
+        conditions.append(PipelineRun.project_id == project_id)
+    if definition_id:
+        conditions.append(PipelineRun.definition_id == definition_id)
+    if search and search.strip():
+        pattern = f"%{search.strip()}%"
+        # 项目名不在 runs 表内，用子查询匹配，保证关键字搜索覆盖与页面展示一致的字段
+        matched_project_ids = select(Project.id).where(
+            or_(Project.name.ilike(pattern), Project.workdir.ilike(pattern))
+        )
+        conditions.append(
+            or_(
+                PipelineRun.display_name.ilike(pattern),
+                PipelineRun.id.ilike(pattern),
+                PipelineRun.pipeline_name.ilike(pattern),
+                PipelineRun.project_id.ilike(pattern),
+                PipelineRun.project_id.in_(matched_project_ids),
+            )
+        )
+    if created_after is not None:
+        conditions.append(PipelineRun.created_at >= _to_naive_utc(created_after))
+    if created_before is not None:
+        conditions.append(PipelineRun.created_at <= _to_naive_utc(created_before))
+    return conditions
 
 
 class RunRepository:
@@ -88,20 +145,22 @@ class RunRepository:
         project_id: str | None = None,
         pipeline_file: str | None = None,
         definition_id: str | None = None,
+        search: str | None = None,
+        created_after: datetime | None = None,
+        created_before: datetime | None = None,
     ) -> int:
-        stmt = select(func.count(PipelineRun.id))
-        if pipeline:
-            stmt = stmt.where(PipelineRun.pipeline_name == pipeline)
-        if pipeline_id:
-            stmt = stmt.where(PipelineRun.pipeline_id == pipeline_id)
-        if pipeline_file:
-            stmt = stmt.where(PipelineRun.pipeline_file == pipeline_file)
-        if status:
-            stmt = stmt.where(PipelineRun.status == status)
-        if project_id:
-            stmt = stmt.where(PipelineRun.project_id == project_id)
-        if definition_id:
-            stmt = stmt.where(PipelineRun.definition_id == definition_id)
+        conditions = _build_run_filter_conditions(
+            pipeline=pipeline,
+            status=status,
+            pipeline_id=pipeline_id,
+            project_id=project_id,
+            pipeline_file=pipeline_file,
+            definition_id=definition_id,
+            search=search,
+            created_after=created_after,
+            created_before=created_before,
+        )
+        stmt = select(func.count(PipelineRun.id)).where(*conditions)
         result = await self.session.execute(stmt)
         return result.scalar() or 0
 
@@ -113,21 +172,35 @@ class RunRepository:
         limit: int = 50,
         pipeline_file: str | None = None,
         definition_id: str | None = None,
+        offset: int = 0,
+        search: str | None = None,
+        created_after: datetime | None = None,
+        created_before: datetime | None = None,
     ) -> Sequence[PipelineRun]:
-        stmt = select(PipelineRun).order_by(PipelineRun.created_at.desc())
-        if pipeline:
-            stmt = stmt.where(PipelineRun.pipeline_name == pipeline)
-        if pipeline_file:
-            stmt = stmt.where(PipelineRun.pipeline_file == pipeline_file)
-        if status:
-            stmt = stmt.where(PipelineRun.status == status)
-        if project_id:
-            stmt = stmt.where(PipelineRun.project_id == project_id)
-        if definition_id:
-            stmt = stmt.where(PipelineRun.definition_id == definition_id)
-        stmt = stmt.limit(limit)
+        conditions = _build_run_filter_conditions(
+            pipeline=pipeline,
+            status=status,
+            pipeline_id=None,
+            project_id=project_id,
+            pipeline_file=pipeline_file,
+            definition_id=definition_id,
+            search=search,
+            created_after=created_after,
+            created_before=created_before,
+        )
+        stmt = select(PipelineRun).where(*conditions)
+        # 追加 id 倒序作为稳定排序键，避免同一时间戳下 offset 分页出现重复或漏项
+        stmt = stmt.order_by(PipelineRun.created_at.desc(), PipelineRun.id.desc())
+        stmt = stmt.offset(offset).limit(limit)
         result = await self.session.execute(stmt)
         return result.scalars().all()
+
+    async def list_distinct_project_pipelines(self) -> list[tuple[str | None, str]]:
+        """查询历史运行中出现过的去重 (project_id, pipeline_name) 组合。"""
+        # 为什么单独查询：运行历史改为服务端分页后，前端不能再从当前页数据推导筛选下拉选项
+        stmt = select(PipelineRun.project_id, PipelineRun.pipeline_name).distinct()
+        result = await self.session.execute(stmt)
+        return [(row[0], row[1]) for row in result.all()]
 
     async def list_runs_by_statuses(self, statuses: list[RunStatus]) -> Sequence[PipelineRun]:
         """按状态列表查询 runs（用于恢复停滞运行）。"""

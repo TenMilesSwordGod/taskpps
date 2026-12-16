@@ -10,7 +10,7 @@
  * v2 (2026-09, issue #215/#218/#219): 缺陷已修复，用例已转为常规断言。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
@@ -43,9 +43,11 @@ const mockRefetch = vi.fn()
 const mockUseRunStats = vi.fn()
 const mockCleanRuns = vi.fn()
 const mockDeleteRun = vi.fn()
+const mockUseRunFilterOptions = vi.fn()
 
 vi.mock('@/api/runs', () => ({
-  useRuns: () => mockUseRuns(),
+  useRuns: (params?: unknown) => mockUseRuns(params),
+  useRunFilterOptions: () => mockUseRunFilterOptions(),
   useRunStats: () => mockUseRunStats(),
   useCleanRuns: () => mockCleanRuns(),
   useDeleteRun: () => mockDeleteRun(),
@@ -80,6 +82,8 @@ beforeEach(() => {
   mockUseRunStats.mockReset()
   mockCleanRuns.mockReset()
   mockDeleteRun.mockReset()
+  mockUseRunFilterOptions.mockReset()
+  mockUseRunFilterOptions.mockReturnValue({ data: { projects: [] } })
   mockUseRunStats.mockReturnValue({ data: { total: 0, pending: 0, running: 0, success: 0, failed: 0, cancelled: 0, partial: 0 } })
   mockCleanRuns.mockReturnValue({ mutateAsync: vi.fn(), isPending: false })
   mockDeleteRun.mockReturnValue({ mutateAsync: vi.fn(), isPending: false })
@@ -113,17 +117,27 @@ describe('<RunListPage /> UX-空态', () => {
   })
 
   it('UX-筛选无结果时展示「无匹配运行」并提供清除筛选入口', async () => {
-    mockUseRuns.mockReturnValue({
-      data: { items: [makeRun({ display_name: 'deploy-run' })] },
-      isLoading: false,
-      isFetching: false,
-      refetch: mockRefetch,
+    const runs = [makeRun({ display_name: 'deploy-run' })]
+    mockUseRuns.mockImplementation((params?: { search?: string }) => {
+      const kw = (params?.search ?? '').toLowerCase()
+      const items = kw ? runs.filter((r) => r.display_name.toLowerCase().includes(kw)) : runs
+      return {
+        data: { items, total: items.length },
+        isLoading: false,
+        isFetching: false,
+        refetch: mockRefetch,
+      }
     })
     render(<RunListPage />, { wrapper: Wrapper })
 
     await userEvent.type(screen.getByPlaceholderText('搜索运行名称 / UUID / 项目 / 流水线'), '不存在的关键字')
-    expect(await screen.findByText(/无匹配运行|无匹配记录/)).toBeInTheDocument()
+    expect(await screen.findByText(/无匹配运行|无匹配记录/, {}, { timeout: 2000 })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /清除筛选|清除搜索|重置/ })).toBeInTheDocument()
+    await waitFor(() =>
+      expect(mockUseRuns).toHaveBeenLastCalledWith(
+        expect.objectContaining({ search: '不存在的关键字', offset: 0 }),
+      ),
+    )
   })
 })
 

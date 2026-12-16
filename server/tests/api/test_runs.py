@@ -218,6 +218,111 @@ async def test_list_runs_limit(app, setup_project, tmp_project, db_engine):
 
 
 @pytest.mark.asyncio
+async def test_list_runs_offset_pagination(app, setup_project, db_engine):
+    """offset 分页应返回不重叠的页，并保持 total 为筛选后的全量条数。"""
+    from datetime import datetime, timedelta
+
+    from taskpps.db.engine import get_session_factory
+    from taskpps.db.repository import RunRepository
+
+    async with get_session_factory()() as session:
+        repo = RunRepository(session)
+        base = datetime(2026, 1, 1, 0, 0, 0)
+        for i in range(5):
+            run = await repo.create_run(f"pipe-{i}")
+            run.created_at = base + timedelta(minutes=i)
+            await session.commit()
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        first = await client.get("/api/runs/?limit=2&offset=0")
+        second = await client.get("/api/runs/?limit=2&offset=2")
+        last = await client.get("/api/runs/?limit=2&offset=4")
+
+        assert first.status_code == 200
+        assert second.status_code == 200
+        assert last.status_code == 200
+
+        first_data = first.json()
+        assert first_data["total"] == 5
+        assert [item["pipeline_name"] for item in first_data["items"]] == ["pipe-4", "pipe-3"]
+        assert [item["pipeline_name"] for item in second.json()["items"]] == ["pipe-2", "pipe-1"]
+        assert [item["pipeline_name"] for item in last.json()["items"]] == ["pipe-0"]
+
+
+@pytest.mark.asyncio
+async def test_list_runs_search_and_date_filters(app, setup_project, db_engine):
+    """关键字与创建时间筛选应透传到服务端，并与分页共同生效。"""
+    from datetime import datetime, timedelta, timezone
+
+    from taskpps.db.engine import get_session_factory
+    from taskpps.db.repository import ProjectRepository, RunRepository
+
+    async with get_session_factory()() as session:
+        proj_repo = ProjectRepository(session)
+        repo = RunRepository(session)
+        project = await proj_repo.create_project("/opt/qa-project", name="QA Project")
+        base = datetime(2026, 1, 1, 8, 0, 0)
+        runs = [
+            await repo.create_run("deploy", display_name="nightly deploy"),
+            await repo.create_run("build", display_name="unit tests", project_id=project.id),
+            await repo.create_run("build", display_name="release", project_id=project.id),
+        ]
+        for i, run in enumerate(runs):
+            run.created_at = base + timedelta(days=i)
+        await session.commit()
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        search_resp = await client.get("/api/runs/?search=nightly")
+        assert search_resp.status_code == 200
+        assert search_resp.json()["total"] == 1
+        assert search_resp.json()["items"][0]["pipeline_name"] == "deploy"
+
+        project_resp = await client.get("/api/runs/?search=qa%20project&limit=1")
+        assert project_resp.status_code == 200
+        assert project_resp.json()["total"] == 2
+        assert len(project_resp.json()["items"]) == 1
+
+        date_resp = await client.get(
+            "/api/runs/",
+            params={
+                "created_after": datetime(2026, 1, 2, 0, 0, tzinfo=timezone.utc).isoformat(),
+                "created_before": datetime(2026, 1, 2, 23, 59, tzinfo=timezone.utc).isoformat(),
+            },
+        )
+        assert date_resp.status_code == 200
+        assert date_resp.json()["total"] == 1
+        assert date_resp.json()["items"][0]["pipeline_name"] == "build"
+
+
+@pytest.mark.asyncio
+async def test_run_filter_options_endpoint(app, setup_project, db_engine):
+    """筛选选项接口应返回历史运行中的项目、项目名和流水线列表。"""
+    from taskpps.db.engine import get_session_factory
+    from taskpps.db.repository import ProjectRepository, RunRepository
+
+    async with get_session_factory()() as session:
+        proj_repo = ProjectRepository(session)
+        repo = RunRepository(session)
+        project = await proj_repo.create_project("/opt/qa-project", name="QA Project")
+        await repo.create_run("deploy", project_id=project.id)
+        await repo.create_run("build", project_id=project.id)
+        await repo.create_run("legacy")
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.get("/api/runs/filter-options")
+
+    assert response.status_code == 200
+    projects = response.json()["projects"]
+    by_id = {item["project_id"]: item for item in projects}
+    assert by_id[project.id]["project_name"] == "QA Project"
+    assert by_id[project.id]["pipelines"] == ["build", "deploy"]
+    assert by_id[None]["pipelines"] == ["legacy"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.zentao("TC-S0990", domain="server/api", priority="P1")
 async def test_get_run_logs(app, setup_project, tmp_project, db_engine):
     import taskpps.config as cfg
@@ -564,4 +669,3 @@ def test_resolve_snapshot_vars_resolves_params_and_task_env():
 
     # 运行参数（tasks["t1"].env）优先于 YAML 里的 task.env
     assert result["tasks"][0]["command"] == "echo 1-2"
-

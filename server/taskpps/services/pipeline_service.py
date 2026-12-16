@@ -443,11 +443,29 @@ class PipelineService:
             }
 
     async def list_runs(
-        self, pipeline: str | None = None, status: str | None = None, project_id: str | None = None, limit: int = 50
+        self,
+        pipeline: str | None = None,
+        status: str | None = None,
+        project_id: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+        search: str | None = None,
+        created_after: datetime | None = None,
+        created_before: datetime | None = None,
     ) -> dict:
+        # 服务端分页：列表查询和总数统计必须使用同一组筛选条件，否则分页器总数会失真
         async with get_session_factory()() as session:
             run_repo = RunRepository(session)
-            runs = await run_repo.list_runs(pipeline=pipeline, status=status, project_id=project_id, limit=limit)
+            runs = await run_repo.list_runs(
+                pipeline=pipeline,
+                status=status,
+                project_id=project_id,
+                limit=limit,
+                offset=offset,
+                search=search,
+                created_after=created_after,
+                created_before=created_before,
+            )
 
             # 批量获取任务状态摘要（一条聚合 SQL，避免 N+1 查询）
             run_ids = [r.id for r in runs]
@@ -501,8 +519,50 @@ class PipelineService:
                         "task_summary": task_summaries.get(run.id, {}),
                     }
                 )
-            total = await run_repo.count_runs(pipeline=pipeline, status=status, project_id=project_id)
+            total = await run_repo.count_runs(
+                pipeline=pipeline,
+                status=status,
+                project_id=project_id,
+                search=search,
+                created_after=created_after,
+                created_before=created_before,
+            )
             return {"items": items, "total": total}
+
+    async def get_run_filter_options(self) -> dict:
+        """返回历史运行中出现过的项目与流水线，供运行历史筛选下拉使用。
+
+        为什么单独提供接口：列表改为服务端分页后，前端只持有当前页数据，
+        再从列表结果推导筛选项会丢失历史项目/流水线。
+        """
+        async with get_session_factory()() as session:
+            pairs = await RunRepository(session).list_distinct_project_pipelines()
+
+        project_ids = {pid for pid, _pipeline_name in pairs}
+        project_name_map = await _batch_resolve_project_names(project_ids)
+
+        grouped: dict[str | None, set[str]] = {}
+        for project_id, pipeline_name in pairs:
+            grouped.setdefault(project_id, set())
+            if pipeline_name:
+                grouped[project_id].add(pipeline_name)
+
+        projects = [
+            {
+                "project_id": project_id,
+                "project_name": project_name_map.get(project_id),
+                "pipelines": sorted(pipeline_names),
+            }
+            for project_id, pipeline_names in grouped.items()
+        ]
+        # 默认项目（project_id 为空）排在最后，其余按展示名稳定排序
+        projects.sort(
+            key=lambda item: (
+                item["project_id"] is None,
+                (item["project_name"] or item["project_id"] or "").lower(),
+            )
+        )
+        return {"projects": projects}
 
     async def get_run_stats(self, pipeline: str | None = None, project_id: str | None = None) -> dict:
         from taskpps.models.run import RunStatus

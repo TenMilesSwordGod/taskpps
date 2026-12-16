@@ -80,6 +80,18 @@ export interface RunListResponse {
   total: number;
 }
 
+/** 运行历史筛选下拉中的项目节点 */
+export interface RunFilterProject {
+  project_id: string | null;
+  project_name: string | null;
+  pipelines: string[];
+}
+
+/** 运行历史筛选选项响应 */
+export interface RunFilterOptionsResponse {
+  projects: RunFilterProject[];
+}
+
 /** 运行状态统计响应 */
 export interface RunStatsResponse {
   total: number;

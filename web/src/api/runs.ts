@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import apiClient from './client';
 import type {
   RunListResponse,
+  RunFilterOptionsResponse,
   RunResponse,
   RunStatsResponse,
   ResultPageResponse,
@@ -19,15 +20,33 @@ export interface RunLogsResponse {
   logs: Record<string, string>;
 }
 
+/** 运行列表查询参数（服务端分页与筛选） */
+export interface RunListParams {
+  pipeline?: string;
+  status?: string;
+  project_id?: string;
+  limit?: number;
+  offset?: number;
+  search?: string;
+  created_after?: string;
+  created_before?: string;
+}
+
 /** 获取运行列表 */
-export function useRuns(params?: { pipeline?: string; status?: string; limit?: number }) {
+export function useRuns(params?: RunListParams) {
   return useQuery<RunListResponse>({
     queryKey: ['runs', params],
     queryFn: async () => {
       const cleanParams: Record<string, string | number> = {};
       if (params?.pipeline) cleanParams.pipeline = params.pipeline;
       if (params?.status) cleanParams.status = params.status;
+      if (params?.project_id) cleanParams.project_id = params.project_id;
       if (params?.limit) cleanParams.limit = params.limit;
+      // offset=0 也要显式传给后端，方便日志/调试确认分页位置
+      if (params?.offset !== undefined) cleanParams.offset = params.offset;
+      if (params?.search) cleanParams.search = params.search;
+      if (params?.created_after) cleanParams.created_after = params.created_after;
+      if (params?.created_before) cleanParams.created_before = params.created_before;
       const res = await apiClient.get('/api/runs/', { params: cleanParams });
       return res.data;
     },
@@ -36,6 +55,17 @@ export function useRuns(params?: { pipeline?: string; status?: string; limit?: n
         (r) => r.status === 'running' || r.status === 'pending',
       );
       return hasActive ? 3000 : false;
+    },
+  });
+}
+
+/** 获取运行历史筛选选项（历史运行中出现过的项目与流水线） */
+export function useRunFilterOptions() {
+  return useQuery<RunFilterOptionsResponse>({
+    queryKey: ['runFilterOptions'],
+    queryFn: async () => {
+      const res = await apiClient.get('/api/runs/filter-options');
+      return res.data;
     },
   });
 }
@@ -82,6 +112,7 @@ export function useCreateRun() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['runs'] });
+      queryClient.invalidateQueries({ queryKey: ['runStats'] });
       queryClient.invalidateQueries({ queryKey: ['pipelines'] });
     },
   });
@@ -98,6 +129,7 @@ export function useCancelRun() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['runs'] });
+      queryClient.invalidateQueries({ queryKey: ['runStats'] });
       queryClient.invalidateQueries({ queryKey: ['run'] });
     },
   });
@@ -139,6 +171,7 @@ export function useCleanRuns() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['runs'] });
+      queryClient.invalidateQueries({ queryKey: ['runStats'] });
     },
   });
 }
@@ -154,6 +187,7 @@ export function useDeleteRun() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['runs'] });
+      queryClient.invalidateQueries({ queryKey: ['runStats'] });
     },
   });
 }

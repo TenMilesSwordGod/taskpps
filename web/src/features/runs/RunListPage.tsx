@@ -5,7 +5,7 @@ import { useNavigate, Link } from 'react-router-dom';
 import { Eye, Play, Trash2, RefreshCw, History, CircleDot, Search } from 'lucide-react';
 import dayjs from 'dayjs';
 import duration from 'dayjs/plugin/duration';
-import { useRuns, useRunStats, useCleanRuns, useDeleteRun } from '@/api/runs';
+import { useRuns, useRunStats, useRunFilterOptions, useCleanRuns, useDeleteRun } from '@/api/runs';
 import StatusTag from '@/components/StatusTag';
 import PipelineProgressPopover from '@/components/PipelineProgressPopover';
 import TriggerRunModal from '@/components/TriggerRunModal';
@@ -49,18 +49,67 @@ export default function RunListPage() {
   const tableContainerRef = useRef<HTMLDivElement>(null);
   const [tableScrollY, setTableScrollY] = useState<number | undefined>(undefined);
   const [statusFilter, setStatusFilter] = useState<RunStatus | 'all'>('all');
-  const [globalSearch, setGlobalSearch] = useState('');
+  const [searchInput, setSearchInput] = useState('');
+  const [searchText, setSearchText] = useState('');
   const [treeSelectValue, setTreeSelectValue] = useState<string | undefined>(undefined);
   const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(null);
   const [triggerOpen, setTriggerOpen] = useState(false);
   const [pageSize, setPageSize] = useState(12);
+  const [currentPage, setCurrentPage] = useState(1);
   const [cleanOpen, setCleanOpen] = useState(false);
   const [cleanForm] = Form.useForm();
   const cleanRuns = useCleanRuns();
   const deleteRun = useDeleteRun();
 
-  const { data, isLoading, error, refetch, isFetching } = useRuns();
+  // 从 treeSelectValue 解析出 projectFilter 和 pipelineFilter
+  const { projectFilter, pipelineFilter } = useMemo(() => {
+    if (!treeSelectValue) return { projectFilter: null, pipelineFilter: null };
+    if (treeSelectValue.includes('::')) {
+      const [proj, pipe] = treeSelectValue.split('::');
+      return { projectFilter: proj === '__default__' ? null : proj, pipelineFilter: pipe };
+    }
+    return { projectFilter: treeSelectValue === '__default__' ? null : treeSelectValue, pipelineFilter: null };
+  }, [treeSelectValue]);
+
+  // 关键字输入做 300ms 防抖，避免每敲一个字符就发起一次服务端查询
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setSearchText(searchInput.trim());
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
+
+  // 仅当防抖后的关键字真正变化时才回到第一页（避免首屏挂载的定时器误重置页码）
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchText]);
+
+  // 服务端分页：limit/offset 与筛选条件全部下发给后端，保证跨页筛选和总数一致
+  const queryParams = useMemo(
+    () => ({
+      limit: pageSize,
+      offset: (currentPage - 1) * pageSize,
+      status: statusFilter === 'all' ? undefined : statusFilter,
+      project_id: projectFilter ?? undefined,
+      pipeline: pipelineFilter ?? undefined,
+      search: searchText || undefined,
+      created_after: dateRange ? dateRange[0].toISOString() : undefined,
+      created_before: dateRange ? dateRange[1].toISOString() : undefined,
+    }),
+    [pageSize, currentPage, statusFilter, projectFilter, pipelineFilter, searchText, dateRange],
+  );
+  const { data, isLoading, error, refetch, isFetching } = useRuns(queryParams);
   const { data: statsData } = useRunStats();
+  const { data: filterOptions } = useRunFilterOptions();
+  const items = useMemo(() => data?.items ?? [], [data?.items]);
+  const total = data?.total ?? 0;
+
+  // 删除或筛选导致总页数减少时回落到最后一页，避免停留在空页
+  useEffect(() => {
+    if (isFetching || !data) return;
+    const maxPage = Math.max(1, Math.ceil((data.total ?? 0) / pageSize));
+    if (currentPage > maxPage) setCurrentPage(maxPage);
+  }, [data, isFetching, currentPage, pageSize]);
 
   // 动态计算表格滚动高度，避免页面出现滚动条
   useEffect(() => {
@@ -77,70 +126,26 @@ export default function RunListPage() {
     return () => observer.disconnect();
   }, []);
 
-  const allItems = useMemo(() => data?.items ?? [], [data?.items]);
-
   // 统计胶囊（来自后端全量统计 API）
   const stats = useMemo(() => statsData ?? { total: 0, pending: 0, running: 0, success: 0, failed: 0, cancelled: 0, partial: 0 }, [statsData]);
 
-  // 构建项目>流水线树形数据（用于 TreeSelect）
+  // 构建项目>流水线树形数据（来自服务端历史运行聚合，不能用当前分页数据推导）
   const treeData = useMemo(() => {
-    const projectMap = new Map<string, { name: string; pipelines: Map<string, string> }>();
-    for (const r of allItems) {
-      const projKey = r.project_id || '__default__';
-      const projName = r.project_id ? (r.project_name || r.project_id) : '默认项目';
-      if (!projectMap.has(projKey)) {
-        projectMap.set(projKey, { name: projName, pipelines: new Map() });
-      }
-      if (r.pipeline_name) {
-        projectMap.get(projKey)!.pipelines.set(r.pipeline_name, r.pipeline_name);
-      }
-    }
-    return Array.from(projectMap.entries()).map(([projKey, { name, pipelines }]) => ({
-      title: name,
-      value: projKey,
-      key: projKey,
-      children: Array.from(pipelines.entries()).map(([pipeName, pipeLabel]) => ({
-        title: pipeLabel,
-        value: `${projKey}::${pipeName}`,
-        key: `${projKey}::${pipeName}`,
-      })),
-    }));
-  }, [allItems]);
-
-  // 从 treeSelectValue 解析出 projectFilter 和 pipelineFilter
-  const { projectFilter, pipelineFilter } = useMemo(() => {
-    if (!treeSelectValue) return { projectFilter: null, pipelineFilter: null };
-    if (treeSelectValue.includes('::')) {
-      const [proj, pipe] = treeSelectValue.split('::');
-      return { projectFilter: proj === '__default__' ? null : proj, pipelineFilter: pipe };
-    }
-    return { projectFilter: treeSelectValue === '__default__' ? null : treeSelectValue, pipelineFilter: null };
-  }, [treeSelectValue]);
-
-  // 前端过滤
-  const filtered = useMemo(() => {
-    const kw = globalSearch.toLowerCase();
-    return allItems.filter((run) => {
-      if (statusFilter !== 'all' && run.status !== statusFilter) return false;
-      if (projectFilter && run.project_id !== projectFilter) return false;
-      if (pipelineFilter && run.pipeline_name !== pipelineFilter) return false;
-      if (dateRange) {
-        const created = dayjs(run.created_at);
-        if (created.isBefore(dateRange[0]) || created.isAfter(dateRange[1])) return false;
-      }
-      if (kw) {
-        const searchFields = [
-          run.display_name,
-          run.id,
-          run.pipeline_name,
-          run.project_name,
-          run.project_id,
-        ].filter(Boolean);
-        if (!searchFields.some(f => f!.toLowerCase().includes(kw))) return false;
-      }
-      return true;
+    return (filterOptions?.projects ?? []).map((project) => {
+      const projKey = project.project_id || '__default__';
+      const projName = project.project_id ? (project.project_name || project.project_id) : '默认项目';
+      return {
+        title: projName,
+        value: projKey,
+        key: projKey,
+        children: project.pipelines.map((pipeName) => ({
+          title: pipeName,
+          value: `${projKey}::${pipeName}`,
+          key: `${projKey}::${pipeName}`,
+        })),
+      };
     });
-  }, [allItems, statusFilter, globalSearch, projectFilter, pipelineFilter, dateRange]);
+  }, [filterOptions]);
 
   // 打开清理弹窗时重置表单
   const handleOpenClean = useCallback(() => {
@@ -171,6 +176,24 @@ export default function RunListPage() {
     [navigate],
   );
 
+  // 服务端分页回调：只切页码时不改变页大小；切换页大小时回到第一页
+  const handlePageChange = useCallback(
+    (page: number, size: number) => {
+      if (size !== pageSize) {
+        setPageSize(size);
+        setCurrentPage(1);
+        return;
+      }
+      setCurrentPage(page);
+    },
+    [pageSize],
+  );
+
+  const handleShowSizeChange = useCallback((_current: number, size: number) => {
+    setPageSize(size);
+    setCurrentPage(1);
+  }, []);
+
   const handleDeleteConfirm = useCallback(async (id: string) => {
     try {
       await deleteRun.mutateAsync(id);
@@ -184,9 +207,11 @@ export default function RunListPage() {
   /** 清除全部筛选条件（issue #218：筛选无结果时给用户一条出路） */
   const handleClearFilters = useCallback(() => {
     setStatusFilter('all');
-    setGlobalSearch('');
+    setSearchInput('');
+    setSearchText('');
     setTreeSelectValue(undefined);
     setDateRange(null);
+    setCurrentPage(1);
   }, []);
 
   /**
@@ -214,21 +239,22 @@ export default function RunListPage() {
         />
       );
     }
-    if (allItems.length === 0) {
-      return (
-        <Empty description={<span style={{ color: '#7C7F88' }}>还没有运行记录</span>} className="my-10">
-          <AppButton variant="primary" onClick={() => setTriggerOpen(true)}>
-            触发运行
-          </AppButton>
-        </Empty>
-      );
-    }
-    const hasActiveFilter = statusFilter !== 'all' || !!globalSearch || !!treeSelectValue || !!dateRange;
-    if (hasActiveFilter) {
+    const hasActiveFilter =
+      statusFilter !== 'all' || !!searchInput || !!searchText || !!treeSelectValue || !!dateRange;
+    if (items.length === 0 && hasActiveFilter) {
       return (
         <Empty description={<span style={{ color: '#7C7F88' }}>无匹配运行</span>} className="my-10">
           <AppButton onClick={handleClearFilters}>
             清除筛选
+          </AppButton>
+        </Empty>
+      );
+    }
+    if (items.length === 0) {
+      return (
+        <Empty description={<span style={{ color: '#7C7F88' }}>还没有运行记录</span>} className="my-10">
+          <AppButton variant="primary" onClick={() => setTriggerOpen(true)}>
+            触发运行
           </AppButton>
         </Empty>
       );
@@ -413,7 +439,10 @@ export default function RunListPage() {
           size="small"
           options={STATUS_OPTIONS}
           value={statusFilter}
-          onChange={(v) => setStatusFilter(v as RunStatus | 'all')}
+          onChange={(v) => {
+            setStatusFilter(v as RunStatus | 'all');
+            setCurrentPage(1);
+          }}
         />
         <span style={{ color: '#E3E4E8' }}>|</span>
         <TreeSelect
@@ -422,7 +451,10 @@ export default function RunListPage() {
           treeDefaultExpandAll={false}
           placeholder="项目 / 流水线"
           value={treeSelectValue}
-          onChange={(v: string) => setTreeSelectValue(v ?? undefined)}
+          onChange={(v: string) => {
+            setTreeSelectValue(v ?? undefined);
+            setCurrentPage(1);
+          }}
           treeData={treeData}
           style={{ width: 220 }}
           treeNodeFilterProp="title"
@@ -430,7 +462,10 @@ export default function RunListPage() {
         <DatePicker.RangePicker
           size="small"
           value={dateRange}
-          onChange={(v) => setDateRange(v as [dayjs.Dayjs, dayjs.Dayjs] | null)}
+          onChange={(v) => {
+            setDateRange(v as [dayjs.Dayjs, dayjs.Dayjs] | null);
+            setCurrentPage(1);
+          }}
           showTime
         />
         <div className="flex-1" />
@@ -438,8 +473,8 @@ export default function RunListPage() {
           allowClear
           prefix={<Search size={14} color="#7C7F88" />}
           placeholder="搜索运行名称 / UUID / 项目 / 流水线"
-          value={globalSearch}
-          onChange={(e) => setGlobalSearch(e.target.value)}
+          value={searchInput}
+          onChange={(e) => setSearchInput(e.target.value)}
           style={{ width: 280 }}
         />
       </div>
@@ -449,10 +484,20 @@ export default function RunListPage() {
         <Table<RunResponse>
           rowKey="id"
           columns={columns}
-          dataSource={filtered}
+          dataSource={items}
           loading={isLoading}
           locale={{ emptyText: isLoading ? undefined : renderEmptyState() }}
-          pagination={{ pageSize, showSizeChanger: true, pageSizeOptions: [12, 20, 50, 100], showTotal: (t) => `共 ${t} 条`, size: 'small', onChange: (_page, _pageSize) => setPageSize(_pageSize), onShowSizeChange: (_current, _size) => setPageSize(_size) }}
+          pagination={{
+            current: currentPage,
+            pageSize,
+            total,
+            showSizeChanger: true,
+            pageSizeOptions: [12, 20, 50, 100],
+            showTotal: (t) => `共 ${t} 条`,
+            size: 'small',
+            onChange: handlePageChange,
+            onShowSizeChange: handleShowSizeChange,
+          }}
           size="small"
           scroll={tableScrollY ? { y: tableScrollY } : undefined}
           onRow={(record) => ({
