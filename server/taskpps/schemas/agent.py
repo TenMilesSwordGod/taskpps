@@ -78,6 +78,12 @@ class AgentWithConfig(BaseModel):
     # env 作为该服务器上所有命令的默认环境变量（任务级 env 优先级更高）
     shell: str = ""
     env: dict[str, str] = {}
+    # v2 (2026-12): 客户端执行设置；None 表示未配置、跟随全局 executor 默认值。
+    # /agents/all 返回原始覆盖值而非生效值，前端才能区分"跟随全局"和显式配置 0。
+    queue_timeout: int | None = None
+    offline_timeout: int | None = None
+    default_timeout: int | None = None
+    agent_work_dir: str = ""
     # 实时状态字段（未连接时为空）
     hostname: str = ""
     platform: str = ""
@@ -126,6 +132,11 @@ class AgentConfigCreateRequest(BaseModel):
     # v2 (2026-09): 执行环境随创建一起写入，避免"先建后用编辑弹窗补配"的两步操作
     shell: str = ""
     env: dict[str, str] = {}
+    # v2 (2026-12): 客户端执行设置，空值不写入 YAML（由服务层校验/归一化）
+    queue_timeout: int | None = None
+    offline_timeout: int | None = None
+    default_timeout: int | None = None
+    agent_work_dir: str = ""
 
     @field_validator("id")
     @classmethod
@@ -158,6 +169,12 @@ class AgentConfigUpdateRequest(BaseModel):
     # v2 (2026-09): 执行环境编辑。None=未提交（保留），""/{} = 清除该字段
     shell: str | None = None
     env: dict[str, str] | None = None
+    # v2 (2026-12): 客户端执行设置。与 shell/env 不同，超时/工作目录在更新请求中
+    # 显式传 None 表示清除覆盖（服务层结合 exclude_unset 识别是否提交）。
+    queue_timeout: int | None = None
+    offline_timeout: int | None = None
+    default_timeout: int | None = None
+    agent_work_dir: str | None = None
 
     @field_validator("port")
     @classmethod

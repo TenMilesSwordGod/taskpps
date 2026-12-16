@@ -70,7 +70,14 @@ describe('<ExecEnvModal />', () => {
     expect(mockUpdate).toHaveBeenCalledWith({
       projectId: 'p1',
       agentId: 'env-1',
-      payload: { shell: '/bin/zsh', env: { JAVA_HOME: '/opt/jdk', LANG: 'en_US.UTF-8' } },
+      payload: {
+        shell: '/bin/zsh',
+        env: { JAVA_HOME: '/opt/jdk', LANG: 'en_US.UTF-8' },
+        queue_timeout: null,
+        offline_timeout: null,
+        default_timeout: null,
+        agent_work_dir: '',
+      },
     })
     expect(onClose).toHaveBeenCalled()
   })
@@ -87,7 +94,97 @@ describe('<ExecEnvModal />', () => {
     await user.click(screen.getByRole('button', { name: /保\s*存/ }))
 
     await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(1))
-    expect(mockUpdate.mock.calls[0][0].payload).toEqual({ shell: '', env: {} })
+    expect(mockUpdate.mock.calls[0][0].payload).toEqual({
+      shell: '',
+      env: {},
+      queue_timeout: null,
+      offline_timeout: null,
+      default_timeout: null,
+      agent_work_dir: '',
+    })
+  })
+
+  it('编辑态：回填并保存排队/断连/默认超时与默认工作目录', async () => {
+    mockUpdate.mockResolvedValue({})
+    const user = userEvent.setup()
+    render(
+      <ExecEnvModal
+        open
+        agent={makeAgent({
+          queue_timeout: 0,
+          offline_timeout: 15,
+          default_timeout: 120,
+          agent_work_dir: '/srv/app',
+        })}
+        canEdit
+        onClose={vi.fn()}
+      />,
+      { wrapper: Wrapper },
+    )
+
+    const queueTimeout = screen.getByLabelText('任务排队等待超时（秒）')
+    const offlineTimeout = screen.getByLabelText('断连等待重连超时（秒）')
+    const defaultTimeout = screen.getByLabelText('默认任务超时（秒）')
+    const workDir = screen.getByLabelText('默认工作目录')
+    expect(queueTimeout).toHaveValue('0')
+    expect(offlineTimeout).toHaveValue('15')
+    expect(defaultTimeout).toHaveValue('120')
+    expect(workDir).toHaveValue('/srv/app')
+
+    await user.clear(queueTimeout)
+    await user.type(queueTimeout, '30')
+    await user.clear(offlineTimeout)
+    await user.type(offlineTimeout, '20')
+    await user.clear(defaultTimeout)
+    await user.type(defaultTimeout, '60')
+    await user.clear(workDir)
+    await user.type(workDir, '/opt/client')
+    await user.click(screen.getByRole('button', { name: /保\s*存/ }))
+
+    await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(1))
+    expect(mockUpdate.mock.calls[0][0].payload).toEqual({
+      shell: '/bin/bash',
+      env: { JAVA_HOME: '/opt/jdk', LANG: 'en_US.UTF-8' },
+      queue_timeout: 30,
+      offline_timeout: 20,
+      default_timeout: 60,
+      agent_work_dir: '/opt/client',
+    })
+  })
+
+  it('编辑态：清空超时与工作目录提交 null/空串以恢复全局默认', async () => {
+    mockUpdate.mockResolvedValue({})
+    const user = userEvent.setup()
+    render(
+      <ExecEnvModal
+        open
+        agent={makeAgent({
+          queue_timeout: 30,
+          offline_timeout: 15,
+          default_timeout: 120,
+          agent_work_dir: '/srv/app',
+        })}
+        canEdit
+        onClose={vi.fn()}
+      />,
+      { wrapper: Wrapper },
+    )
+
+    await user.clear(screen.getByLabelText('任务排队等待超时（秒）'))
+    await user.clear(screen.getByLabelText('断连等待重连超时（秒）'))
+    await user.clear(screen.getByLabelText('默认任务超时（秒）'))
+    await user.clear(screen.getByLabelText('默认工作目录'))
+    await user.click(screen.getByRole('button', { name: /保\s*存/ }))
+
+    await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(1))
+    expect(mockUpdate.mock.calls[0][0].payload).toEqual({
+      shell: '/bin/bash',
+      env: { JAVA_HOME: '/opt/jdk', LANG: 'en_US.UTF-8' },
+      queue_timeout: null,
+      offline_timeout: null,
+      default_timeout: null,
+      agent_work_dir: '',
+    })
   })
 
   it('编辑态：非法环境变量名阻止保存并提示', async () => {
@@ -146,11 +243,28 @@ describe('<ExecEnvModal />', () => {
     expect(mockUpdate).not.toHaveBeenCalled()
   })
 
-  it('只读态：展示 shell/env 但不显示保存按钮', () => {
-    render(<ExecEnvModal open agent={makeAgent()} canEdit={false} onClose={vi.fn()} />, { wrapper: Wrapper })
+  it('只读态：展示全部客户端设置但不显示保存按钮', () => {
+    render(
+      <ExecEnvModal
+        open
+        agent={makeAgent({
+          queue_timeout: 30,
+          offline_timeout: 15,
+          default_timeout: 120,
+          agent_work_dir: '/srv/app',
+        })}
+        canEdit={false}
+        onClose={vi.fn()}
+      />,
+      { wrapper: Wrapper },
+    )
 
     expect(screen.getByText('/bin/bash')).toBeInTheDocument()
     expect(screen.getByText('JAVA_HOME')).toBeInTheDocument()
+    expect(screen.getByText('30 秒')).toBeInTheDocument()
+    expect(screen.getByText('15 秒')).toBeInTheDocument()
+    expect(screen.getByText('120 秒')).toBeInTheDocument()
+    expect(screen.getByText('/srv/app')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /保\s*存/ })).not.toBeInTheDocument()
   })
 
@@ -159,7 +273,7 @@ describe('<ExecEnvModal />', () => {
       <ExecEnvModal open agent={makeAgent({ shell: '', env: {} })} canEdit={false} onClose={vi.fn()} />,
       { wrapper: Wrapper },
     )
-    expect(screen.getByText(/默认/)).toBeInTheDocument()
+    expect(screen.getAllByText(/默认/).length).toBeGreaterThan(0)
     expect(screen.getByText(/未配置环境变量/)).toBeInTheDocument()
   })
 })

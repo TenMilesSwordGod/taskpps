@@ -9,7 +9,12 @@ from pathlib import Path
 import paramiko
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from taskpps.services.agent_exec_env import normalize_env, normalize_shell
+from taskpps.services.agent_exec_env import (
+    normalize_env,
+    normalize_shell,
+    normalize_timeout,
+    normalize_work_dir,
+)
 
 logger = logging.getLogger(__name__)
 from fastapi.responses import StreamingResponse
@@ -274,7 +279,8 @@ async def agent_list():
 
 
 # env 值可能含 token/密钥；/agents/all 是 GET 放行（guest 可读）的接口，
-# 非管理员一律返回掩码（保留键名以便 UI 展示数量/条目），仅 admin 可见明文。
+# v2 (2026-12): 登录用户（admin/user）都需要回填客户端设置弹窗，返回明文；
+# 仅未登录游客返回掩码（保留键名）。
 _MASKED_ENV_VALUE = "******"
 
 
@@ -289,13 +295,14 @@ async def agent_all(request: Request):
     result: list[AgentWithConfig] = []
 
     user_state = getattr(request.state, "user", None) or {}
-    is_admin = user_state.get("role") == "admin"
+    role = str(user_state.get("role") or "")
+    can_view_env = role in ("admin", "user")
 
     agent_items, _ = await _load_agents_from_projects()
     for cfg in agent_items:
         agent_id = str(cfg.get("id", "") or "")
         agent_env = normalize_env(cfg.get("env"), agent_id)
-        if not is_admin:
+        if not can_view_env:
             agent_env = _mask_env(agent_env)
         item = AgentWithConfig(
             agent_id=agent_id,
@@ -318,6 +325,11 @@ async def agent_all(request: Request):
             # v2 (2026-09): 回填执行环境；手工 YAML 类型异常时归一化兜底，避免整页 500
             shell=normalize_shell(cfg.get("shell")),
             env=agent_env,
+            # v2 (2026-12): 客户端执行设置原始覆盖值（None=跟随全局默认）
+            queue_timeout=normalize_timeout(cfg.get("queue_timeout")),
+            offline_timeout=normalize_timeout(cfg.get("offline_timeout")),
+            default_timeout=normalize_timeout(cfg.get("default_timeout"), min_value=1),
+            agent_work_dir=normalize_work_dir(cfg.get("agent_work_dir")),
         )
         if manager.is_connected(agent_id):
             conn = manager.get_connection(agent_id)
@@ -398,7 +410,7 @@ async def _resolve_agent_cwd(agent_id: str) -> str:
     保证各端点的 cwd 解析行为一致。
     """
     item = await _find_agent_item(agent_id)
-    return str(item.get("agent_work_dir", "")) if item else ""
+    return normalize_work_dir(item.get("agent_work_dir")) if item else ""
 
 
 async def _resolve_agent_exec_env(agent_id: str) -> tuple[dict[str, str], str]:
@@ -787,11 +799,13 @@ async def get_agent_host_info(agent_id: str):
 
 
 # ----------------------------------------------------------------------------
-# Agent 配置写接口（仅管理员）
+# Agent 配置写接口
 #
 # 设计决策（为什么单独放在文件尾部）：
 # - 读接口（check/all/exec/deploy）历史上面向运维自动化，保持无角色依赖；
-#   写接口是本次新增的网页端能力，统一挂 require_role("admin")，与凭据 API 一致。
+#   写接口是本次新增的网页端能力。创建/删除仍挂 require_role("admin")，与凭据 API 一致。
+# - v2 (2026-12): 更新接口对登录用户开放，但按字段隔离权限——普通用户仅可修改
+#   客户端执行设置（CLIENT_SETTINGS_FIELDS），连接配置/名称等仍仅 admin 可改。
 # - 每次写盘后必须 invalidate_agents_cache()，否则 /agents/all 最长 10s 脏读，
 #   刚保存的服务器不会出现在列表里，用户会误以为保存失败。
 # ----------------------------------------------------------------------------
@@ -822,10 +836,25 @@ async def create_agent_config(body: AgentConfigCreateRequest):
         raise HTTPException(status_code=500, detail="Internal Server Error") from None
 
 
-@router.put("/{project_id}/{agent_id}", dependencies=[Depends(require_role("admin"))])
-async def update_agent_config(project_id: str, agent_id: str, body: AgentConfigUpdateRequest):
+@router.put("/{project_id}/{agent_id}")
+async def update_agent_config(
+    project_id: str, agent_id: str, body: AgentConfigUpdateRequest, request: Request
+):
     workdir = _project_workdir_or_404(project_id)
     updates = body.model_dump(exclude_unset=True)
+    # v2 (2026-12): 中间件已保证 PUT 请求有有效 JWT；这里再做字段级权限校验，
+    # 防止普通用户借更新接口修改 host/name 等服务器连接配置。
+    user_state = getattr(request.state, "user", None) or {}
+    role = str(user_state.get("role") or "")
+    if role not in ("admin", "user"):
+        raise HTTPException(status_code=403, detail="只有登录用户可以修改服务器设置")
+    if role != "admin":
+        forbidden = sorted(set(updates) - agent_config_service.CLIENT_SETTINGS_FIELDS)
+        if forbidden:
+            raise HTTPException(
+                status_code=403,
+                detail=f"普通用户仅可修改客户端执行设置，禁止修改: {', '.join(forbidden)}",
+            )
     try:
         result = agent_config_service.update_agent(workdir, project_id, agent_id, updates)
     except ValueError as e:

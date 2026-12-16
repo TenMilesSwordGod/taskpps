@@ -539,7 +539,7 @@ describe('<ServersPage />', () => {
     expect(screen.getByLabelText('删除服务器配置')).toBeInTheDocument()
   })
 
-  it('执行环境弹窗：列表刷新后重新打开展示最新值（不留旧快照）', async () => {
+  it('客户端设置弹窗：列表刷新后重新打开展示最新值（不留旧快照）', async () => {
     mockUseIsAdmin.mockReturnValue(true)
     const base = { isLoading: false, refetch: vi.fn(), isFetching: false, error: null }
     mockUseAgentsWithConfig.mockReturnValue({
@@ -548,7 +548,7 @@ describe('<ServersPage />', () => {
     })
     const { rerender } = render(<ServersPage />, { wrapper: Wrapper })
 
-    fireEvent.click(await screen.findByLabelText('执行环境（Shell / 环境变量）'))
+    fireEvent.click(await screen.findByLabelText('客户端设置'))
     await waitFor(() => expect(screen.getByDisplayValue('/bin/bash')).toBeInTheDocument())
     fireEvent.click(screen.getByRole('button', { name: /取\s*消/ }))
     await waitFor(() => expect(screen.queryByDisplayValue('/bin/bash')).not.toBeInTheDocument())
@@ -560,8 +560,20 @@ describe('<ServersPage />', () => {
     })
     rerender(<ServersPage />)
 
-    fireEvent.click(screen.getByLabelText('执行环境（Shell / 环境变量）'))
+    fireEvent.click(screen.getByLabelText('客户端设置'))
     await waitFor(() => expect(screen.getByDisplayValue('/bin/zsh')).toBeInTheDocument())
+  })
+
+  it('非管理员也能保存客户端执行设置（登录用户均可编辑）', async () => {
+    mockUseIsAdmin.mockReturnValue(false)
+    mockUseAgentsWithConfig.mockReturnValue({
+      data: [makeAgent({ agent_id: 'plain-edit', project_id: 'p1', project_name: '项目甲' })],
+      isLoading: false, refetch: vi.fn(), isFetching: false, error: null,
+    })
+    render(<ServersPage />, { wrapper: Wrapper })
+
+    fireEvent.click(await screen.findByLabelText('客户端设置'))
+    await waitFor(() => expect(screen.getByRole('button', { name: /保\s*存/ })).toBeInTheDocument())
   })
 
   it('管理员：点击新增服务器打开表单弹窗', async () => {

@@ -7,6 +7,7 @@ from pathlib import Path
 
 from taskpps.config import get_settings
 from taskpps.executors.base import BaseExecutor, ExecutorResult
+from taskpps.services.agent_exec_env import normalize_work_dir, resolve_timeout_setting
 from taskpps.services.agent_manager import AgentManager
 
 logger = logging.getLogger(__name__)
@@ -46,7 +47,11 @@ class AgentExecutor(BaseExecutor):
 
         # Issue #78: agent 断连时等待重连，而非直接失败
         settings = get_settings()
-        offline_timeout = settings.executor.agent_offline_timeout
+        # v2 (2026-12): 每台客户端可覆盖全局断连等待重连超时；未配置/非法时回退全局。
+        offline_timeout = resolve_timeout_setting(
+            (self._agent_data or {}).get("offline_timeout"),
+            settings.executor.agent_offline_timeout,
+        )
 
         if offline_timeout <= 0:
             if not self._agent_data or not self._agent_data.get("agent_auto_bootstrap", True):
@@ -129,7 +134,11 @@ class AgentExecutor(BaseExecutor):
 
         # Issue #78: 获取 agent 执行槽位，排队等待
         max_parallel = (self._agent_data or {}).get("max_parallel", 1)
-        queue_timeout = get_settings().executor.agent_queue_timeout
+        # v2 (2026-12): 每台客户端可覆盖全局排队等待超时；0 表示不等待。
+        queue_timeout = resolve_timeout_setting(
+            (self._agent_data or {}).get("queue_timeout"),
+            get_settings().executor.agent_queue_timeout,
+        )
 
         # Issue #106: 获取全局并发槽位
         global_acquired = False
@@ -173,11 +182,17 @@ class AgentExecutor(BaseExecutor):
         cwd: str | None,
         command_id: str,
     ) -> ExecutorResult:
-        effective_timeout = timeout or get_settings().executor.default_timeout
+        # v2 (2026-12): 任务未指定 timeout 时，优先使用客户端的 default_timeout 覆盖。
+        effective_timeout = timeout or resolve_timeout_setting(
+            (self._agent_data or {}).get("default_timeout"),
+            get_settings().executor.default_timeout,
+            min_value=1,
+        )
+        agent_work_dir = normalize_work_dir(self._agent_data.get("agent_work_dir")) if self._agent_data else ""
         if cwd:
             effective_cwd = cwd
-        elif self._agent_data and self._agent_data.get("agent_work_dir"):
-            effective_cwd = self._agent_data["agent_work_dir"]
+        elif agent_work_dir:
+            effective_cwd = agent_work_dir
         else:
             effective_cwd = ""
 

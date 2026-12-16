@@ -53,7 +53,19 @@ host: 192.168.1.100
 port: 22
 username: deploy
 credential: prod-cred     # 引用凭据名称
+shell: /bin/zsh
+env:
+  TZ: Asia/Shanghai
+queue_timeout: 21600      # 排队等待超时(秒)，0=不等待；留空跟随全局 executor.agent_queue_timeout
+offline_timeout: 300      # 断连等待重连(秒)，0=不等待；留空跟随全局 executor.agent_offline_timeout
+default_timeout: 1800     # 任务未指定 timeout 时生效；留空跟随全局 executor.default_timeout
+agent_work_dir: /srv/app  # 任务未指定 cwd 时使用的默认工作目录
 ```
+
+以上客户端执行设置也可在 Web 服务器页的「客户端设置」中编辑。
+优先级为：任务/流水线配置 > 服务器客户端设置 > 全局默认；
+`env` 中同名变量仍由流水线/任务/运行参数覆盖。
+其中排队等待、断连等待、默认超时与默认工作目录仅对 WebSocket execution-agent（含 Web REPL）生效。
 
 ### 凭据配置(Credential)
 

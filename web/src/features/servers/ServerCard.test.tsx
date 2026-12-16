@@ -109,13 +109,34 @@ describe('<ServerCard />', () => {
     expect(screen.getByText(/ENV 0/)).toBeInTheDocument()
   })
 
-  it('点击执行环境按钮回调 onShowExecEnv', async () => {
+  it('已配置客户端排队等待超时时在信息区展示', () => {
+    render(
+      <ServerCard agent={makeAgent({ shell: '/bin/zsh', queue_timeout: 7200 })} />,
+      { wrapper: Wrapper },
+    )
+    expect(screen.getByText('排队 2h 0m')).toBeInTheDocument()
+  })
+
+  it('点击客户端设置按钮回调 onShowExecEnv', async () => {
     const onShowExecEnv = vi.fn()
     render(
       <ServerCard agent={makeAgent()} onShowExecEnv={onShowExecEnv} />,
       { wrapper: Wrapper },
     )
-    fireEvent.click(screen.getByRole('button', { name: '执行环境（Shell / 环境变量）' }))
+    fireEvent.click(screen.getByRole('button', { name: '客户端设置' }))
+    expect(onShowExecEnv).toHaveBeenCalledTimes(1)
+  })
+
+  it('点击信息区的执行环境行也能打开客户端设置', async () => {
+    const onShowExecEnv = vi.fn()
+    render(
+      <ServerCard
+        agent={makeAgent({ shell: '/bin/zsh', env: { A: '1' } })}
+        onShowExecEnv={onShowExecEnv}
+      />,
+      { wrapper: Wrapper },
+    )
+    fireEvent.click(screen.getByRole('button', { name: '编辑客户端设置' }))
     expect(onShowExecEnv).toHaveBeenCalledTimes(1)
   })
 

@@ -23,6 +23,12 @@ export interface AgentCreatePayload {
   shell?: string;
   /** 服务器级默认环境变量；空对象表示清除配置 */
   env?: Record<string, string>;
+  /** v2 (2026-12): 客户端超时覆盖（秒）；null 表示清除覆盖跟随全局默认 */
+  queue_timeout?: number | null;
+  offline_timeout?: number | null;
+  default_timeout?: number | null;
+  /** v2 (2026-12): 默认工作目录；空字符串表示清除 */
+  agent_work_dir?: string;
 }
 
 /** 编辑服务器请求体（id/project 不可改） */

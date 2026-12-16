@@ -540,6 +540,105 @@ class TestAgentExecEnvConfig:
             )
             assert bad_shell.status_code == 400, bad_shell.text
 
+    async def test_create_update_and_clear_client_exec_settings(self, app, project_dir):
+        """客户端执行设置（超时/工作目录）可保存、回填，并可清空恢复全局默认。"""
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            headers = await _admin_headers(client)
+            pid = await _project_id(project_dir)
+            created = await client.post(
+                "/api/agents/",
+                headers=headers,
+                json={
+                    "project_id": pid,
+                    "id": "client-1",
+                    "type": "ssh-username-password",
+                    "host": "10.0.0.1",
+                    "shell": "/bin/zsh",
+                    "env": {"A": "1"},
+                    "queue_timeout": 0,
+                    "offline_timeout": 15,
+                    "default_timeout": 120,
+                    "agent_work_dir": " /srv/app ",
+                },
+            )
+            assert created.status_code == 201, created.text
+
+            listing = await client.get("/api/agents/all", headers=headers)
+            item = next((a for a in listing.json() if a["agent_id"] == "client-1"), None)
+            assert item is not None
+            assert item["queue_timeout"] == 0
+            assert item["offline_timeout"] == 15
+            assert item["default_timeout"] == 120
+            assert item["agent_work_dir"] == "/srv/app"
+
+            updated = await client.put(
+                f"/api/agents/{pid}/client-1",
+                headers=headers,
+                json={
+                    "shell": "/bin/bash",
+                    "env": {"B": "2"},
+                    "queue_timeout": 30,
+                    "offline_timeout": 0,
+                    "default_timeout": 60,
+                    "agent_work_dir": "/opt/client",
+                },
+            )
+            assert updated.status_code == 200, updated.text
+
+            cleared = await client.put(
+                f"/api/agents/{pid}/client-1",
+                headers=headers,
+                json={
+                    "queue_timeout": None,
+                    "offline_timeout": None,
+                    "default_timeout": None,
+                    "agent_work_dir": "",
+                },
+            )
+            assert cleared.status_code == 200, cleared.text
+
+        import yaml
+
+        doc = yaml.safe_load((project_dir / "agents" / "client-1.yaml").read_text())
+        assert doc["shell"] == "/bin/bash"
+        assert doc["env"] == {"B": "2"}
+        for field in ("queue_timeout", "offline_timeout", "default_timeout", "agent_work_dir"):
+            assert field not in doc
+
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            listing = await client.get("/api/agents/all", headers=headers)
+            item = next((a for a in listing.json() if a["agent_id"] == "client-1"), None)
+            assert item is not None
+            assert item["queue_timeout"] is None
+            assert item["offline_timeout"] is None
+            assert item["default_timeout"] is None
+            assert item["agent_work_dir"] == ""
+
+    async def test_reject_invalid_timeouts(self, app, project_dir):
+        """超时值非法时返回 400，避免把负数/0 默认超时写进 YAML 后产生歧义。"""
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            headers = await _admin_headers(client)
+            pid = await _project_id(project_dir)
+            for field, value in (
+                ("queue_timeout", -1),
+                ("offline_timeout", -1),
+                ("default_timeout", 0),
+            ):
+                resp = await client.post(
+                    "/api/agents/",
+                    headers=headers,
+                    json={
+                        "project_id": pid,
+                        "id": f"bad-{field}",
+                        "host": "10.0.0.3",
+                        field: value,
+                    },
+                )
+                assert resp.status_code == 400, f"{field}={value}: {resp.text}"
+
 
 class TestAgentConfigRbac:
     async def test_guest_get_all_still_readable(self, app, project_dir):
@@ -572,6 +671,72 @@ class TestAgentConfigRbac:
             delete = await client.delete(f"/api/agents/{pid}/victim", headers=headers)
             assert update.status_code == 403
             assert delete.status_code == 403
+
+    async def test_normal_user_can_edit_client_settings_and_read_env(self, app, project_dir):
+        """登录用户可改客户端执行设置；env 明文对登录用户可见，但普通字段仍仅 admin 可改。"""
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            admin_headers = await _admin_headers(client)
+            pid = await _project_id(project_dir)
+            created = await client.post(
+                "/api/agents/",
+                headers=admin_headers,
+                json={
+                    "project_id": pid,
+                    "id": "shared-1",
+                    "name": "Shared",
+                    "host": "10.0.0.20",
+                    "env": {"API_TOKEN": "super-secret-value"},
+                },
+            )
+            assert created.status_code == 201, created.text
+
+            await register_user(client, username="normal2", nickname="Normal", password="pass123")
+            login = await client.post(
+                "/api/v1/auth/login", json={"username": "normal2", "password": "pass123"}
+            )
+            user_headers = auth_headers(login.json()["access_token"])
+
+            guest = await client.get("/api/agents/all")
+            guest_item = next(a for a in guest.json() if a["agent_id"] == "shared-1")
+            assert guest_item["env"] == {"API_TOKEN": "******"}
+            assert "super-secret-value" not in guest.text
+
+            normal_listing = await client.get("/api/agents/all", headers=user_headers)
+            normal_item = next(a for a in normal_listing.json() if a["agent_id"] == "shared-1")
+            assert normal_item["env"] == {"API_TOKEN": "super-secret-value"}
+
+            updated = await client.put(
+                f"/api/agents/{pid}/shared-1",
+                headers=user_headers,
+                json={
+                    "shell": "/bin/zsh",
+                    "env": {"API_TOKEN": "new-secret"},
+                    "queue_timeout": 10,
+                    "offline_timeout": 20,
+                    "default_timeout": 30,
+                    "agent_work_dir": "/srv/shared",
+                },
+            )
+            assert updated.status_code == 200, updated.text
+
+            denied = await client.put(
+                f"/api/agents/{pid}/shared-1",
+                headers=user_headers,
+                json={"name": "Hacked"},
+            )
+            assert denied.status_code == 403, denied.text
+
+        import yaml
+
+        doc = yaml.safe_load((project_dir / "agents" / "shared-1.yaml").read_text())
+        assert doc["name"] == "Shared"
+        assert doc["shell"] == "/bin/zsh"
+        assert doc["env"] == {"API_TOKEN": "new-secret"}
+        assert doc["queue_timeout"] == 10
+        assert doc["offline_timeout"] == 20
+        assert doc["default_timeout"] == 30
+        assert doc["agent_work_dir"] == "/srv/shared"
 
     async def test_guest_post_returns_401(self, app, project_dir):
         transport = ASGITransport(app=app)

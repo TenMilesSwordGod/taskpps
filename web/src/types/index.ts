@@ -380,6 +380,14 @@ export interface AgentWithConfig {
   shell?: string;
   /** 服务器级默认环境变量（同名时流水线/任务 env 优先） */
   env?: Record<string, string>;
+  /** v2 (2026-12): 客户端排队等待超时（秒）；null/undefined 表示跟随全局默认，0 表示不等待 */
+  queue_timeout?: number | null;
+  /** v2 (2026-12): Agent 断连等待重连超时（秒）；null/undefined 表示跟随全局默认 */
+  offline_timeout?: number | null;
+  /** v2 (2026-12): 任务未指定 timeout 时的默认超时（秒）；null/undefined 表示跟随全局默认 */
+  default_timeout?: number | null;
+  /** v2 (2026-12): 任务未指定 cwd 时使用的默认工作目录；空字符串表示未配置 */
+  agent_work_dir?: string;
   hostname: string;
   platform: string;
   system: string;

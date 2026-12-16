@@ -175,7 +175,7 @@ export default function ServersPage() {
   }, []);
   const handleCloseRepl = useCallback(() => setReplAgent(null), []);
 
-  // 执行环境（shell/env）modal 状态。
+  // 客户端设置（shell/env/超时/工作目录）modal 状态。
   // v2 (2026-09): 只存 agent_id，渲染时从最新列表派生 —— 保存后 5s 轮询/失效刷新
   // 的窗口内重新打开弹窗，也能拿到最新环境而不是旧快照（避免误把旧值回写）。
   const [execEnvAgentId, setExecEnvAgentId] = useState<string | null>(null);
@@ -469,8 +469,8 @@ export default function ServersPage() {
       {/* Web REPL modal */}
       <ReplModal open={!!replAgent} agent={replAgent} onClose={handleCloseRepl} />
 
-      {/* 执行环境（shell/env）查看/编辑，仅管理员可保存 */}
-      <ExecEnvModal open={!!execEnvAgent} agent={execEnvAgent} canEdit={isAdmin} onClose={handleCloseExecEnv} />
+      {/* 客户端设置：路由层已要求登录，所有登录用户都可编辑；写接口按字段校验权限 */}
+      <ExecEnvModal open={!!execEnvAgent} agent={execEnvAgent} canEdit onClose={handleCloseExecEnv} />
 
       {/* 新增/编辑服务器（仅管理员入口可达，后端同样校验） */}
       <AgentFormModal

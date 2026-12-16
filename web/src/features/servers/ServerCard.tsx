@@ -16,7 +16,7 @@ interface ServerCardProps {
   detectedArch?: string;
   onShowDetail?: (agent: AgentWithConfig) => void;
   onShowRepl?: (agent: AgentWithConfig) => void;
-  /** 查看/编辑执行环境（shell + 默认环境变量） */
+  /** 查看/编辑客户端设置（shell、env、超时、默认工作目录） */
   onShowExecEnv?: (agent: AgentWithConfig) => void;
   /** 仅管理员可见编辑/删除入口（权限判断在页面层，卡片保持展示型） */
   isAdmin?: boolean;
@@ -431,6 +431,7 @@ function ServerCard({
   // v2 (2026-09): 执行环境展示（未配置时明确显示"默认"，避免误以为是空值）
   const agentShell = (agent.shell || '').trim();
   const agentEnvCount = Object.keys(agent.env ?? {}).length;
+  const agentQueueTimeout = agent.queue_timeout ?? null;
   const connectedAt = hasLive && live!.connected_at ? live!.connected_at : agent.connected_at;
   const deployDisabled = !online && agent.net_status === 'unreachable';
   // 最近更新时间：每卡状态拉取完成时刻（dataUpdatedAt 为 ms）
@@ -535,7 +536,27 @@ function ServerCard({
           <span style={{ fontSize: 12, color: '#262626' }}>{osArchText}</span>
         </div>
         {/* v2 (2026-09): 执行环境（shell + env 数量），点击右侧图标按钮可查看/编辑 */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, gridColumn: '1 / -1', minWidth: 0 }}>
+        {/* v2 (2026-12): 整行可点击（明确"可编辑"而不只是展示），并展示已配置的排队超时 */}
+        <button
+          type="button"
+          aria-label="编辑客户端设置"
+          title="编辑客户端设置"
+          disabled={!onShowExecEnv}
+          onClick={() => onShowExecEnv?.(agent)}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+            gridColumn: '1 / -1',
+            minWidth: 0,
+            padding: 0,
+            border: 'none',
+            background: 'transparent',
+            textAlign: 'left',
+            font: 'inherit',
+            cursor: onShowExecEnv ? 'pointer' : 'default',
+          }}
+        >
           <SquareTerminal size={11} style={{ flexShrink: 0, color: '#8C8C8C' }} />
           {agentShell ? (
             <span style={{ fontFamily: 'JetBrains Mono, monospace', fontSize: 12, color: '#262626', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
@@ -548,7 +569,16 @@ function ServerCard({
           <span style={{ fontSize: 12, color: agentEnvCount > 0 ? '#262626' : '#8C8C8C' }}>
             ENV {agentEnvCount}
           </span>
-        </div>
+          {agentQueueTimeout !== null && (
+            <>
+              <span style={{ color: '#E0E0E0' }}>·</span>
+              <span style={{ fontSize: 12, color: '#262626', whiteSpace: 'nowrap' }}>
+                排队 {formatDuration(agentQueueTimeout)}
+              </span>
+            </>
+          )}
+          <Pencil size={11} style={{ marginLeft: 'auto', flexShrink: 0, color: '#C9CBD3' }} />
+        </button>
       </div>
 
       {/* 上次执行时间 */}
@@ -609,7 +639,7 @@ function ServerCard({
         <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
           <IconBtn
             icon={<SquareTerminal size={15} />}
-            title="执行环境（Shell / 环境变量）"
+            title="客户端设置"
             onClick={() => onShowExecEnv?.(agent)}
           />
           <IconBtn

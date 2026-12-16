@@ -44,7 +44,23 @@ _FORM_FIELDS = (
     # v2 (2026-09): 执行环境（shell/env）纳入表单字段，支持网页查看/编辑并落盘
     "shell",
     "env",
+    # v2 (2026-12): 客户端执行设置（超时/工作目录）同样支持网页编辑。
+    # queue_timeout/offline_timeout 的 0 有语义（不等待），留空用 None 表示跟随全局默认。
+    "queue_timeout",
+    "offline_timeout",
+    "default_timeout",
+    "agent_work_dir",
 )
+
+# 登录用户可修改的客户端执行字段。写接口按字段做权限隔离：
+# 普通用户只能改这些字段，服务器连接配置（host/port/name 等）仍仅 admin 可改。
+CLIENT_SETTINGS_FIELDS = frozenset(
+    {"shell", "env", "queue_timeout", "offline_timeout", "default_timeout", "agent_work_dir"}
+)
+
+# 这些字段在更新请求中显式传 null 表示"清除覆盖、跟随全局默认"；
+# 与既有字段的 None=未提交语义区分开（exclude_unset 才能区分未提交与显式 null）。
+_CLEARABLE_FIELDS = frozenset({"queue_timeout", "offline_timeout", "default_timeout", "agent_work_dir"})
 
 # 环境变量名遵循 POSIX shell 的 name 规则；shell 只允许路径/命令名安全字符，
 # 防止把参数（如 "/bin/bash -x"）写进配置后在执行链路产生歧义。
@@ -79,6 +95,10 @@ def update_agent(project_workdir: Path, project_id: str, agent_id: str, updates:
     item = dict(location.item)
     for field, value in updates.items():
         if value is None:
+            # v2 (2026-12): 客户端超时/工作目录显式 null = 清除覆盖；
+            # 其余字段继续沿用"None=未提交（保留）"的历史契约。
+            if field in _CLEARABLE_FIELDS:
+                item.pop(field, None)
             continue
         # 空字符串/空 dict 都表示"清除该字段"，避免 YAML 里留下空壳配置
         if (isinstance(value, str) and value == "") or (isinstance(value, dict) and not value):
@@ -164,6 +184,7 @@ def _validate_item(
     if agent_type.startswith("ssh") and not item.get("host"):
         raise ValueError("SSH 类型服务器必须填写 host")
     _validate_exec_env(item, exec_env_fields)
+    _validate_client_settings(item, exec_env_fields)
 
 
 def _validate_exec_env(item: dict[str, Any], fields: set[str] | None = None) -> None:
@@ -203,6 +224,41 @@ def _validate_exec_env(item: dict[str, Any], fields: set[str] | None = None) -> 
         # 复用运行时同一转换：布尔统一小写 true/false，避免落盘值与执行值不一致
         env[str(key)] = env_value_to_str(value)
     item["env"] = env
+
+
+def _validate_timeout_field(item: dict[str, Any], field: str, min_value: int) -> None:
+    """校验单个超时字段；只校验本次提交的字段，避免手工 YAML 坏值阻断无关编辑。"""
+    raw = item.get(field)
+    if raw is None:
+        return
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        raise ValueError(f"{field} 必须是整数（秒）")
+    if raw < min_value:
+        message = "不能小于 0" if min_value == 0 else f"必须大于等于 {min_value}"
+        raise ValueError(f"{field} {message}")
+
+
+def _validate_client_settings(item: dict[str, Any], fields: set[str] | None = None) -> None:
+    """校验客户端超时与默认工作目录；fields=None 表示创建时全量校验。"""
+    if fields is None or "queue_timeout" in fields:
+        _validate_timeout_field(item, "queue_timeout", 0)
+    if fields is None or "offline_timeout" in fields:
+        _validate_timeout_field(item, "offline_timeout", 0)
+    if fields is None or "default_timeout" in fields:
+        _validate_timeout_field(item, "default_timeout", 1)
+    if fields is None or "agent_work_dir" in fields:
+        raw = item.get("agent_work_dir")
+        if raw is None:
+            return
+        if not isinstance(raw, str):
+            raise ValueError("agent_work_dir 必须是路径字符串")
+        work_dir = raw.strip()
+        if not work_dir:
+            item.pop("agent_work_dir", None)
+        elif "\x00" in work_dir or "\n" in work_dir or "\r" in work_dir:
+            raise ValueError("agent_work_dir 不能包含换行或空字符")
+        else:
+            item["agent_work_dir"] = work_dir
 
 
 def _to_view(agent_id: str, item: dict[str, Any], project_id: str) -> dict[str, Any]:
