@@ -9,6 +9,7 @@ from pathlib import Path
 import paramiko
 from fastapi import APIRouter, Depends, HTTPException, Request
 
+from taskpps.config import get_settings
 from taskpps.services.agent_exec_env import (
     normalize_env,
     normalize_shell,
@@ -299,11 +300,17 @@ async def agent_all(request: Request):
     can_view_env = role in ("admin", "user")
 
     agent_items, _ = await _load_agents_from_projects()
+    executor_defaults = get_settings().executor
     for cfg in agent_items:
         agent_id = str(cfg.get("id", "") or "")
         agent_env = normalize_env(cfg.get("env"), agent_id)
         if not can_view_env:
             agent_env = _mask_env(agent_env)
+        # v2 (2026-12): 对未单独配置的客户端返回全局默认生效值 + 是否覆盖标记，
+        # 避免页面把 null/空白当成默认值展示。
+        queue_timeout_override = normalize_timeout(cfg.get("queue_timeout"))
+        offline_timeout_override = normalize_timeout(cfg.get("offline_timeout"))
+        default_timeout_override = normalize_timeout(cfg.get("default_timeout"), min_value=1)
         item = AgentWithConfig(
             agent_id=agent_id,
             name=str(cfg.get("name", "") or ""),
@@ -325,10 +332,25 @@ async def agent_all(request: Request):
             # v2 (2026-09): 回填执行环境；手工 YAML 类型异常时归一化兜底，避免整页 500
             shell=normalize_shell(cfg.get("shell")),
             env=agent_env,
-            # v2 (2026-12): 客户端执行设置原始覆盖值（None=跟随全局默认）
-            queue_timeout=normalize_timeout(cfg.get("queue_timeout")),
-            offline_timeout=normalize_timeout(cfg.get("offline_timeout")),
-            default_timeout=normalize_timeout(cfg.get("default_timeout"), min_value=1),
+            # v2 (2026-12): 返回生效值而非 None；overridden 标记是否来自 yaml 覆盖
+            queue_timeout=(
+                queue_timeout_override
+                if queue_timeout_override is not None
+                else executor_defaults.agent_queue_timeout
+            ),
+            offline_timeout=(
+                offline_timeout_override
+                if offline_timeout_override is not None
+                else executor_defaults.agent_offline_timeout
+            ),
+            default_timeout=(
+                default_timeout_override
+                if default_timeout_override is not None
+                else executor_defaults.default_timeout
+            ),
+            queue_timeout_overridden=queue_timeout_override is not None,
+            offline_timeout_overridden=offline_timeout_override is not None,
+            default_timeout_overridden=default_timeout_override is not None,
             agent_work_dir=normalize_work_dir(cfg.get("agent_work_dir")),
         )
         if manager.is_connected(agent_id):

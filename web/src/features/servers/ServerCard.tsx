@@ -572,7 +572,10 @@ function ServerCard({
           {agentQueueTimeout !== null && (
             <>
               <span style={{ color: '#E0E0E0' }}>·</span>
-              <span style={{ fontSize: 12, color: '#262626', whiteSpace: 'nowrap' }}>
+              <span
+                style={{ fontSize: 12, color: '#262626', whiteSpace: 'nowrap' }}
+                title={agent.queue_timeout_overridden ? '客户端覆盖值' : '全局默认值'}
+              >
                 排队 {formatDuration(agentQueueTimeout)}
               </span>
             </>

@@ -78,11 +78,15 @@ class AgentWithConfig(BaseModel):
     # env 作为该服务器上所有命令的默认环境变量（任务级 env 优先级更高）
     shell: str = ""
     env: dict[str, str] = {}
-    # v2 (2026-12): 客户端执行设置；None 表示未配置、跟随全局 executor 默认值。
-    # /agents/all 返回原始覆盖值而非生效值，前端才能区分"跟随全局"和显式配置 0。
-    queue_timeout: int | None = None
-    offline_timeout: int | None = None
-    default_timeout: int | None = None
+    # v2 (2026-12): 客户端执行设置。返回当前生效值（未单独配置时为全局默认值），
+    # 前端不再拿 None/null 当默认；*_overridden 标记该值是否来自 yaml 显式覆盖，
+    # 用于弹窗保存时判断"未改动则继续继承全局默认、不要把默认值写死到 yaml"。
+    queue_timeout: int
+    offline_timeout: int
+    default_timeout: int
+    queue_timeout_overridden: bool
+    offline_timeout_overridden: bool
+    default_timeout_overridden: bool
     agent_work_dir: str = ""
     # 实时状态字段（未连接时为空）
     hostname: str = ""

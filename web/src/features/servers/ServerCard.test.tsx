@@ -43,6 +43,8 @@ function makeAgent(overrides: Partial<AgentWithConfig> = {}): AgentWithConfig {
     max_parallel: 4,
     net_status: 'reachable',
     last_execution_time: 0,
+    queue_timeout: 21600,
+    queue_timeout_overridden: false,
     ...overrides,
   }
 }
@@ -115,6 +117,14 @@ describe('<ServerCard />', () => {
       { wrapper: Wrapper },
     )
     expect(screen.getByText('排队 2h 0m')).toBeInTheDocument()
+  })
+
+  it('未单独配置时信息区展示全局默认排队超时', () => {
+    render(
+      <ServerCard agent={makeAgent({ queue_timeout: 21600, queue_timeout_overridden: false })} />,
+      { wrapper: Wrapper },
+    )
+    expect(screen.getByText('排队 6h 0m')).toBeInTheDocument()
   })
 
   it('点击客户端设置按钮回调 onShowExecEnv', async () => {

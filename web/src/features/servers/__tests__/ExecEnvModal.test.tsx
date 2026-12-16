@@ -38,6 +38,12 @@ function makeAgent(overrides: Partial<AgentWithConfig> = {}): AgentWithConfig {
     last_execution_time: 0,
     shell: '/bin/bash',
     env: { JAVA_HOME: '/opt/jdk', LANG: 'en_US.UTF-8' },
+    queue_timeout: 21600,
+    offline_timeout: 300,
+    default_timeout: 3600,
+    queue_timeout_overridden: false,
+    offline_timeout_overridden: false,
+    default_timeout_overridden: false,
     ...overrides,
   }
 }
@@ -61,6 +67,10 @@ describe('<ExecEnvModal />', () => {
     expect(shellInput).toHaveValue('/bin/bash')
     // EnvEditor 现有行回填
     expect(screen.getByDisplayValue('JAVA_HOME')).toBeInTheDocument()
+    // 未单独配置时，弹窗直接展示当前生效的全局默认值，而不是空白/null
+    expect(screen.getByLabelText('任务排队等待超时（秒）')).toHaveValue('21600')
+    expect(screen.getByLabelText('断连等待重连超时（秒）')).toHaveValue('300')
+    expect(screen.getByLabelText('默认任务超时（秒）')).toHaveValue('3600')
 
     await user.clear(shellInput)
     await user.type(shellInput, '/bin/zsh')
@@ -115,6 +125,9 @@ describe('<ExecEnvModal />', () => {
           offline_timeout: 15,
           default_timeout: 120,
           agent_work_dir: '/srv/app',
+          offline_timeout_overridden: true,
+          default_timeout_overridden: true,
+          queue_timeout_overridden: true,
         })}
         canEdit
         onClose={vi.fn()}
@@ -163,6 +176,9 @@ describe('<ExecEnvModal />', () => {
           offline_timeout: 15,
           default_timeout: 120,
           agent_work_dir: '/srv/app',
+          offline_timeout_overridden: true,
+          default_timeout_overridden: true,
+          queue_timeout_overridden: true,
         })}
         canEdit
         onClose={vi.fn()}
@@ -184,6 +200,40 @@ describe('<ExecEnvModal />', () => {
       offline_timeout: null,
       default_timeout: null,
       agent_work_dir: '',
+    })
+  })
+
+  it('编辑态：已覆盖但未修改时保存保留覆盖值（不会误清空）', async () => {
+    mockUpdate.mockResolvedValue({})
+    const user = userEvent.setup()
+    render(
+      <ExecEnvModal
+        open
+        agent={makeAgent({
+          queue_timeout: 30,
+          offline_timeout: 15,
+          default_timeout: 120,
+          agent_work_dir: '/srv/app',
+          queue_timeout_overridden: true,
+          offline_timeout_overridden: true,
+          default_timeout_overridden: true,
+        })}
+        canEdit
+        onClose={vi.fn()}
+      />,
+      { wrapper: Wrapper },
+    )
+
+    await user.click(screen.getByRole('button', { name: /保\s*存/ }))
+
+    await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(1))
+    expect(mockUpdate.mock.calls[0][0].payload).toEqual({
+      shell: '/bin/bash',
+      env: { JAVA_HOME: '/opt/jdk', LANG: 'en_US.UTF-8' },
+      queue_timeout: 30,
+      offline_timeout: 15,
+      default_timeout: 120,
+      agent_work_dir: '/srv/app',
     })
   })
 
@@ -252,6 +302,9 @@ describe('<ExecEnvModal />', () => {
           offline_timeout: 15,
           default_timeout: 120,
           agent_work_dir: '/srv/app',
+          queue_timeout_overridden: true,
+          offline_timeout_overridden: true,
+          default_timeout_overridden: true,
         })}
         canEdit={false}
         onClose={vi.fn()}
@@ -275,5 +328,10 @@ describe('<ExecEnvModal />', () => {
     )
     expect(screen.getAllByText(/默认/).length).toBeGreaterThan(0)
     expect(screen.getByText(/未配置环境变量/)).toBeInTheDocument()
+    // 默认生效值直接展示，不再只有"跟随全局默认"这类空语义
+    expect(screen.getByText('21600 秒（全局默认）')).toBeInTheDocument()
+    expect(screen.getByText('300 秒（全局默认）')).toBeInTheDocument()
+    expect(screen.getByText('3600 秒（全局默认）')).toBeInTheDocument()
+    expect(screen.getByText('默认（Agent 进程工作目录）')).toBeInTheDocument()
   })
 })

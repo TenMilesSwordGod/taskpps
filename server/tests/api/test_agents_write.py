@@ -571,6 +571,9 @@ class TestAgentExecEnvConfig:
             assert item["offline_timeout"] == 15
             assert item["default_timeout"] == 120
             assert item["agent_work_dir"] == "/srv/app"
+            assert item["queue_timeout_overridden"] is True
+            assert item["offline_timeout_overridden"] is True
+            assert item["default_timeout_overridden"] is True
 
             updated = await client.put(
                 f"/api/agents/{pid}/client-1",
@@ -611,10 +614,47 @@ class TestAgentExecEnvConfig:
             listing = await client.get("/api/agents/all", headers=headers)
             item = next((a for a in listing.json() if a["agent_id"] == "client-1"), None)
             assert item is not None
-            assert item["queue_timeout"] is None
-            assert item["offline_timeout"] is None
-            assert item["default_timeout"] is None
+            from taskpps.config import get_settings
+
+            defaults = get_settings().executor
+            assert item["queue_timeout"] == defaults.agent_queue_timeout
+            assert item["offline_timeout"] == defaults.agent_offline_timeout
+            assert item["default_timeout"] == defaults.default_timeout
+            assert item["queue_timeout_overridden"] is False
+            assert item["offline_timeout_overridden"] is False
+            assert item["default_timeout_overridden"] is False
             assert item["agent_work_dir"] == ""
+
+    async def test_agent_all_returns_effective_default_timeouts_when_not_overridden(self, app, project_dir):
+        """未单独配置时必须返回全局默认生效值，而不是 None/null。"""
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            headers = await _admin_headers(client)
+            pid = await _project_id(project_dir)
+            created = await client.post(
+                "/api/agents/",
+                headers=headers,
+                json={
+                    "project_id": pid,
+                    "id": "default-1",
+                    "type": "ssh-username-password",
+                    "host": "10.0.0.1",
+                },
+            )
+            assert created.status_code == 201, created.text
+
+            listing = await client.get("/api/agents/all", headers=headers)
+            item = next((a for a in listing.json() if a["agent_id"] == "default-1"), None)
+            assert item is not None
+            from taskpps.config import get_settings
+
+            defaults = get_settings().executor
+            assert item["queue_timeout"] == defaults.agent_queue_timeout
+            assert item["offline_timeout"] == defaults.agent_offline_timeout
+            assert item["default_timeout"] == defaults.default_timeout
+            assert item["queue_timeout_overridden"] is False
+            assert item["offline_timeout_overridden"] is False
+            assert item["default_timeout_overridden"] is False
 
     async def test_reject_invalid_timeouts(self, app, project_dir):
         """超时值非法时返回 400，避免把负数/0 默认超时写进 YAML 后产生歧义。"""

@@ -69,6 +69,12 @@ function makeAgent(overrides: Partial<AgentWithConfig> = {}): AgentWithConfig {
     last_heartbeat: 1700000000,
     running_commands: 0,
     net_status: 'reachable',
+    queue_timeout: 21600,
+    offline_timeout: 300,
+    default_timeout: 3600,
+    queue_timeout_overridden: false,
+    offline_timeout_overridden: false,
+    default_timeout_overridden: false,
     ...overrides,
   }
 }

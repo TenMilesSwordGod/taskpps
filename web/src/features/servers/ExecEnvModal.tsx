@@ -40,6 +40,15 @@ export default function ExecEnvModal({ open, agent, canEdit, onClose }: ExecEnvM
   const [offlineTimeout, setOfflineTimeout] = useState<number | null>(null);
   const [defaultTimeout, setDefaultTimeout] = useState<number | null>(null);
   const [workDir, setWorkDir] = useState('');
+  // v2 (2026-12): 记录打开弹窗时的生效值与是否已覆盖。
+  // 输入框预填当前生效值（未覆盖时即全局默认），保存时若未覆盖且未修改则继续提交 null，
+  // 保持"继承全局默认"的语义，避免每次保存都把默认值固化进 agents yaml。
+  const initialTimeoutsRef = useRef<{ queue: number | null; offline: number | null; default: number | null }>({
+    queue: null,
+    offline: null,
+    default: null,
+  });
+  const timeoutOverriddenRef = useRef({ queue: false, offline: false, default: false });
 
   // v2 (2026-09): 只在弹窗「关→开」时回填。
   // agent 现在由列表实时派生，5s 轮询会不断产生新的对象引用；若依赖 agent 变化
@@ -50,9 +59,22 @@ export default function ExecEnvModal({ open, agent, canEdit, onClose }: ExecEnvM
     if (open && !wasOpenRef.current && agent) {
       setShell(agent.shell ?? '');
       setEnv(agent.env ?? {});
-      setQueueTimeout(agent.queue_timeout ?? null);
-      setOfflineTimeout(agent.offline_timeout ?? null);
-      setDefaultTimeout(agent.default_timeout ?? null);
+      const initialQueue = agent.queue_timeout ?? null;
+      const initialOffline = agent.offline_timeout ?? null;
+      const initialDefault = agent.default_timeout ?? null;
+      setQueueTimeout(initialQueue);
+      setOfflineTimeout(initialOffline);
+      setDefaultTimeout(initialDefault);
+      initialTimeoutsRef.current = {
+        queue: initialQueue,
+        offline: initialOffline,
+        default: initialDefault,
+      };
+      timeoutOverriddenRef.current = {
+        queue: !!agent.queue_timeout_overridden,
+        offline: !!agent.offline_timeout_overridden,
+        default: !!agent.default_timeout_overridden,
+      };
       setWorkDir(agent.agent_work_dir ?? '');
     }
     wasOpenRef.current = open;
@@ -102,12 +124,25 @@ export default function ExecEnvModal({ open, agent, canEdit, onClose }: ExecEnvM
         agentId: agent.agent_id,
         // shell/env 均全量提交：空字符串/空对象表示清除，由后端决定是否从 YAML 移除。
         // v2 (2026-12): 超时 null 表示清除覆盖跟随全局；工作目录空串表示清除。
+        // 未覆盖且保持默认值时同样提交 null，避免把全局默认值固化进 YAML。
         payload: {
           shell: trimmedShell,
           env,
-          queue_timeout: queueTimeout,
-          offline_timeout: offlineTimeout,
-          default_timeout: defaultTimeout,
+          queue_timeout: timeoutPayload(
+            queueTimeout,
+            initialTimeoutsRef.current.queue,
+            timeoutOverriddenRef.current.queue,
+          ),
+          offline_timeout: timeoutPayload(
+            offlineTimeout,
+            initialTimeoutsRef.current.offline,
+            timeoutOverriddenRef.current.offline,
+          ),
+          default_timeout: timeoutPayload(
+            defaultTimeout,
+            initialTimeoutsRef.current.default,
+            timeoutOverriddenRef.current.default,
+          ),
           agent_work_dir: workDir.trim(),
         },
       });
@@ -157,7 +192,7 @@ export default function ExecEnvModal({ open, agent, canEdit, onClose }: ExecEnvM
           <span className="text-xs">
             {missingProject
               ? '该服务器不属于已注册项目（默认 agents/ 目录），只能查看，无法通过网页保存；请先注册项目目录。'
-              : <>保存到 <code>{agent?.source_file || `agents/${agent?.agent_id}.yaml`}</code>；流水线 / 任务中同名环境变量会覆盖此处配置，超时与工作目录留空表示跟随全局默认。</>}
+              : <>保存到 <code>{agent?.source_file || `agents/${agent?.agent_id}.yaml`}</code>；流水线 / 任务中同名环境变量会覆盖此处配置；超时预填当前生效值，工作目录留空使用 Agent 进程工作目录。</>}
           </span>
         }
       />
@@ -197,12 +232,21 @@ export default function ExecEnvModal({ open, agent, canEdit, onClose }: ExecEnvM
         </div>
         {readOnly ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <ReadOnlyRow label="任务排队等待超时" value={formatTimeout(queueTimeout)} />
-            <ReadOnlyRow label="断连等待重连超时" value={formatTimeout(offlineTimeout)} />
-            <ReadOnlyRow label="默认任务超时" value={formatTimeout(defaultTimeout)} />
+            <ReadOnlyRow
+              label="任务排队等待超时"
+              value={formatTimeout(queueTimeout, !!agent?.queue_timeout_overridden)}
+            />
+            <ReadOnlyRow
+              label="断连等待重连超时"
+              value={formatTimeout(offlineTimeout, !!agent?.offline_timeout_overridden)}
+            />
+            <ReadOnlyRow
+              label="默认任务超时"
+              value={formatTimeout(defaultTimeout, !!agent?.default_timeout_overridden)}
+            />
             <ReadOnlyRow
               label="默认工作目录"
-              value={workDir.trim() || '跟随全局默认'}
+              value={workDir.trim() || '默认（Agent 进程工作目录）'}
             />
           </div>
         ) : (
@@ -214,7 +258,7 @@ export default function ExecEnvModal({ open, agent, canEdit, onClose }: ExecEnvM
                 value={queueTimeout}
                 onChange={setQueueTimeout}
                 min={0}
-                help="0 表示不等待直接失败；留空跟随全局默认"
+                help="预填当前生效值；修改后保存为客户端覆盖，清空保存恢复全局默认；0 表示不等待"
               />
               <TimeoutField
                 id="client-offline-timeout"
@@ -222,7 +266,7 @@ export default function ExecEnvModal({ open, agent, canEdit, onClose }: ExecEnvM
                 value={offlineTimeout}
                 onChange={setOfflineTimeout}
                 min={0}
-                help="Agent 断连时等待重连；0 表示不等待"
+                help="预填当前生效值；修改后保存为客户端覆盖，清空保存恢复全局默认；0 表示不等待"
               />
               <TimeoutField
                 id="client-default-timeout"
@@ -230,7 +274,7 @@ export default function ExecEnvModal({ open, agent, canEdit, onClose }: ExecEnvM
                 value={defaultTimeout}
                 onChange={setDefaultTimeout}
                 min={1}
-                help="任务未指定 timeout 时生效；留空跟随全局默认"
+                help="预填当前生效值；修改后保存为客户端覆盖，清空保存恢复全局默认"
               />
             </div>
             <div>
@@ -245,7 +289,7 @@ export default function ExecEnvModal({ open, agent, canEdit, onClose }: ExecEnvM
                 aria-label="默认工作目录"
                 value={workDir}
                 onChange={(e) => setWorkDir(e.target.value)}
-                placeholder="/path/to/workdir（留空使用默认）"
+                placeholder="默认（Agent 进程工作目录）"
                 style={{ fontFamily: 'JetBrains Mono, monospace' }}
                 status={workDirInvalid ? 'error' : undefined}
               />
@@ -255,7 +299,7 @@ export default function ExecEnvModal({ open, agent, canEdit, onClose }: ExecEnvM
                 </div>
               ) : (
                 <div style={{ fontSize: 12, color: '#8C8C8C', marginTop: 4 }}>
-                  任务未指定 cwd 时使用；远程 execution-agent 立即生效
+                  任务未指定 cwd 时使用；留空使用 Agent 进程工作目录
                 </div>
               )}
             </div>
@@ -304,7 +348,7 @@ export default function ExecEnvModal({ open, agent, canEdit, onClose }: ExecEnvM
   );
 }
 
-/** 单个超时输入；null 代表"留空、跟随全局默认"，0 是有效覆盖值（不等待）。 */
+/** 单个超时输入；默认预填当前生效值，清空（null）保存表示恢复全局默认。 */
 function TimeoutField({
   id,
   label,
@@ -332,7 +376,7 @@ function TimeoutField({
         precision={0}
         value={value}
         onChange={(v) => onChange(typeof v === 'number' ? v : null)}
-        placeholder="跟随全局默认"
+        placeholder="留空保存恢复全局默认"
         style={{ width: '100%' }}
       />
       <div style={{ fontSize: 12, color: '#8C8C8C', marginTop: 4 }}>{help}</div>
@@ -350,6 +394,18 @@ function ReadOnlyRow({ label, value }: { label: string; value: string }) {
   );
 }
 
-function formatTimeout(value: number | null): string {
-  return value === null ? '跟随全局默认' : `${value} 秒`;
+function formatTimeout(value: number | null, overridden: boolean): string {
+  if (value === null) return '默认';
+  return overridden ? `${value} 秒` : `${value} 秒（全局默认）`;
+}
+
+/** 未覆盖且保持生效值不变时提交 null，让后端继续保持"跟随全局默认"。 */
+function timeoutPayload(
+  value: number | null,
+  initialValue: number | null,
+  overridden: boolean,
+): number | null {
+  if (value === null) return null;
+  if (!overridden && value === initialValue) return null;
+  return value;
 }
