@@ -4,7 +4,7 @@ set -euo pipefail
 # ============================================================================
 # TaskPPS Hot-Update Script (gunicorn SIGHUP reload)
 # ============================================================================
-# Usage: sudo ./scripts/hotupdate.sh
+# Usage: sudo ./scripts/hotupdate.sh [--index-url <url>]
 #
 # In-flight pipelines are preserved: existing gunicorn workers keep running
 # until their current request finishes, then exit. New workers are spawned
@@ -25,7 +25,9 @@ PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
 SERVICE_NAME="taskpps"
 SERVER_HOME="/opt/taskpps"
 VENV_DIR="$SERVER_HOME/server/.venv"
-PIP_MIRROR="https://pypi.tuna.tsinghua.edu.cn/simple"
+# 默认使用官方 PyPI；热更新时可用 --index-url 覆盖为自建/内网源，避免写死第三方镜像。
+# v2 (2026-12): 原先默认写死清华镜像，部分生产环境无法访问，已改为官方 PyPI。
+PIP_INDEX_URL="https://pypi.org/simple"
 
 # Colors
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; BLUE='\033[0;34m'; NC='\033[0m'
@@ -102,12 +104,15 @@ update_code() {
 
 update_deps() {
     log_step "Updating dependencies (pip)..."
+    log_info "PyPI index: $PIP_INDEX_URL"
     cd "$SERVER_HOME/server"
+    # v2 (2026-12): 显式传入 --index-url(默认官方 PyPI，可在部署时覆盖)，并用单引号包住；
+    # 该值已在 parse_args 校验过空白与单引号，避免破坏 su -c 的命令串。
     su -s /bin/bash taskpps -c "
         export HOME=/var/lib/taskpps
         source ${VENV_DIR}/bin/activate
-        pip install -i ${PIP_MIRROR} --trusted-host pypi.tuna.tsinghua.edu.cn --upgrade pip setuptools wheel
-        pip install -i ${PIP_MIRROR} --trusted-host pypi.tuna.tsinghua.edu.cn -e '.[dev]'
+        pip install --index-url '${PIP_INDEX_URL}' --upgrade pip setuptools wheel
+        pip install --index-url '${PIP_INDEX_URL}' -e '.[dev]'
     "
     log_info "Dependencies updated"
 }
@@ -201,6 +206,62 @@ verify_health() {
     fi
 }
 
+# 校验 --index-url：该值会拼进 su -c 的命令串，必须排除空白和单引号，
+# 并限定 http(s)，否则会在安装依赖时才失败或破坏命令拼接。
+validate_index_url() {
+    local url="$1"
+    [[ -n "$url" ]] || return 1
+    [[ "$url" == http://* || "$url" == https://* ]] || return 1
+    [[ ! "$url" =~ [[:space:]] && "$url" != *"'"* ]] || return 1
+    return 0
+}
+
+show_usage() {
+    echo "Usage: $0 [--index-url <url>]"
+    echo ""
+    echo "Options:"
+    echo "  --index-url <url>   pip 安装依赖使用的 PyPI 源"
+    echo "                      (默认: https://pypi.org/simple)"
+    echo "  -h, --help          显示帮助"
+}
+
+# 解析热更新参数；与 deploy.sh 保持相同的 --index-url 形式，避免两边默认源不一致。
+parse_args() {
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --index-url)
+                if [[ -z "${2:-}" ]]; then
+                    log_error "--index-url requires a value (e.g. https://pypi.org/simple)"
+                    exit 1
+                fi
+                if ! validate_index_url "$2"; then
+                    log_error "Invalid --index-url: $2 (must be an http(s) URL without whitespace or single quotes)"
+                    exit 1
+                fi
+                PIP_INDEX_URL="$2"
+                shift 2
+                ;;
+            --index-url=*)
+                PIP_INDEX_URL="${1#*=}"
+                if ! validate_index_url "$PIP_INDEX_URL"; then
+                    log_error "Invalid --index-url: $PIP_INDEX_URL (must be an http(s) URL without whitespace or single quotes)"
+                    exit 1
+                fi
+                shift
+                ;;
+            -h|--help)
+                show_usage
+                exit 0
+                ;;
+            *)
+                log_error "Unknown argument: $1"
+                show_usage
+                exit 1
+                ;;
+        esac
+    done
+}
+
 main() {
     log_info "Starting TaskPPS HOT update (in-flight pipelines preserved)..."
 
@@ -222,4 +283,5 @@ main() {
     log_info "      Run update.sh for a full restart + cleanup."
 }
 
+parse_args "$@"
 main

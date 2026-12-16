@@ -7,7 +7,8 @@ set -euo pipefail
 # Usage: sudo ./scripts/deploy.sh [install|uninstall|status|restart|logs] \
 #                                 [--workdir <path>] \
 #                                 [--binary-source build|download] \
-#                                 [--release-tag <tag>]
+#                                 [--release-tag <tag>] \
+#                                 [--index-url <url>]
 # ============================================================================
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -15,7 +16,9 @@ PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
 SERVICE_NAME="taskpps"
 SERVICE_FILE="/etc/systemd/system/${SERVICE_NAME}.service"
 VENV_DIR="/opt/taskpps/server/.venv"
-PIP_MIRROR="https://pypi.tuna.tsinghua.edu.cn/simple"
+# 默认使用官方 PyPI；部署时可用 --index-url 覆盖为自建/内网源，避免写死第三方镜像。
+# v2 (2026-12): 原先默认写死清华镜像，部分生产环境无法访问，已改为官方 PyPI。
+PIP_INDEX_URL="https://pypi.org/simple"
 SERVER_HOME="/opt/taskpps"
 BINARY_SOURCE=""   # build | download,由 select_binary_source 填充,也可由 --binary-source 覆盖
 RELEASE_TAG=""     # 仅 download 模式使用,可由 --release-tag 覆盖
@@ -84,9 +87,8 @@ install_python_deps() {
             ;;
     esac
 
-    # Upgrade pip to latest and set China mirror globally
-    log_step "Configuring pip with China mirror..."
-    pip3 config set global.index-url "$PIP_MIRROR" 2>/dev/null || true
+    # v2 (2026-12): 移除原先 pip3 config set 写到全局配置的镜像设置；
+    # 依赖安装改为 --index-url 显式传入，避免污染宿主机全局 pip 配置。
 }
 
 # Create system user
@@ -150,6 +152,7 @@ setup_directories() {
 # Install Python dependencies with pip + venv
 install_project_deps() {
     log_step "Creating virtual environment and installing dependencies..."
+    log_info "PyPI index: $PIP_INDEX_URL"
 
     cd "$SERVER_HOME/server"
 
@@ -157,13 +160,15 @@ install_project_deps() {
     rm -rf .venv .uv.lock
 
     # Create venv as taskpps user
+    # v2 (2026-12): 显式传入 --index-url(默认官方 PyPI，可在部署时覆盖)，并用单引号包住；
+    # 该值已在 parse_args 校验过空白与单引号，避免破坏 su -c 的命令串。
     su -s /bin/bash taskpps -c "
         export HOME=/var/lib/taskpps
         cd $SERVER_HOME/server
         python3 -m venv ${VENV_DIR}
         source ${VENV_DIR}/bin/activate
-        pip install -i ${PIP_MIRROR} --trusted-host pypi.tuna.tsinghua.edu.cn --upgrade pip setuptools wheel
-        pip install -i ${PIP_MIRROR} --trusted-host pypi.tuna.tsinghua.edu.cn -e '.[dev]'
+        pip install --index-url '${PIP_INDEX_URL}' --upgrade pip setuptools wheel
+        pip install --index-url '${PIP_INDEX_URL}' -e '.[dev]'
     "
 
     chown -R taskpps:taskpps "$SERVER_HOME/server/.venv"
@@ -189,14 +194,14 @@ build_web_ui() {
         case $os_type in
             debian)
                 apt-get install -y -qq nodejs npm 2>/dev/null || {
-                    # 尝试 NodeSource（使用清华镜像）
-                    curl -fsSL https://mirrors.tuna.tsinghua.edu.cn/nodesource/deb_20.x/setup_20.x | bash -
+                    # 尝试 NodeSource（官方源；v2 2026-12 移除清华镜像依赖）
+                    curl -fsSL https://deb.nodesource.com/setup_20.x | bash -
                     apt-get install -y -qq nodejs
                 }
                 ;;
             rhel)
                 yum install -y nodejs npm 2>/dev/null || {
-                    curl -fsSL https://mirrors.tuna.tsinghua.edu.cn/nodesource/rpm_20.x/setup_20.x | bash -
+                    curl -fsSL https://rpm.nodesource.com/setup_20.x | bash -
                     yum install -y nodejs
                 }
                 ;;
@@ -519,7 +524,20 @@ install() {
     log_info "  Health:    http://$(hostname -I | awk '{print $1}'):26521/api/health"
 }
 
-# Parse CLI args,设置全局 BINARY_SOURCE / RELEASE_TAG,并 echo 子命令
+# 校验 --index-url：该值会拼进 su -c 的命令串，必须排除空白和单引号，
+# 并限定 http(s)，否则会在安装依赖时才失败或破坏命令拼接。
+validate_index_url() {
+    local url="$1"
+    [[ -n "$url" ]] || return 1
+    [[ "$url" == http://* || "$url" == https://* ]] || return 1
+    [[ ! "$url" =~ [[:space:]] && "$url" != *"'"* ]] || return 1
+    return 0
+}
+
+# Parse CLI args,设置全局 CMD / BINARY_SOURCE / RELEASE_TAG / PIP_INDEX_URL
+# v2 (2026-12): 原先在调用方用 CMD=$(parse_args "$@") 取值，命令替换会开子 shell，
+# 导致 BINARY_SOURCE / RELEASE_TAG / PIP_INDEX_URL 赋值丢失、log_warn 输出被吞进命令名；
+# 改为直接调用并写入全局 CMD 返回子命令，确保 --index-url 等参数真正生效。
 parse_args() {
     local args=()
     while [[ $# -gt 0 ]]; do
@@ -557,6 +575,26 @@ parse_args() {
                 RELEASE_TAG="${1#*=}"
                 shift
                 ;;
+            --index-url)
+                if [[ -z "${2:-}" ]]; then
+                    log_error "--index-url requires a value (e.g. https://pypi.org/simple)"
+                    exit 1
+                fi
+                if ! validate_index_url "$2"; then
+                    log_error "Invalid --index-url: $2 (must be an http(s) URL without whitespace or single quotes)"
+                    exit 1
+                fi
+                PIP_INDEX_URL="$2"
+                shift 2
+                ;;
+            --index-url=*)
+                PIP_INDEX_URL="${1#*=}"
+                if ! validate_index_url "$PIP_INDEX_URL"; then
+                    log_error "Invalid --index-url: $PIP_INDEX_URL (must be an http(s) URL without whitespace or single quotes)"
+                    exit 1
+                fi
+                shift
+                ;;
             -h|--help)
                 args+=("help")
                 shift
@@ -568,7 +606,7 @@ parse_args() {
         esac
     done
     set -- "${args[@]}"
-    echo "${1:-install}"
+    CMD="${1:-install}"
 }
 
 # 打印帮助(单独抽出来,这样 --help 和默认 usage 都复用)
@@ -591,10 +629,12 @@ show_usage() {
     echo "                            非交互模式默认 build,交互模式会询问"
     echo "  --release-tag <tag>       download 模式使用的 release tag,例如 v1.2.3"
     echo "                            (默认: git describe --tags 自动解析)"
+    echo "  --index-url <url>         pip 安装依赖使用的 PyPI 源"
+    echo "                            (默认: https://pypi.org/simple)"
 }
 
 # Main
-CMD=$(parse_args "$@")
+parse_args "$@"
 case "$CMD" in
     install)
         install
