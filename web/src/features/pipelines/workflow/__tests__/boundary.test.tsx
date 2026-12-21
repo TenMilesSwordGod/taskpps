@@ -122,6 +122,11 @@ describe('边界场景: 深层嵌套', () => {
     // 检查 Post 父容器
     const postParent = nodes.find(n => n.type === 'editorPostParent');
     expect(postParent).toBeDefined();
+    // v17 (2026-12-21，用户反馈圆点太多太密): 仅配置了 post 钩子的子流水线才常显 post 端口
+    const subNodes = nodes.filter(n => n.type === 'editorSubPipeline');
+    expect(subNodes.find(n => n.data?.label === 'level3')?.data?.hasPost).toBe(true);
+    expect(subNodes.find(n => n.data?.label === 'level1')?.data?.hasPost).toBe(false);
+    expect(subNodes.find(n => n.data?.label === 'level2')?.data?.hasPost).toBe(false);
 
     // 检查 Task 节点层级关系
     const taskNodes = nodes.filter(n => n.type === 'editorTask');

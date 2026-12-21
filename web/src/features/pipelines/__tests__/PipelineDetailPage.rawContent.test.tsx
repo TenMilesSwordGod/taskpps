@@ -10,8 +10,10 @@ import type { PipelineDetail } from '@/types'
  * Pydantic schema 未声明的字段（如用户流水线里的裸 `task:` 步骤列表）被静默丢弃，
  * 用户看到的内容与真实文件不一致。
  *
- * 契约：存在 raw_content 时，点「YAML 编辑器」后 CodeMirror 收到的 value
- * 必须等于 raw_content；缺失时才回退 pipelineToYaml。
+ * 契约：存在 raw_content 时，进入统一编辑模式后并排显示的 YAML 编辑器
+ * CodeMirror 收到的 value 必须等于 raw_content；缺失时才回退 pipelineToYaml。
+ * v15 (2026-12-21，用户反馈): 查看模式不再有独立「YAML 编辑器」入口，YAML 编辑收进编辑模式。
+ * v16 (2026-12-21): 编辑模式默认画布 + YAML 并排展示，不再需要切换分段工作区。
  */
 
 const RAW_YAML = `name: raw-fidelity
@@ -93,14 +95,15 @@ function renderPage() {
 describe('PipelineDetailPage — YAML 编辑器展示文件原文', () => {
   afterEach(() => cleanup())
 
-  it('存在 raw_content 时编辑器展示原文（保留 task: 等模型未声明字段）', () => {
+  it('存在 raw_content 时编辑器展示原文（保留 task: 等模型未声明字段）', async () => {
     renderPage()
 
-    // v8 (2026-12): 顶栏“YAML 编辑器”触发器由 foundation 的 shadcn Button 渲染
-    expect(screen.getByRole('button', { name: /YAML 编辑器/ })).toBeInTheDocument()
-    fireEvent.click(screen.getByText('YAML 编辑器'))
+    // v15/v16: 查看模式只保留「编辑模式」入口；进入编辑模式后 YAML 面板默认并排可见
+    expect(screen.queryByRole('button', { name: /YAML 编辑器/ })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /编辑模式/ }))
 
-    const editor = screen.getByTestId('yaml-editor')
+    // v14 (2026-12): 编辑器按需加载，等待 Suspense 解析完成
+    const editor = await screen.findByTestId('yaml-editor')
     expect(editor.textContent).toContain('task:')
     expect(editor.textContent).toContain('run: ls')
     expect(editor.textContent).toBe(RAW_YAML)

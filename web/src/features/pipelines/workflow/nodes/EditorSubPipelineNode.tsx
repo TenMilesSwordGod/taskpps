@@ -14,6 +14,8 @@ interface EditorSubPipelineNodeData {
   collapsed?: boolean;
   childrenCount?: number;
   atomicCount?: number;
+  /** v17 (2026-12-21): 是否配置了 post 钩子（yamlToNodes 派生）；无 post 时 post 端口降级为次要端口按需显形 */
+  hasPost?: boolean;
   [key: string]: unknown;
 }
 
@@ -25,8 +27,10 @@ interface EditorSubPipelineNodeData {
  * v5 (2026-07): 端口方位改为 上 in / 下 out，与 TB 布局一致，消除两侧绕线。
  * v8 (2026-12): 端口样式统一走 WorkflowHandle（语义 token + 只读透明）。
  * v13 (2026-12-21，LTR): 恢复 左 in / 右 out / 右偏下 post，与任务瓦片端口同侧。
+ * v17 (2026-12-21，用户反馈圆点太多太密): 无 post 配置的容器不再常显 post 圆点——
+ * 仅当 hasPost 为真（有 Post 父容器连线语义）时常显，否则作为次要端口 hover/选中/拖线才显形。
  */
-function SubPipelineHandles({ readOnly }: { readOnly: boolean }) {
+function SubPipelineHandles({ readOnly, hasPost }: { readOnly: boolean; hasPost: boolean }) {
   return (
     <>
       <WorkflowHandle id="in" type="target" position="left" readOnly={readOnly} />
@@ -36,6 +40,7 @@ function SubPipelineHandles({ readOnly }: { readOnly: boolean }) {
         type="source"
         position="right"
         readOnly={readOnly}
+        secondary={!hasPost}
         style={{ top: 'calc(50% + 18px)' }}
       />
     </>
@@ -58,6 +63,8 @@ function EditorSubPipelineNode({ id, data, selected }: { id: string; data: Edito
   const maxParallel = data.maxConcurrentTasks;
   const selectedClass = selected && 'ring-2 ring-ring/25';
   const collapsed = data.collapsed === true;
+  // v17: 只有真正配置了 post 的容器才常显第三个端口，避免每个分组右侧都挂两个圆点
+  const hasPost = data.hasPost === true;
 
   const { setNodes } = useReactFlow();
   const nodeId = useNodeId();
@@ -104,7 +111,7 @@ function EditorSubPipelineNode({ id, data, selected }: { id: string; data: Edito
             handleClassName="workflow-resize-handle"
           />
         )}
-        <SubPipelineHandles readOnly={readOnly} />
+        <SubPipelineHandles readOnly={readOnly} hasPost={hasPost} />
         <Layers className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
         <span className="min-w-0 shrink truncate text-[13px] font-semibold leading-[18px] text-foreground" title={label}>
           {label}
@@ -150,7 +157,7 @@ function EditorSubPipelineNode({ id, data, selected }: { id: string; data: Edito
           handleClassName="workflow-resize-handle"
         />
       )}
-      <SubPipelineHandles readOnly={readOnly} />
+      <SubPipelineHandles readOnly={readOnly} hasPost={hasPost} />
 
       {/* 标题栏：h-9 (36px) 与 nodeMetrics.headerHeight 对齐，布局据此为子节点留位 */}
       <div className="absolute inset-x-0 top-0 flex h-9 items-center gap-1.5 rounded-t-3xl border-b border-border/40 bg-transparent px-3">

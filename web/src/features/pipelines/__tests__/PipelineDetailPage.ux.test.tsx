@@ -1,5 +1,8 @@
 /**
- * PipelineDetailPage（查看模式 YAML）UX 补测（2026-09，QA 审计）。
+ * PipelineDetailPage（编辑模式 YAML 工作区）UX 补测（2026-09，QA 审计）。
+ * v15 (2026-12-21，用户反馈): 查看模式严格只读，YAML 编辑收进统一编辑模式；
+ * v16 (2026-12-21): 编辑模式默认画布 + YAML 并排展示，YAML 编辑器无需切换标签即可直接输入。
+ * 本文件覆盖的未保存标记/离开守卫/保存反馈契约随之迁移到编辑模式。
  *
  * 覆盖维度：未保存状态可见性 / 离开守卫 / 保存反馈。
  * 背景：现有用例覆盖 raw_content 原文展示；但查看模式下修改 YAML 后
@@ -92,11 +95,11 @@ function renderPage() {
   )
 }
 
-/** 打开 YAML 编辑器并返回输入框 */
-function openEditor() {
+/** v15/v16 (2026-12-21): 进入编辑模式（YAML 面板默认并排打开），返回编辑器输入框 */
+async function openEditor() {
   renderPage()
-  fireEvent.click(screen.getByText('YAML 编辑器'))
-  return screen.getByLabelText('yaml-input') as HTMLInputElement
+  fireEvent.click(screen.getByRole('button', { name: /编辑模式/ }))
+  return (await screen.findByLabelText('yaml-input')) as HTMLInputElement
 }
 
 beforeEach(() => {
@@ -110,9 +113,9 @@ afterEach(() => {
   cleanup()
 })
 
-describe('<PipelineDetailPage /> 查看模式 YAML UX-未保存状态', () => {
-  it('UX-修改 YAML 后展示「未保存」标记，提示用户改动未落盘', () => {
-    const input = openEditor()
+describe('<PipelineDetailPage /> 编辑模式 YAML UX-未保存状态', () => {
+  it('UX-修改 YAML 后展示「未保存」标记，提示用户改动未落盘', async () => {
+    const input = await openEditor()
     fireEvent.change(input, { target: { value: RAW_YAML + '\n# changed' } })
 
     const mark = screen.getByText('未保存')
@@ -122,9 +125,9 @@ describe('<PipelineDetailPage /> 查看模式 YAML UX-未保存状态', () => {
     expect(mark.querySelector('span')).toHaveClass('bg-destructive')
   })
 
-  it('UX-查看模式存在未保存修改时注册 beforeunload 守卫，防止关闭标签页丢失', () => {
+  it('UX-编辑模式存在未保存修改时注册 beforeunload 守卫，防止关闭标签页丢失', async () => {
     const addSpy = vi.spyOn(window, 'addEventListener')
-    const input = openEditor()
+    const input = await openEditor()
     fireEvent.change(input, { target: { value: RAW_YAML + '\n# changed' } })
 
     expect(addSpy.mock.calls.some((c) => c[0] === 'beforeunload')).toBe(true)
@@ -132,20 +135,21 @@ describe('<PipelineDetailPage /> 查看模式 YAML UX-未保存状态', () => {
   })
 })
 
-describe('<PipelineDetailPage /> 查看模式 YAML UX-保存反馈', () => {
-  it('UX-保存触发接口且携带修改后的内容', () => {
-    const input = openEditor()
+describe('<PipelineDetailPage /> 编辑模式 YAML UX-保存反馈', () => {
+  it('UX-保存触发接口且携带修改后的内容', async () => {
+    const input = await openEditor()
     fireEvent.change(input, { target: { value: 'name: changed\npipelines: []\n' } })
     fireEvent.click(screen.getByText('mock-save'))
 
     expect(mockMutateById).toHaveBeenCalledWith('name: changed\npipelines: []\n', expect.any(Object))
-    // v8 (2026-12): 打开编辑器后工具栏入口切换为“关闭编辑器”
-    expect(screen.getByRole('button', { name: /关闭编辑器/ })).toBeInTheDocument()
+    // v15 (2026-12-21): 统一编辑模式后顶栏保留「查看模式 / 保存」，不再有“关闭编辑器”
+    expect(screen.getByRole('button', { name: /查看模式/ })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /关闭编辑器/ })).not.toBeInTheDocument()
   })
 
-  it('UX-保存成功后提示「已保存」', () => {
+  it('UX-保存成功后提示「已保存」', async () => {
     mockMutateById.mockImplementation((_content: string, opts?: { onSuccess?: () => void }) => opts?.onSuccess?.())
-    const input = openEditor()
+    const input = await openEditor()
     fireEvent.change(input, { target: { value: 'name: changed\npipelines: []\n' } })
     fireEvent.click(screen.getByText('mock-save'))
 
@@ -153,9 +157,9 @@ describe('<PipelineDetailPage /> 查看模式 YAML UX-保存反馈', () => {
     return expect(screen.findByText('已保存')).resolves.toBeInTheDocument()
   })
 
-  it('UX-保存失败时提示失败原因且编辑器内容保留（不丢用户输入）', () => {
+  it('UX-保存失败时提示失败原因且编辑器内容保留（不丢用户输入）', async () => {
     mockMutateById.mockImplementation((_content: string, opts?: { onError?: (e: Error) => void }) => opts?.onError?.(new Error('409 冲突')))
-    const input = openEditor()
+    const input = await openEditor()
     fireEvent.change(input, { target: { value: 'name: changed\npipelines: []\n' } })
     fireEvent.click(screen.getByText('mock-save'))
 
@@ -164,8 +168,8 @@ describe('<PipelineDetailPage /> 查看模式 YAML UX-保存反馈', () => {
     })
   })
 
-  it('UX-空内容保存给出明确错误反馈且不发请求（不静默失败）', () => {
-    const input = openEditor()
+  it('UX-空内容保存给出明确错误反馈且不发请求（不静默失败）', async () => {
+    const input = await openEditor()
     fireEvent.change(input, { target: { value: '' } })
     fireEvent.click(screen.getByText('mock-save'))
 

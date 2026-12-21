@@ -210,6 +210,11 @@ export function yamlToNodes(pipeline: PipelineDetail): YamlToNodesResult {
           // v7 (2026-08): 暂存 subpipeline.artifacts 与完整 config，供 nodesToYaml 回填
           artifacts: sub.artifacts ?? [],
           config: sub.config ?? null,
+          // v17 (2026-12-21，用户反馈圆点太多太密): 只有真正配置了 post 钩子的子流水线
+          // 才常显第三个 post 端口；其余单靠端口悬停/选中显形，避免每个分组右侧叠两个圆点。
+          hasPost: !!(sub.post && (
+            sub.post.on_fail?.length || sub.post.on_success?.length || sub.post.always?.length
+          )),
         },
       });
     }

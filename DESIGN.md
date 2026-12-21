@@ -141,6 +141,26 @@
 - **单一草稿/保存/守卫**：进入编辑模式从磁盘 `raw_content`（缺失回退 `pipelineToYaml`）生成干净草稿；`editorDirty || yamlDirty` 统一驱动标题「未保存」红点、保存按钮、退出确认（`exit-edit`）、触发运行确认（文案改为「存在未保存的修改…画布与 YAML 中未保存的修改不会被包含」）、beforeunload；保存成功后两者与 `markClean` 同步清零。YamlEditor 新增 `flushValue()`（同步冲刷 debounce 返回当前文档）、`showSaveButton`、`onDirty`（输入即时脏但外部 value 同步不误报）、MutationObserver 主题与延迟加载保持。
 - **验收**：tsc 0 error；lint 0 error/22 既有 warning；`vitest src/features/pipelines` 58 files/692 tests 通过（新增 `unifiedEdit.test.tsx` 6 用例 + YamlEditor flush/showSave/onDirty 3 用例）；`playwright e2e/pipeline-detail.spec.ts` 与 `pipelines.spec.ts` 4/4 通过；build 成功（`index-Z7-Cc3i_.js` / `PipelineDetailPage-DSxiTOTH.js` / `YamlEditor-xxf65a4W.js`）；Docker `taskpps-review:latest` 重建 `7f2f8d509a64` healthy；26522 真实截图 `docs/review/screenshots/round8/final/` 14 张 + `visual-evidence.json`（14 checks / 17 files，`verify-visual-evidence.mjs` ok）+ `metrics.json`：1440/1280 light/dark 0 横向溢出、0 console error；1440 编辑 YAML 面板 1100×667（CodeMirror 1098×617），分段控件 137×36，查看模式无 YAML 入口。
 
+## 12. v16 编辑模式画布与 YAML 并排实时渲染（2026-12-21，用户追问）
+
+> 用户反馈：「就不能一边看画布 一边编辑渲染吗？」—— v15 的互斥「画布 / YAML」分段切换不满足“边看画布边编辑渲染”；完整审计见 `docs/review/round9-audit.md`，截图在 `docs/review/screenshots/round9/final/`。
+
+- **布局**：编辑模式默认并排显示画布 + YAML（页头提供「隐藏 YAML / YAML 编辑器」开关，不再用分段切换工作区）；使用官方 `ResizablePanelGroup` 分栏，默认画布 72% / YAML 28%（v4 尺寸用字符串百分比），可拖拽宽度；YAML 面板打开时隐藏节点面板与帮助面板（全局状态保留，折叠 YAML 后恢复 v14 布局）；`onLayoutChanged` 与开合 YAML 时递增 `canvasRevision` 作为画布 key，确保 React Flow 在新宽度下重新 fitView（1440 分栏画布 832px 75% 完整显示 13 节点 0 裁切）。
+- **双向实时同步**：
+  - YAML → 画布：合法 YAML 解析成功即调用 `applyPipelineToCanvas`（canonical 变化才重挂画布并更新 `editNodes/editEdges`），仅改注释不重挂保留视口；非法 YAML 保留上次有效画布、`readOnly` 锁定编辑并在画布顶部显示「当前 YAML 非法，画布展示的是上一次有效版本」横幅（可关闭，错误变化自动恢复）；修复后自动解除。
+  - 画布 → YAML：`handleGraphChange` 用 `nodesToYaml → pipelineToYaml` 实时写回 `yamlText` 并标脏；通过与上次 canonical 对比跳过折叠/展开等无 YAML 变化的回调，保留草稿原文与注释；CodeMirror 外部 value 同步由 `externalSyncRef` 守卫不反向触发 onChange；折叠 YAML 前 `flushValue()` 冲刷 debounce。
+- **统一保存/守卫**：编辑模式保存统一冲刷 YAML 草稿（面板开合均生效）；画布与 YAML 间任意 dirty 驱动标题「未保存」、保存按钮、退出确认、触发运行确认与 beforeunload；画布序列化错误在保存前 toast 拦截；查看模式仍严格只读无 YAML 入口，文件模式不变。
+- **验收**：tsc 0 error；lint 0 error/22 既有 warning；`vitest run src/features/pipelines` 58 files/692 tests 通过（`unifiedEdit.test.tsx` v16 6 用例覆盖并排/折叠/双向同步/非法只读/保存冲刷/守卫）；`playwright test e2e/pipeline-detail.spec.ts e2e/pipelines.spec.ts` 4/4 通过（真实浏览器验证 YAML 替换实时渲染新节点、非法 YAML 横幅与上次有效画布、面板折叠恢复节点面板、属性改名实时写回 YAML、退出确认丢弃）；build 成功（`index-BXjCMSIL.js` / `PipelineDetailPage-e0rq9d7g.js` / `YamlEditor-BGxQ2ent.js`）；Docker `taskpps-review:latest` 重建 `b15e971dcd4a` healthy；`docs/review/screenshots/round9/final/` 14 张 + `metrics.json`（1440/1280 light/dark 0 横向溢出 / 0 console error；1440 并排画布 832×667、YAML 323×667，1280 画布 716×567、YAML 279×567）+ `visual-evidence.json`（`verify-visual-evidence.mjs` ok）。已知边界：1280 编辑模式 `minZoom=0.7` 下 START/END 边缘约 13px 需微平移/拖宽（与 v14 编辑画布既有行为一致）。
+
+## 13. v17 精简编辑画布端口圆点（2026-12-21，用户反馈）
+
+> 用户反馈：「这圆点你看看 也太多太密了，为啥这么多？demo 的我理解 有进又有出，但是为啥像 demo 右侧有4个？一组 demo 的 一组 END 的？」完整审计见 `docs/review/round10-audit.md`，前后截图在 `docs/review/screenshots/round10/`。
+
+- **根因**：`WorkflowHandle` 12px 白点 + 编辑模式 CSS 全量常显；Task、SubPipeline、根 Pipeline 都渲染 `in/out/post` 三端口（种子流水线共 35 个可见圆点）。Task 的 `post` 在 YAML schema 中不存在（`nodesToYaml` 仅支持 SubPipeline/Pipeline → PostParent）；根 Pipeline 是 sr-only 全画布包络（端点落在画布边界像多出一组）；未配 post 的分组也常显 post 叠加在 out 下方 18px。
+- **修复**：Task 仅保留 `in/out`（2 端口，删除 task 级 post）；SubPipeline `post` 按 `data.hasPost`（yamlToNodes 依据 `sub.post` 钩子派生）决定常显，否则加 `workflow-handle-secondary` 默认 `opacity:0 + pointer-events:none`，仅节点 hover / focus / 选中 / 拖线时显形；根 Pipeline 三端口 `hidden`（保留 DOM 锚点但始终透明不可连）；端口尺寸 12→10px。START/END 与 Post 容器各 1 端口保持不变。
+- **结果**：种子流水线可见端口 35→22（DOM 28 = 22 可见 + 3 分组次要 post + 3 根隐藏）；demo 单任务分组可见端口 11→6，demo 右侧由 4 点降为 2 点（live-task.out + demo.out），hover demo 时 post 次要端口才显形（6→7）；每个任务右侧 2→1、每个无 post 分组右侧 2→1、根容器 3→0。
+- **验收**：tsc 0 error；lint 0 error/22 既有 warning；`vitest run src/features/pipelines` 58 files/693 tests 通过（更新 containerValidation/portBehavior/edgeRendering 并新增 boundary hasPost 断言）；`playwright test e2e/pipeline-detail.spec.ts e2e/pipelines.spec.ts` 4/4 通过（新增 Task 端口数=2、无 task post、分组 post 次要 opacity=0、根端口隐藏）；build 成功；Docker `taskpps-review:latest` 重建 `4acd58fc04d6` healthy；`docs/review/screenshots/round10/final/` 15 张 + `metrics.json`（totalHandles=28 / visibleHandles=22 / secondary=3 / hidden=3，1440/1280 light/dark 0 溢出 / 0 console error）+ `visual-evidence.json`（15 checks，`verify-visual-evidence.mjs` ok）；修复前截图归档 `round10/before/`。
+
 ## 11. v15 画布全组件实测修复（2026-12-21，用户要求"所有组件实测"）
 
 > 用临时全组件流水线（Task 4 类型 + SubPipeline 顺序/并行 + PostParent 与 on_fail/on_success/always + START/END + Pipeline）与 12 条有效种子流水线、1 条非法草稿，对 26522 做真实 Chromium 逐组件验收（31/31 项）。完整记录见 `docs/review/round8-audit.md`、证据 `docs/review/screenshots/round8/visual-evidence.json`。

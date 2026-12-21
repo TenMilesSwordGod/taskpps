@@ -100,7 +100,7 @@ describe('START/END 展示边与连线视觉（v14）', () => {
 });
 
 describe('Handle 对齐瓦片（v14）', () => {
-  it('Task 的 in/out 在瓦片中心 y=44px、post 在 y=64px', () => {
+  it('Task 仅有 in/out 在瓦片中心 y=44px，无 post 端口（v17 去噪）', () => {
     const { container, unmount } = renderWithProvider(
       <EditorTaskNode data={{ task: { name: 'compile', command: 'echo', env: {}, retry: 0, depends_on: [] } }} />,
     );
@@ -108,7 +108,8 @@ describe('Handle 对齐瓦片（v14）', () => {
     const byId = Object.fromEntries(handles.map((h) => [h.getAttribute('data-handleid'), h]));
     expect(byId.in.style.top).toBe('44px');
     expect(byId.out.style.top).toBe('44px');
-    expect(byId.post.style.top).toBe('64px');
+    expect(byId.post).toBeUndefined();
+    expect(handles).toHaveLength(2);
     unmount();
   });
 

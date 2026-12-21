@@ -13,7 +13,7 @@ import type { TaskYAML } from '@/types';
  * 容器嵌套规则校验测试
  * 验证:
  *   1. 各节点类型渲染结构正确（handle 端口、标签、样式）
- *   2. SubPipeline/Task 容器有 in/out/post 三端口
+ *   2. SubPipeline 有 in/out + 按需 post 端口；Task 仅有 in/out（v17 去噪）
  *   3. Post 父容器仅有 in 端口（不可再嵌套子容器端口）
  *   4. Post 子容器具有正确的 variant 样式
  *   5. Start/End 哨兵节点结构
@@ -43,7 +43,7 @@ describe('SubPipeline 容器节点', () => {
     unmount();
   });
 
-  it('有 in/out/post 三端口 handle', () => {
+  it('有 in/out/post 三端口 handle；无 post 配置时 post 为次要端口（默认隐藏）', () => {
     const { container, unmount } = renderWithProvider(
       <EditorSubPipelineNode data={{ label: 'build' }} />,
     );
@@ -53,6 +53,21 @@ describe('SubPipeline 容器节点', () => {
     expect(handleIds).toContain('out');
     expect(handleIds).toContain('post');
     expect(handles.length).toBe(3);
+    const postHandle = container.querySelector('[data-handleid="post"]') as HTMLElement;
+    // v17 (2026-12-21，用户反馈圆点太多太密): 无 post 配置时 post 端口不常显，仅 hover/选中/拖线显形
+    expect(postHandle).toHaveClass('workflow-handle-secondary');
+    expect(postHandle).toHaveAttribute('data-handle-secondary', 'true');
+    unmount();
+  });
+
+  it('配置了 post 钩子的 SubPipeline 才常显 post 端口（非次要）', () => {
+    const { container, unmount } = renderWithProvider(
+      <EditorSubPipelineNode data={{ label: 'build', hasPost: true }} />,
+    );
+    const postHandle = container.querySelector('[data-handleid="post"]') as HTMLElement;
+    expect(postHandle).not.toBeNull();
+    expect(postHandle).not.toHaveClass('workflow-handle-secondary');
+    expect(postHandle).not.toHaveAttribute('data-handle-secondary');
     unmount();
   });
 
@@ -83,7 +98,7 @@ describe('Task 容器节点', () => {
     unmount();
   });
 
-  it('有 in/out/post 三端口 handle', () => {
+  it('只有 in/out 两端口 handle（Task 无 post 语义，v17 去噪）', () => {
     const { container, unmount } = renderWithProvider(
       <EditorTaskNode data={{ task: makeTask('test') }} />,
     );
@@ -91,8 +106,8 @@ describe('Task 容器节点', () => {
     const handleIds = Array.from(handles).map(h => h.getAttribute('data-handleid'));
     expect(handleIds).toContain('in');
     expect(handleIds).toContain('out');
-    expect(handleIds).toContain('post');
-    expect(handles.length).toBe(3);
+    expect(handleIds).not.toContain('post');
+    expect(handles.length).toBe(2);
     unmount();
   });
 
@@ -205,6 +220,12 @@ describe('Pipeline 根容器节点', () => {
     expect(handleIds).toContain('in');
     expect(handleIds).toContain('out');
     expect(handleIds).toContain('post');
+    // v17 (2026-12-21): 根容器是 sr-only 全画布包络，端口保留 DOM 锚点但始终隐藏
+    for (const handle of handles) {
+      expect(handle).toHaveClass('workflow-handle');
+      expect((handle as HTMLElement).style.opacity).toBe('0');
+      expect((handle as HTMLElement).style.pointerEvents).toBe('none');
+    }
     unmount();
   });
 });

@@ -179,12 +179,23 @@
   transition: opacity 120ms ease, box-shadow 120ms ease;
 }
 
+/*
+ * v17 (2026-12-21，用户反馈圆点太多太密): 次要端口（如未配置 post 的 SubPipeline 的
+ * post 端口）默认隐藏，仅节点 hover / focus / 选中 / 拖线时显形，减少编辑模式常驻白点；
+ * 隐藏时 pointer-events:none 避免误点，hover 显形时恢复可连接。
+ */
+.workflow-canvas .react-flow__node .react-flow__handle.workflow-handle-secondary {
+  opacity: 0;
+  pointer-events: none;
+}
+
 .workflow-canvas .react-flow__node:hover .react-flow__handle,
 .workflow-canvas .react-flow__node:focus-within .react-flow__handle,
 .workflow-canvas .react-flow__node:has([data-selected="true"]) .react-flow__handle,
 .workflow-canvas .react-flow__node:has(.react-flow__handle.connectingfrom) .react-flow__handle,
 .workflow-canvas .react-flow__node:has(.react-flow__handle.connectingto) .react-flow__handle {
   opacity: 1;
+  pointer-events: auto;
   box-shadow: 0 0 0 3px color-mix(in oklch, var(--ring) 18%, transparent);
 }
 

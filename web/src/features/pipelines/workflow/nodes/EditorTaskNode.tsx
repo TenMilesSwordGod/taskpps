@@ -28,12 +28,14 @@ interface EditorTaskNodeData {
  * v8 (2026-12): 端口样式统一走 WorkflowHandle（语义 token + 只读透明）。
  * v13 (2026-12-21，n8n 式 LTR 画布): 主流程改为左→右，端口回到 左 in / 右 out，
  * post 仍在右侧偏下（top 75%）与主输出错开，与 n8n 多输出的竖排语义一致。
+ * v17 (2026-12-21，用户反馈圆点太多太密): 移除 Task 的 post 端口 —— YAML schema 只有
+ * SubPipeline.pipeline.post 后置钩子，任务级 post 连线会被 nodesToYaml 判为无法映射并报错；
+ * 任务节点只保留有语义的 in（左）/ out（右）两端口，避免每个任务右侧叠两个白点。
  */
 function TaskHandles({ readOnly, collapsed = false }: { readOnly: boolean; collapsed?: boolean }) {
-  // v14 (2026-12-21): Handle 与 80px 瓦片的垂直中心对齐（y=44），post 在瓦片下部（y=64）；
+  // v14 (2026-12-21): Handle 与 80px 瓦片的垂直中心对齐（y=44）；
   // 折叠态节点是横向小卡，Handle 回到默认 50% 居中。
   const centerY = collapsed ? undefined : WORKFLOW_TILE.taskCenterY;
-  const postY = collapsed ? undefined : WORKFLOW_TILE.taskPostY;
   return (
     <>
       {/* In 端口 — 左侧（接收上游） */}
@@ -41,15 +43,6 @@ function TaskHandles({ readOnly, collapsed = false }: { readOnly: boolean; colla
 
       {/* Out 端口 — 右侧（连向下游） */}
       <WorkflowHandle id="out" type="source" position="right" readOnly={readOnly} style={centerY != null ? { top: centerY } : undefined} />
-
-      {/* Post 端口 — 右侧偏下（与 out 错开，用于挂接 Post） */}
-      <WorkflowHandle
-        id="post"
-        type="source"
-        position="right"
-        readOnly={readOnly}
-        style={postY != null ? { top: postY } : undefined}
-      />
     </>
   );
 }

@@ -49,6 +49,13 @@ import {
 export interface YamlEditorRef {
   /** 滚动到指定行（1-indexed），并临时高亮 2s */
   scrollToLine: (line: number) => void;
+  /**
+   * v15 (2026-12-21): 冲刷 debounce 并返回 CodeMirror 当前文档字符串。
+   * 为什么需要：统一编辑模式后，顶栏保存/切回画布可能在 300ms debounce 窗口内触发，
+   * 父组件必须同步拿到最新输入，不能再读可能滞后的 yamlText state；
+   * 仅在确有待处理变更时才回调 onChange，避免“只看一眼 YAML 再切回”被误标为未保存。
+   */
+  flushValue: () => string;
 }
 
 /**
@@ -173,6 +180,13 @@ export interface YamlEditorProps {
   value: string;
   /** 内容变化回调（已 debounce） */
   onChange: (value: string) => void;
+  /**
+   * v15 (2026-12-21): 输入发生时的即时回调（未 debounce）。
+   * 为什么需要：统一编辑模式的页头「保存」按钮按 dirty 禁用；若等 300ms debounce
+   * 才把 dirty 传给页面，用户快速输入后立刻点保存会点到禁用按钮（丢失操作）。
+   * 只用于 dirty/离开守卫，不承载文本解析（文本仍由 onChange 防抖后交给页面）。
+   */
+  onDirty?: () => void;
   /** YAML 校验错误（统一结构：message, line?, column?, path?） */
   error?: ValidationError | null;
   /** 编辑器高度 */
@@ -185,6 +199,12 @@ export interface YamlEditorProps {
   onSave?: (content?: string) => void;
   /** 是否正在保存 */
   saving?: boolean;
+  /**
+   * v15 (2026-12-21): 是否在编辑器工具栏渲染保存按钮（默认 true）。
+   * 统一编辑模式的 YAML 工作区使用页头唯一「保存」按钮，避免同一工作区出现两个保存入口；
+   * 文件模式没有页头保存按钮，仍由编辑器工具栏保存。
+   */
+  showSaveButton?: boolean;
   /** v3 (2026-09): ${...} 悬浮解析数据；不传则无悬浮提示 */
   variableHover?: VariableHoverData;
   /** v4 (2026-12): 当前编辑的文件相对路径，展示在工具栏标题旁（只读展示，不参与编辑） */
@@ -192,24 +212,52 @@ export interface YamlEditorProps {
 }
 
 /** CodeMirror YAML 编辑器组件 */
-const YamlEditor = forwardRef<YamlEditorRef, YamlEditorProps>(function YamlEditor({ value, onChange, error, height = '100%', readOnly = false, onCursorTaskChange, onSave, saving, variableHover, fileLabel }, ref) {
+const YamlEditor = forwardRef<YamlEditorRef, YamlEditorProps>(function YamlEditor({ value, onChange, onDirty, error, height = '100%', readOnly = false, onCursorTaskChange, onSave, saving, showSaveButton = true, variableHover, fileLabel }, ref) {
   const editorRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
   // v8 (2026-12): React 19 类型要求 useRef 必须给初值；未定时为 undefined
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // v15 (2026-12-21): 记录 debounce 窗口内尚未提交给父组件的最新值，供 flushValue 同步冲刷。
+  const pendingValueRef = useRef<string | null>(null);
 
   onChangeRef.current = onChange;
   const onSaveRef = useRef(onSave);
   onSaveRef.current = onSave;
   const onCursorTaskChangeRef = useRef(onCursorTaskChange);
   onCursorTaskChangeRef.current = onCursorTaskChange;
+  // v15 (2026-12-21): 即时 dirty 回调走 ref，避免重建编辑器扩展
+  const onDirtyRef = useRef(onDirty);
+  onDirtyRef.current = onDirty;
+  // v15 (2026-12-21): 外部 value 同步触发的 docChanged 不应被当成用户输入（否则重置文档会被标脏）
+  const externalSyncRef = useRef(false);
   // v3 (2026-09): 悬浮扩展在挂载时创建一次，通过 ref 读取最新解析数据，
   // 避免每次 value/项目配置变化都重建 CodeMirror extension
   const variableHoverRef = useRef(variableHover);
   variableHoverRef.current = variableHover;
 
+  /**
+   * v15 (2026-12-21): 同步冲刷 debounce 并返回当前文档。
+   * 为什么只在 pendingValueRef 非空时回调：编辑器值通常已通过 debounce 同步；
+   * 切换工作区/点保存时若无待提交输入，不应制造一次假的 onChange 把干净草稿标脏。
+   */
+  const flushValue = useCallback(() => {
+    const view = viewRef.current;
+    if (!view) return '';
+    const current = view.state.doc.toString();
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = undefined;
+    }
+    if (pendingValueRef.current !== null) {
+      pendingValueRef.current = null;
+      onChangeRef.current(current);
+    }
+    return current;
+  }, []);
+
   // 暴露 scrollToLine 给父组件
+  // v15 (2026-12-21): 同时暴露 flushValue，供统一编辑模式保存/切换前同步最新输入。
   useImperativeHandle(ref, () => ({
     scrollToLine(line: number) {
       const view = viewRef.current;
@@ -227,12 +275,16 @@ const YamlEditor = forwardRef<YamlEditorRef, YamlEditorProps>(function YamlEdito
         setTimeout(() => targetEl.classList.remove('cm-highlight-line'), 2000);
       }
     },
-  }), []);
+    flushValue,
+  }), [flushValue]);
 
   // debounce 的 onChange
   const debouncedOnChange = useCallback((val: string) => {
     if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+    // v15 (2026-12-21): 记录待提交值，配合 flushValue 保证保存/切换拿到最新内容。
+    pendingValueRef.current = val;
     debounceTimerRef.current = setTimeout(() => {
+      pendingValueRef.current = null;
       onChangeRef.current(val);
     }, 300);
   }, []);
@@ -241,11 +293,17 @@ const YamlEditor = forwardRef<YamlEditorRef, YamlEditorProps>(function YamlEdito
   // 旧实现 onChange 有 300ms debounce，而 onSave 立即触发父组件的 handleSave，
   // 父组件读到的 yamlText 还是旧值 —— 「快速输入后马上 Ctrl+S/点保存」会静默
   // 丢掉最后一段输入。这里同步把当前文档交给父组件，并把内容作为参数传给 onSave。
+  // v15 (2026-12-21): 仍保持“保存先同步 onChange 再回调 onSave”的 v7 契约；
+  // 与 flushValue 的差别是保存不判断是否有待提交变更，总是把当前完整文档同步给父组件。
   const saveRef = useRef<() => void>(() => {});
   saveRef.current = () => {
     const view = viewRef.current;
     if (!view) return;
-    if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = undefined;
+    }
+    pendingValueRef.current = null;
     const current = view.state.doc.toString();
     onChangeRef.current(current);
     onSaveRef.current?.(current);
@@ -260,7 +318,12 @@ const YamlEditor = forwardRef<YamlEditorRef, YamlEditorProps>(function YamlEdito
 
     const updateListener = EditorView.updateListener.of((update) => {
       if (update.docChanged) {
-        debouncedOnChange(update.state.doc.toString());
+        if (externalSyncRef.current) {
+          externalSyncRef.current = false;
+        } else {
+          onDirtyRef.current?.();
+          debouncedOnChange(update.state.doc.toString());
+        }
       }
       // 检测光标所在行是否包含 `- name: <taskId>`
       if (update.selectionSet || update.docChanged) {
@@ -362,6 +425,13 @@ const YamlEditor = forwardRef<YamlEditorRef, YamlEditorProps>(function YamlEdito
     if (!view) return;
     const currentDoc = view.state.doc.toString();
     if (currentDoc !== value) {
+      // v15 (2026-12-21): 外部重置文档时清掉旧 debounce，避免把旧输入在重置后写回。
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = undefined;
+      }
+      pendingValueRef.current = null;
+      externalSyncRef.current = true;
       view.dispatch({
         changes: { from: 0, to: currentDoc.length, insert: value },
       });
@@ -392,7 +462,8 @@ const YamlEditor = forwardRef<YamlEditorRef, YamlEditorProps>(function YamlEdito
           )}
         </div>
         <div className="flex items-center gap-1.5">
-          {onSave && (
+          {/* v15 (2026-12-21): showSaveButton=false 时由页面统一顶栏保存，避免重复保存入口 */}
+          {onSave && showSaveButton && (
             <Tooltip>
               <TooltipTrigger asChild>
                 <SubmitButton

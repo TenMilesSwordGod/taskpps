@@ -28,6 +28,17 @@ interface WorkflowHandleProps {
   type: 'source' | 'target';
   position: keyof typeof POSITION_MAP;
   readOnly?: boolean;
+  /**
+   * v17 (2026-12-21，用户反馈圆点太多太密): 次要端口（如仅在配置了 post 时才有意义的
+   * SubPipeline post）默认隐藏，仅节点 hover / focus / 选中 / 拖线时通过 workflow.css 显形；
+   * DOM 与锚点仍保留，既减少常驻噪声又不破坏既有连线与连接契约。
+   */
+  secondary?: boolean;
+  /**
+   * v17: 彻底不显示但仍保留 DOM 锚点（根 Pipeline 容器是 sr-only 全画布包络，其端口若常显
+   * 会在整个画布边界冒出多余圆点；空流水线骨架边仍需要锚点，所以不能删除节点）。
+   */
+  hidden?: boolean;
   /** 附加定位样式（如 Post 端口偏移），合并进 Handle 内联样式 */
   style?: CSSProperties;
 }
@@ -46,22 +57,28 @@ export function WorkflowHandle({
   type,
   position,
   readOnly = false,
+  secondary = false,
+  hidden = false,
   style,
 }: WorkflowHandleProps) {
+  // v17: 12→10px 收敛视觉重量；端口数量精简后再略降尺寸，避免 1440/1280 下成片白点
+  const invisible = readOnly || hidden;
   return (
     <Handle
       id={id}
       type={type}
       position={POSITION_MAP[position]}
-      isConnectable={!readOnly}
-      className="workflow-handle"
+      isConnectable={!readOnly && !hidden}
+      className={`workflow-handle${secondary ? ' workflow-handle-secondary' : ''}`}
+      data-handle-secondary={secondary ? 'true' : undefined}
+      data-handle-hidden={hidden ? 'true' : undefined}
       style={{
-        width: 12,
-        height: 12,
+        width: 10,
+        height: 10,
         background: 'var(--card)',
         border: `1.5px solid ${HANDLE_COLOR}`,
         borderRadius: '50%',
-        ...(readOnly ? { opacity: 0, pointerEvents: 'none' } : null),
+        ...(invisible ? { opacity: 0, pointerEvents: 'none' } : null),
         ...style,
       }}
     />

@@ -144,7 +144,7 @@ describe('端口视觉隔离', () => {
     unmount();
   });
 
-  it('Task 的 in/out/post 三个端口统一使用中性墨线边框', () => {
+  it('Task 仅有 in/out 两个端口统一使用中性墨线边框（无 task 级 post，v17）', () => {
     const { container, unmount } = renderWithProvider(
       <EditorTaskNode data={{ task: { name: 'test', env: {}, retry: 0, depends_on: [] } }} />,
     );
@@ -154,11 +154,10 @@ describe('端口视觉隔离', () => {
 
     const inStyle = inHandle!.getAttribute('style') || '';
     const outStyle = outHandle!.getAttribute('style') || '';
-    const postStyle = postHandle!.getAttribute('style') || '';
 
     expect(inStyle).toContain('var(--edge)');
     expect(outStyle).toContain('var(--edge)');
-    expect(postStyle).toContain('var(--edge)');
+    expect(postHandle).toBeNull();
     unmount();
   });
 });

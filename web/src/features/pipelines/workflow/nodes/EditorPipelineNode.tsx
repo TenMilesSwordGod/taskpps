@@ -19,17 +19,21 @@ interface EditorPipelineNodeData {
  * 否则 Start→Pipeline→End 的连线全部消失；只读时透明且不可连接。
  * v6 (2026-07): 端口方位改为 上 in / 下 out，与 TB 布局一致。
  * v13 (2026-12-21，LTR): 恢复 左 in / 右 out / 右偏下 post，与根层 Start→Pipeline→End 的横向链一致。
+ * v17 (2026-12-21，用户反馈圆点太多太密): 根容器是 sr-only 全画布包络 —— 若端口常显，
+ * 它们会落在整个画布的左右边界外沿（与分组/END 的圆点叠在一起像“多出一组”）。
+ * 改为 hidden：保留 DOM 锚点（空流水线骨架边/hover 契约不破），但始终不可见且不可连接。
  */
 function PipelineHandles({ readOnly }: { readOnly: boolean }) {
   return (
     <>
-      <WorkflowHandle id="in" type="target" position="left" readOnly={readOnly} />
-      <WorkflowHandle id="out" type="source" position="right" readOnly={readOnly} />
+      <WorkflowHandle id="in" type="target" position="left" readOnly={readOnly} hidden />
+      <WorkflowHandle id="out" type="source" position="right" readOnly={readOnly} hidden />
       <WorkflowHandle
         id="post"
         type="source"
         position="right"
         readOnly={readOnly}
+        hidden
         style={{ top: 'calc(50% + 18px)' }}
       />
     </>

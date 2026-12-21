@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderWithProviders, screen, act, fireEvent } from '@/test/render';
 import { useRef, type ReactElement } from 'react';
+import { EditorView } from '@codemirror/view';
 import YamlEditor, { type YamlEditorRef } from '../YamlEditor';
 
 /**
@@ -148,5 +149,68 @@ describe('YamlEditor', () => {
     const saveBtn = screen.getByRole('button', { name: /保存/ });
     expect(saveBtn).toBeDisabled();
     expect(saveBtn).toHaveAttribute('aria-busy', 'true');
+  });
+
+  // v15 (2026-12-21): 统一编辑模式 YAML 工作区使用页头唯一保存，编辑器自身隐藏保存按钮
+  it('showSaveButton=false 时不渲染工具栏保存按钮', () => {
+    renderEditor(
+      <YamlEditor value="name: unified" onChange={() => {}} onSave={() => {}} showSaveButton={false} />,
+    );
+    expect(screen.queryByRole('button', { name: /保存/ })).not.toBeInTheDocument();
+  });
+
+  // v15 (2026-12-21): flushValue 同步冲刷 debounce 并返回当前文档，供页头保存/切换工作区使用
+  it('flushValue 冲刷 debounce 返回最新文档，无待提交变更时不重复 onChange', () => {
+    const onChange = vi.fn();
+    let flushed = '';
+    function TestWrapper() {
+      const ref = useRef<YamlEditorRef>(null);
+      return (
+        <div>
+          <YamlEditor ref={ref} value="name: flush-check" onChange={onChange} />
+          <button
+            onClick={() => {
+              flushed = ref.current?.flushValue() ?? '';
+            }}
+          >
+            flush
+          </button>
+        </div>
+      );
+    }
+    const { container } = renderEditor(<TestWrapper />);
+    const content = container.querySelector('.cm-content') as HTMLElement;
+    const view = EditorView.findFromDOM(content);
+    expect(view).toBeTruthy();
+    act(() => {
+      view!.dispatch({ changes: { from: view!.state.doc.length, insert: '\n# pending' } });
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'flush' }));
+    expect(flushed).toContain('# pending');
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenLastCalledWith(expect.stringContaining('# pending'));
+
+    // 再次 flush：没有新的待提交输入，不应制造额外 onChange
+    fireEvent.click(screen.getByRole('button', { name: 'flush' }));
+    expect(onChange).toHaveBeenCalledTimes(1);
+  });
+
+  // v15 (2026-12-21): 输入即时标记 dirty；外部 value 重置不误报 dirty
+  it('onDirty 在真实输入时即时触发，外部 value 同步不触发', () => {
+    const onDirty = vi.fn();
+    const { container, rerender } = renderEditor(
+      <YamlEditor value="name: dirty-check" onChange={() => {}} onDirty={onDirty} />,
+    );
+    const content = container.querySelector('.cm-content') as HTMLElement;
+    const view = EditorView.findFromDOM(content);
+    expect(view).toBeTruthy();
+    act(() => {
+      view!.dispatch({ changes: { from: view!.state.doc.length, insert: '\n# typed' } });
+    });
+    expect(onDirty).toHaveBeenCalledTimes(1);
+
+    rerender(<YamlEditor value="name: external" onChange={() => {}} onDirty={onDirty} />);
+    expect(onDirty).toHaveBeenCalledTimes(1);
   });
 });
