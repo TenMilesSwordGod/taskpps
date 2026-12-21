@@ -68,6 +68,8 @@ import { cn } from '@/lib/utils'
  *   4) **52px 玻璃顶栏**：左侧圆形折叠按钮（保留「收起侧栏/展开侧栏」aria/Tooltip）+ 极简面包屑
  *      （保留 Taskpps 链接）；**移除数字时钟**；右侧只有圆形主题切换；
  *   5) 保留 skip link / `<main>`、所有导航名称与 aria-current、退出登录与权限逻辑。
+ * v14 (2026-12-21): 用户反馈桌面端侧栏收起按钮位置不对；折叠按钮移入侧栏顶部品牌行右侧，
+ *   收起态在品牌行原位置显示展开按钮；顶栏只在移动端保留入口（移动端侧栏是默认关闭的 Sheet）。
  */
 const NAV_ITEMS = [
   { path: '/dashboard', name: '仪表盘', icon: LayoutDashboard },
@@ -102,8 +104,10 @@ function resolvePageTitle(pathname: string): string {
  * 顶栏折叠/展开按钮（v10：Apple/Linear 风格圆形 ghost 工具按钮）
  * 为什么保留：用户明确要求侧栏可折叠且可访问；此前放在侧栏内被反馈“丑”，放在顶栏左侧是最稳定位置。
  * 用 32px 圆形 hover wash + PanelLeftClose/Open 16px + Tooltip，视觉不抢内容。
+ * v14 (2026-12-21): 桌面端移入侧栏顶部品牌行（用户指定位置），移动端仍在顶栏打开导航 Sheet；
+ *   支持 className 以适配不同容器的左对齐/右侧间距。
  */
-function SidebarToggle() {
+function SidebarToggle({ className }: { className?: string }) {
   const { state, isMobile, toggleSidebar } = useSidebar()
   const label = isMobile ? '打开导航菜单' : state === 'collapsed' ? '展开侧栏' : '收起侧栏'
   return (
@@ -116,7 +120,10 @@ function SidebarToggle() {
           aria-label={label}
           title={label}
           onClick={toggleSidebar}
-          className="-ml-1 shrink-0 rounded-full text-muted-foreground hover:bg-accent hover:text-foreground"
+          className={cn(
+            'shrink-0 rounded-full text-muted-foreground hover:bg-accent hover:text-foreground',
+            className,
+          )}
         >
           {state === 'collapsed' ? (
             <PanelLeftOpen size={17} strokeWidth={1.75} aria-hidden="true" />
@@ -131,32 +138,62 @@ function SidebarToggle() {
   )
 }
 
-/** 侧栏品牌区（v10：反相单色 T 瓦片 + 单行字标；点击回 dashboard，aria「Taskpps 首页」） */
+/**
+ * 侧栏品牌区（v10：反相单色 T 瓦片 + 单行字标；点击回 dashboard，aria「Taskpps 首页」）
+ * v14 (2026-12-21): 桌面端展开态把折叠按钮放在品牌行右侧；收起态隐藏品牌链接、
+ *   在同一位置渲染展开按钮，保持侧栏开关始终贴近被控对象。
+ */
 function SidebarBrand() {
+  const { state, isMobile } = useSidebar()
+  const collapsed = !isMobile && state === 'collapsed'
   return (
-    <SidebarHeader className="flex h-[52px] shrink-0 items-center px-3 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-2">
-      <SidebarMenu className="w-full group-data-[collapsible=icon]:w-auto">
-        <SidebarMenuItem>
-          <SidebarMenuButton asChild size="lg" tooltip="Taskpps">
-            <Link
-              to="/dashboard"
-              aria-label="Taskpps 首页"
-              className="gap-2.5 rounded-xl px-1.5 hover:bg-sidebar-accent/70"
-            >
-              <span
-                aria-hidden="true"
-                className="flex size-7 shrink-0 items-center justify-center rounded-[8px] bg-primary text-primary-foreground"
+    <SidebarHeader
+      className={cn(
+        'flex h-[52px] shrink-0 flex-row items-center px-3',
+        collapsed && 'justify-center px-2',
+      )}
+    >
+      {!collapsed && (
+        <SidebarMenu className="min-w-0 flex-1">
+          <SidebarMenuItem>
+            <SidebarMenuButton asChild size="lg" tooltip="Taskpps">
+              <Link
+                to="/dashboard"
+                aria-label="Taskpps 首页"
+                className="gap-2.5 rounded-xl px-1.5 hover:bg-sidebar-accent/70"
               >
-                <TaskPpsLogo size={15} className="size-[15px]!" />
-              </span>
-              <span className="truncate text-[14px] font-semibold tracking-[-0.02em] group-data-[collapsible=icon]:hidden">
-                Taskpps
-              </span>
-            </Link>
-          </SidebarMenuButton>
-        </SidebarMenuItem>
-      </SidebarMenu>
+                <span
+                  aria-hidden="true"
+                  className="flex size-7 shrink-0 items-center justify-center rounded-[8px] bg-primary text-primary-foreground"
+                >
+                  <TaskPpsLogo size={15} className="size-[15px]!" />
+                </span>
+                <span className="truncate text-[14px] font-semibold tracking-[-0.02em]">
+                  Taskpps
+                </span>
+              </Link>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        </SidebarMenu>
+      )}
+      {!isMobile && <SidebarToggle key="sidebar-toggle" />}
     </SidebarHeader>
+  )
+}
+
+/**
+ * 移动端顶栏导航入口（v14）
+ * 为什么单独抽组件：桌面端折叠按钮已移入侧栏品牌行，但移动端侧栏是默认关闭的 Sheet，
+ * 顶栏必须保留打开入口，否则移动端无法展开导航。
+ */
+function MobileSidebarTrigger() {
+  const { isMobile } = useSidebar()
+  if (!isMobile) return null
+  return (
+    <>
+      <SidebarToggle className="-ml-1" />
+      <Separator orientation="vertical" className="mx-1.5 data-[orientation=vertical]:h-3.5" />
+    </>
   )
 }
 
@@ -375,9 +412,9 @@ export default function AppLayout({ children }: AppLayoutProps) {
           跳到主要内容
         </a>
         {/* v10 (2026-12-18): 52px 玻璃顶栏：折叠按钮 + 极简面包屑 + 主题切换；数字时钟移除（Apple/Linear/Vercel 都不展示时钟） */}
+        {/* v14 (2026-12-21): 桌面端折叠按钮移入侧栏品牌行，顶栏只在移动端渲染导航入口与分隔线 */}
         <header className="flex h-[52px] shrink-0 items-center gap-1.5 border-b border-border/60 bg-background/70 px-4 backdrop-blur-xl supports-[backdrop-filter]:bg-background/55 lg:px-6">
-          <SidebarToggle />
-          <Separator orientation="vertical" className="mx-1.5 data-[orientation=vertical]:h-3.5" />
+          <MobileSidebarTrigger />
           <Breadcrumb>
             <BreadcrumbList className="text-[13px]">
               <BreadcrumbItem>

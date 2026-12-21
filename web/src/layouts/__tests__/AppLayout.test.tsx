@@ -55,20 +55,27 @@ describe('AppLayout shell', () => {
     expect(screen.getByText('流水线详情')).toHaveAttribute('aria-current', 'page')
   })
 
-  it('顶栏提供主题切换与可切换名称的侧栏折叠按钮', async () => {
+  it('侧栏品牌行提供可切换名称的折叠按钮，顶栏保留主题切换', async () => {
     const user = userEvent.setup()
     await renderLayout('/dashboard')
     expect(screen.getByRole('button', { name: '切换主题' })).toBeInTheDocument()
 
     const collapse = screen.getByRole('button', { name: '收起侧栏' })
+    // v14 (2026-12-21): 用户指定桌面端折叠按钮位于侧栏顶部品牌行，不再放在顶栏
+    expect(collapse.closest('[data-slot="sidebar-header"]')).not.toBeNull()
+    expect(collapse.closest('header')).toBeNull()
     await user.click(collapse)
     expect(
       await screen.findByRole('button', { name: '展开侧栏' }),
     ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: '展开侧栏' }).closest('[data-slot="sidebar-header"]'),
+    ).not.toBeNull()
 
     // v8 (2026-12): 顶栏官方 Breadcrumb（Taskpps / 当前页）与等宽当前时间保持可访问
     expect(screen.getByRole('link', { name: 'Taskpps' })).toHaveAttribute('href', '/dashboard')
     // v10 (2026-12-18): 移除数字时钟（Apple/Linear/Vercel 产品顶栏不展示当前时间），顶栏只保留折叠 + 面包屑 + 主题
+    // v14 (2026-12-21): 顶栏折叠按钮移到侧栏品牌行，顶栏只剩面包屑 + 主题
     expect(
       screen.getByText('仪表盘', { selector: '[data-slot="breadcrumb-page"]' }),
     ).toBeInTheDocument()
