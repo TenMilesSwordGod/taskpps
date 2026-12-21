@@ -137,6 +137,8 @@ export default function PipelineDetailPage() {
   const [editedPipeline, setEditedPipeline] = useState<PipelineDetail | null>(null);
   const yamlEditorRef = useRef<YamlEditorRef>(null);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  // v14 (2026-12-21，用户反馈): 查看模式点击任意节点也打开只读属性框（n8n 每个 node 都有属性面板）
+  const [viewNodeDetailsId, setViewNodeDetailsId] = useState<string | null>(null);
   // v6 (2026-08): critique P1 — YAML 草稿保护。
   // 此前每次打开编辑器都 pipelineToYaml() 覆盖 yamlText，「打字→没保存→关闭→重开」
   // 草稿静默蒸发，且与编辑模式（有确认+beforeunload）双标。现在跟踪 dirty：
@@ -296,6 +298,11 @@ export default function PipelineDetailPage() {
   // v4 (2026-07): 退出编辑模式时清除 dirty 指示，避免残留到下次进入
   useEffect(() => {
     if (!editMode) setEditorDirty(false);
+  }, [editMode]);
+
+  // v14: 进入编辑模式后关闭查看模式的只读属性框，避免切换模式时旧弹层重新出现
+  useEffect(() => {
+    if (editMode) setViewNodeDetailsId(null);
   }, [editMode]);
 
   // 编辑器节点选择处理
@@ -473,6 +480,8 @@ export default function PipelineDetailPage() {
   // v3 (2026-07): 统一为 WorkflowEditor 后节点 ID 为 __task__<sub>.<task> 格式
   const handleViewNodeSelect = useCallback((nodeId: string | null) => {
     setSelectedTaskId(nodeId);
+    // v14: 查看模式单击节点打开只读属性框；点空白关闭
+    setViewNodeDetailsId(nodeId);
     if (!nodeId || !yamlEditorOpen) return;
     const taskName = nodeId.startsWith('__task__')
       ? nodeId.slice('__task__'.length).split('.').pop()!
@@ -492,6 +501,17 @@ export default function PipelineDetailPage() {
     if (yamlEditorOpen && editedPipeline) return editedPipeline;
     return pipeline;
   }, [yamlEditorOpen, editedPipeline, pipeline]);
+
+  // v14 (2026-12-21): 查看模式只读属性框的数据源 —— 复用 YAML→节点→连线的统一反序列化，
+  // 输入/输出栏与画布依赖一致；仅在查看模式详情打开时读取节点，不参与编辑模式状态。
+  const viewGraph = useMemo(() => {
+    if (!displayPipeline) return { nodes: [], edges: [] };
+    return yamlToNodes(displayPipeline);
+  }, [displayPipeline]);
+  const viewDetailsNode = useMemo(
+    () => viewGraph.nodes.find((n) => n.id === viewNodeDetailsId) ?? null,
+    [viewGraph, viewNodeDetailsId],
+  );
 
   // v12 (2026-12): 列表行匹配 + 详情元信息聚合。
   // 为什么放在 displayPipeline 之后：YAML 编辑时的未保存内容也应实时反映任务/子流水线计数。
@@ -1028,6 +1048,20 @@ export default function PipelineDetailPage() {
           onToggleMinimized={toggleHelpPanel}
         />
       </div>
+
+      {/* v14 (2026-12-21): 查看模式节点属性框（只读三栏 NDV）。点击画布任意节点打开，关闭不影响选中态。 */}
+      {!isFileMode && !editMode && viewDetailsNode && (
+        <PropertyPanel
+          selectedNode={viewDetailsNode}
+          visible={viewNodeDetailsId !== null}
+          readOnly
+          nodes={viewGraph.nodes}
+          edges={viewGraph.edges}
+          onClose={() => setViewNodeDetailsId(null)}
+          onSave={() => {}}
+          onDelete={() => {}}
+        />
+      )}
 
       {/* 触发运行弹窗 — 仅正常模式 */}
       {!isFileMode && (

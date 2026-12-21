@@ -162,6 +162,11 @@ interface PropertyPanelProps {
    */
   nodes?: Node<EditorNodeData>[];
   edges?: Edge<EditorEdgeData>[];
+  /**
+   * v14 (2026-12-21，用户反馈): 查看模式点击节点也打开只读属性框。
+   * 只读时表单控件 disabled、隐藏保存/删除，只保留关闭按钮；不影响编辑模式契约。
+   */
+  readOnly?: boolean;
 }
 
 /** NDV 侧栏的只读分区标题（v13） */
@@ -172,6 +177,15 @@ function DetailSection({ title, children }: { title: string; children: ReactNode
       {children}
     </section>
   );
+}
+
+/** 节点在 NDV 依赖列表中的可读名称（v14：START/END 不再显示内部 id；流水线容器显示名称） */
+function dependencyLabel(node: Node<EditorNodeData>): string {
+  if (node.type === 'editorStartEnd') {
+    return node.data?.variant === 'end' ? '结束节点' : '开始节点';
+  }
+  if (node.type === 'editorPipeline') return node.data?.label || '流水线';
+  return node.data?.task?.name || node.data?.label || node.id;
 }
 
 /** NDV 侧栏的依赖列表（v13）：只展示真实图中的上下游节点名，无数据时明确说明 */
@@ -202,6 +216,7 @@ export default function PropertyPanel({
   onDelete,
   nodes,
   edges,
+  readOnly = false,
 }: PropertyPanelProps) {
   const form = useForm<PropertyFormValues>({
     resolver: zodResolver(propertySchema),
@@ -217,7 +232,7 @@ export default function PropertyPanel({
   }, [selectedNode?.id, visible]);
 
   const handleSave = useCallback((values: PropertyFormValues) => {
-    if (!selectedNode) return;
+    if (!selectedNode || readOnly) return;
 
     const updatedNode = { ...selectedNode };
     const task = updatedNode.data?.task as TaskYAML | undefined;
@@ -251,7 +266,7 @@ export default function PropertyPanel({
 
     onSave(updatedNode);
     onClose();
-  }, [selectedNode, onSave, onClose]);
+  }, [selectedNode, onSave, onClose, readOnly]);
 
   const handleDelete = useCallback(() => {
     if (selectedNode) {
@@ -263,7 +278,8 @@ export default function PropertyPanel({
   const title = useMemo(() => {
     if (!selectedNode) return '节点属性';
     const task = selectedNode.data?.task as TaskYAML | undefined;
-    return task?.name || selectedNode.data?.label || '节点属性';
+    // v14: 开始/结束与 Post 容器没有 task/label 时，用节点身份标签兜底，避免标题只有“节点属性”
+    return task?.name || selectedNode.data?.label || nodeIdentity(selectedNode.type, selectedNode.data).label;
   }, [selectedNode]);
 
   /*
@@ -281,7 +297,7 @@ export default function PropertyPanel({
       if (edge.target !== selectedNode.id) continue;
       const source = graphNodes.find((n) => n.id === edge.source);
       if (!source) continue;
-      found.add(source.data?.task?.name || source.data?.label || source.id);
+      found.add(dependencyLabel(source));
     }
     return [...found];
   }, [graphEdges, graphNodes, selectedNode]);
@@ -292,7 +308,7 @@ export default function PropertyPanel({
       if (edge.source !== selectedNode.id) continue;
       const target = graphNodes.find((n) => n.id === edge.target);
       if (!target) continue;
-      found.add(target.data?.task?.name || target.data?.label || target.id);
+      found.add(dependencyLabel(target));
     }
     return [...found];
   }, [graphEdges, graphNodes, selectedNode]);
@@ -303,6 +319,11 @@ export default function PropertyPanel({
   const isContainer = nodeType === 'editorSubPipeline' || nodeType === 'editorPipeline';
   const isTask = nodeType === 'editorTask';
   const isPost = nodeType === 'editorPostChild';
+  // v14 (2026-12-21): 只有任务/子流水线/流水线/Post 子任务有可编辑 YAML 字段；
+  // START/END 哨兵与 Post 容器由结构自动生成，点击后显示只读说明（避免出现无法保存的空表单）。
+  const isStartEnd = nodeType === 'editorStartEnd';
+  const isPostParent = nodeType === 'editorPostParent';
+  const hasEditableForm = isTask || isContainer || isPost;
   const identity = nodeIdentity(nodeType, selectedNode.data);
   const IdentityIcon = identity.icon;
   const selectedTask = selectedNode.data?.task;
@@ -343,6 +364,9 @@ export default function PropertyPanel({
           输入/输出数据与参数编辑可同时对照；右滑 Sheet 在 LTR 画布上与右侧工具条/属性入口语义冲突。 */}
       <DialogContent
         showCloseButton={false}
+        // v14: 单击节点即打开 NDV 后，双击节点的第二次点击会落在刚出现的遮罩上；
+        // 阻止 outside 自动关闭，避免「点一下开、第二下又关」的闪烁；仍可用 X / Esc / 关闭按钮关闭。
+        onPointerDownOutside={(event) => event.preventDefault()}
         className="flex h-[min(760px,calc(100vh-96px))] w-[min(1160px,calc(100vw-160px))] max-w-none flex-col gap-0 overflow-hidden rounded-3xl border border-border/70 bg-card/95 p-0 shadow-[var(--shadow-float)] backdrop-blur-xl sm:max-w-none [&_svg.lucide]:stroke-[1.75]"
       >
         <div className="flex shrink-0 items-center gap-2 border-b border-border/60 px-5 py-4 pr-14">
@@ -354,7 +378,7 @@ export default function PropertyPanel({
               属性编辑 — {title}
             </DialogTitle>
             <DialogDescription className="mt-0.5 text-[13px] leading-5 text-muted-foreground">
-              修改节点属性，确认后同步到画布。
+              {readOnly ? '查看节点属性与上下游依赖。' : '修改节点属性，确认后同步到画布。'}
             </DialogDescription>
           </div>
           <DialogClose asChild>
@@ -404,9 +428,10 @@ export default function PropertyPanel({
 
           {/* 中：参数（沿用原有 RHF/zod 表单与分组，不改变字段/校验/保存契约） */}
           <div className="flex min-h-0 min-w-0 flex-col">
+        {hasEditableForm ? (
         <FormProvider {...form}>
           <Form
-            onSubmit={form.handleSubmit(handleSave)}
+            onSubmit={readOnly ? (event) => event.preventDefault() : form.handleSubmit(handleSave)}
             className="flex min-h-0 flex-1 flex-col gap-0"
           >
             <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
@@ -423,6 +448,7 @@ export default function PropertyPanel({
                         <Input
                           id={id}
                           name={field.name}
+                          disabled={readOnly}
                           value={field.value ?? ''}
                           onChange={field.onChange}
                           onBlur={field.onBlur}
@@ -442,6 +468,7 @@ export default function PropertyPanel({
                           <Input
                             id={id}
                             name={field.name}
+                            disabled={readOnly}
                             value={field.value ?? ''}
                             onChange={field.onChange}
                             onBlur={field.onBlur}
@@ -469,6 +496,7 @@ export default function PropertyPanel({
                             <Textarea
                               id={id}
                               name={field.name}
+                              disabled={readOnly}
                               rows={4}
                               value={field.value ?? ''}
                               onChange={field.onChange}
@@ -487,6 +515,7 @@ export default function PropertyPanel({
                             <Input
                               id={id}
                               name={field.name}
+                              disabled={readOnly}
                               value={field.value ?? ''}
                               onChange={field.onChange}
                               onBlur={field.onBlur}
@@ -514,6 +543,7 @@ export default function PropertyPanel({
                             <Input
                               id={id}
                               name={field.name}
+                              disabled={readOnly}
                               value={field.value ?? ''}
                               onChange={field.onChange}
                               onBlur={field.onBlur}
@@ -532,6 +562,7 @@ export default function PropertyPanel({
                               <Input
                                 id={id}
                                 name={field.name}
+                              disabled={readOnly}
                                 type="number"
                                 min={0}
                                 placeholder="默认"
@@ -554,6 +585,7 @@ export default function PropertyPanel({
                               <Input
                                 id={id}
                                 name={field.name}
+                              disabled={readOnly}
                                 type="number"
                                 min={0}
                                 max={10}
@@ -574,7 +606,7 @@ export default function PropertyPanel({
                           name="on_failure"
                           label="失败策略"
                           render={({ field, id, invalid, describedBy }) => (
-                            <Select value={field.value} onValueChange={field.onChange}>
+                            <Select value={field.value} onValueChange={field.onChange} disabled={readOnly}>
                               <SelectTrigger
                                 id={id}
                                 aria-invalid={invalid || undefined}
@@ -607,7 +639,7 @@ export default function PropertyPanel({
                           name="executionStrategy"
                           label="执行策略"
                           render={({ field, id, invalid, describedBy }) => (
-                            <Select value={field.value} onValueChange={field.onChange}>
+                            <Select value={field.value} onValueChange={field.onChange} disabled={readOnly}>
                               <SelectTrigger
                                 id={id}
                                 aria-invalid={invalid || undefined}
@@ -632,6 +664,7 @@ export default function PropertyPanel({
                             <Input
                               id={id}
                               name={field.name}
+                              disabled={readOnly}
                               type="number"
                               min={1}
                               max={20}
@@ -657,27 +690,56 @@ export default function PropertyPanel({
 
             {/* 操作按钮（v10 2026-12）: 版本控制面板式平静 footer —— 32px 高按钮，
                 确认是唯一主操作；删除为 destructive 文本 ghost，不与主操作抢权重 */}
-            <div className="flex shrink-0 flex-row items-center justify-between gap-2 border-t border-border/60 bg-transparent px-6 py-4">
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={handleDelete}
-                className="gap-1.5 text-destructive hover:bg-destructive/10 hover:text-destructive"
-              >
-                <Trash2Icon className="size-3.5" aria-hidden="true" />
-                删除节点
-              </Button>
-              <div className="flex items-center gap-2">
+            {readOnly ? (
+              <div className="flex shrink-0 items-center justify-end border-t border-border/60 bg-transparent px-6 py-4">
                 <Button type="button" variant="outline" onClick={onClose}>
-                  取消
-                </Button>
-                <Button type="submit">
-                  确认
+                  关闭
                 </Button>
               </div>
-            </div>
+            ) : (
+              <div className="flex shrink-0 flex-row items-center justify-between gap-2 border-t border-border/60 bg-transparent px-6 py-4">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={handleDelete}
+                  className="gap-1.5 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                >
+                  <Trash2Icon className="size-3.5" aria-hidden="true" />
+                  删除节点
+                </Button>
+                <div className="flex items-center gap-2">
+                  <Button type="button" variant="outline" onClick={onClose}>
+                    取消
+                  </Button>
+                  <Button type="submit">
+                    确认
+                  </Button>
+                </div>
+              </div>
+            )}
           </Form>
         </FormProvider>
+        ) : (
+          <div className="flex min-h-0 flex-1 flex-col">
+            <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
+              <div
+                role="note"
+                className="rounded-2xl border border-border/60 bg-muted/20 p-4 text-[13px] leading-6 text-muted-foreground"
+              >
+                {isStartEnd
+                  ? '开始 / 结束节点是流水线的固定哨兵，用来标记入口与出口，没有可编辑的 YAML 属性；左侧与右侧分别展示它的上下游关系。'
+                  : isPostParent
+                    ? 'Post 容器由所属子流水线的 post 配置自动生成：分支任务在 Post 子节点中维护，容器名称跟随子流水线，不单独写入 YAML。'
+                    : '该节点没有可编辑属性。'}
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center justify-end border-t border-border/60 bg-transparent px-6 py-4">
+              <Button type="button" variant="outline" onClick={onClose}>
+                关闭
+              </Button>
+            </div>
+          </div>
+        )}
           </div>
 
           {/* 右：输出（真实下游任务 + 节点元数据） */}

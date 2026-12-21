@@ -120,3 +120,14 @@
 - **三栏 NDV（`PropertyPanel`）**：Dialog `1120×704`（`h-[min(760px,calc(100vh-96px))] w-[min(1160px,calc(100vw-160px))]`），左输入（真实上游依赖：edges + `depends_on`；when 条件；Post 触发时机）、中参数（原 RHF/zod 表单 + 分组 + 校验 + 删除/取消/确认，字段与 aria 不变）、右输出（真实下游任务 + 节点字段：类型/超时/重试/失败处理/执行方式）。不伪造运行期 input/output 数据。
 - **fitView**：`getCanvasFitOptions` 更新为 padding 0.05 / maxZoom 1.15 / 典型 minZoom 0.7 / >14 节点 0.5 / >24 节点 0.12；1440 查看 90%，1440 编辑（左侧面板占宽）70%，1280 查看 77%、编辑 70%（可平移）。
 - **验收**：`tsc` 0 error；lint 0 error/22 既有 warning；build 成功（`index-DmQ0L_2u.js` / `index-DalfoRwF.css`）；`vitest src/features/pipelines` 56 files / 680 tests 通过；`playwright e2e/pipeline-detail.spec.ts` 1/1 通过；Docker `taskpps-review:latest` 重建 `502eb48cef35` healthy；最终截图/证据 `docs/review/screenshots/round6/final/`（12 张 + `visual-evidence.json`，`verify-visual-evidence.mjs` ok，0 溢出 / 0 console error）。
+
+## 10. v14 画布连线/Handle/点击属性框修复（2026-12-21，用户反馈）
+
+> 用户指出"箭头不对、节点间连线要好好测下优化下、N8N 点击每个 node 应有属性框，现在点了没反应"。重新实测 n8n 2.45.6 连线（`.debug/n8n-ref/round7/`），完整记录见 `docs/review/round7-audit.md`。
+
+- **几何**：节点盒宽=瓦片宽（Task/PostChild 80×128、START/END 64×96），标签 116px 居中溢出（容器 padding 18 对齐）；`rankSep` 44、`nodeSep` 20；Handle 在瓦片中心（Task y=44、post y=64；START/END y=36；容器 post `calc(50%+18px)`）。新增 `WORKFLOW_TILE` 常量。
+- **连线**：新增 `WORKFLOW_EDGE`（strokeWidth 2、箭头 12.5、marker strokeWidth 2）与 `workflowArrow(color)`，替代所有 1.5px/8px 旧箭头；隐式边虚线 `5 4`，跨子流水线边改中性灰虚线 `6 4`（不再是黑色高对比虚线）。
+- **START/END**：`yamlToNodes` 生成 `edgeType:'display'` 展示边直连根子流水线入口任务 / 叶子子流水线出口任务；`nodesToYaml` 跳过 display 边；空流水线回退旧 `start→pipeline→end` 骨架边。布局 lift 语义不变。
+- **分组**：SubPipeline/PostParent 展开态加 `border-border/60` 圆角细框（背景仍透明），跨组箭头锚定到分组框边缘。
+- **点击属性框**：编辑模式单击节点即打开可编辑三栏 NDV（双击保留）；查看模式单击任意节点打开只读 NDV（表单 disabled、无保存/删除、只有关闭）；START/END 与 Post 容器显示只读说明而不是空表单；`onPointerDownOutside` 防止单击打开后双击第二下关闭弹层；依赖名 START/END → "开始节点/结束节点"。
+- **验收**：tsc 0 error；lint 0 error/22 既有 warning；`vitest src/features/pipelines` 57 files/689 tests；`playwright e2e/pipeline-detail.spec.ts` 1/1（新增真实浏览器连线/Handle 对齐/点击属性框断言）；Docker `taskpps-review:latest` `0cc61db4ec99`；最终截图 `docs/review/screenshots/round7/final/`（12 张 + visual-evidence.json ok，0 溢出/0 console error）；1440 查看缩放 99%、最短边 32 flow px、Handle 对齐误差 0px。

@@ -1,0 +1,203 @@
+import { describe, it, expect, vi } from 'vitest';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
+import type { Edge, Node } from '@xyflow/react';
+import { renderWithProviders } from '@/test/render';
+import { renderWithProvider } from './test-utils';
+import { yamlToNodes } from '../yamlToNodes';
+import { nodesToYaml } from '../nodesToYaml';
+import { layoutGraph } from '../layoutGraph';
+import EditorTaskNode from '../nodes/EditorTaskNode';
+import EditorStartEndNode from '../nodes/EditorStartEndNode';
+import PropertyPanel from '../PropertyPanel';
+import WorkflowEditor from '../WorkflowEditor';
+import type { PipelineDetail } from '@/types';
+
+/**
+ * v14 (2026-12-21，用户反馈：连线/箭头不对、点击节点无属性框) 回归测试
+ *
+ * 覆盖：
+ *  1. START/END 连到真实入口/出口任务（display 边），而不是不可见的根容器；
+ *  2. 连线样式与 n8n 参考一致（2px 线宽、12.5 箭头、marker strokeWidth 2）；
+ *  3. Handle 位于 80px 瓦片的垂直中心（top 44px），不再挂到节点盒 50%（标签中间）；
+ *  4. display 边不写回 YAML（roundtrip 语义不变）；
+ *  5. 查看/编辑模式点击节点都能打开属性框；START 节点显示只读说明而不是空表单。
+ */
+
+function samplePipeline(): PipelineDetail {
+  return {
+    name: 'edges-test',
+    pipelines: [
+      {
+        name: 'prepare',
+        depends_on: [],
+        tasks: [
+          { name: 'install', command: 'npm ci', env: {}, retry: 0, depends_on: [] },
+          { name: 'lint', command: 'npm run lint', env: {}, retry: 0, depends_on: ['install'] },
+        ],
+      },
+      {
+        name: 'build',
+        depends_on: ['prepare'],
+        tasks: [{ name: 'compile', command: 'npm run build', env: {}, retry: 0, depends_on: [] }],
+      },
+    ],
+  };
+}
+
+describe('START/END 展示边与连线视觉（v14）', () => {
+  it('START 连到入口任务、出口任务连到 END；不再出现 start→pipeline 骨架边', () => {
+    const { edges, nodes } = yamlToNodes(samplePipeline());
+    const startEdge = edges.find((e) => e.source === '__start__' && e.target === '__task__prepare.install');
+    const endEdge = edges.find((e) => e.source === '__task__build.compile' && e.target === '__end__');
+    expect(startEdge).toBeDefined();
+    expect(endEdge).toBeDefined();
+    expect(startEdge!.data?.edgeType).toBe('display');
+    expect(endEdge!.data?.edgeType).toBe('display');
+    expect(edges.find((e) => e.source === '__start__' && e.target === '__pipeline__')).toBeUndefined();
+    expect(edges.find((e) => e.source === '__pipeline__' && e.target === '__end__')).toBeUndefined();
+
+    // 布局仍由 lifted 边得到 START 最左、END 最右
+    const laid = layoutGraph(nodes, edges);
+    const start = laid.find((n) => n.id === '__start__')!;
+    const end = laid.find((n) => n.id === '__end__')!;
+    expect(end.position.x).toBeGreaterThan(start.position.x);
+  });
+
+  it('所有连线使用 2px 线宽与 12.5×12.5/2px 箭头（对齐 n8n 实测）', () => {
+    const { edges } = yamlToNodes(samplePipeline());
+    expect(edges.length).toBeGreaterThan(0);
+    for (const edge of edges) {
+      expect(edge.type).toBe('default');
+      expect(edge.style?.strokeWidth).toBe(2);
+      expect(edge.markerEnd).toMatchObject({
+        type: 'arrowclosed',
+        width: 12.5,
+        height: 12.5,
+        strokeWidth: 2,
+      });
+    }
+  });
+
+  it('display 边不写回 YAML：带展示边的图可正常序列化', () => {
+    const { nodes, edges } = yamlToNodes(samplePipeline());
+    const result = nodesToYaml(nodes as Node[], edges as Edge[]);
+    expect(result.errors).toEqual([]);
+    expect(result.pipeline?.pipelines?.map((p) => p.name)).toEqual(['prepare', 'build']);
+    expect(result.pipeline?.pipelines?.[1].depends_on).toContain('prepare');
+  });
+
+  it('空流水线仍保留 START→Pipeline→END 容器骨架边（避免孤立节点）', () => {
+    const { edges } = yamlToNodes({ name: 'empty', pipelines: [] });
+    expect(edges.find((e) => e.source === '__start__' && e.target === '__pipeline__')).toBeDefined();
+    expect(edges.find((e) => e.source === '__pipeline__' && e.target === '__end__')).toBeDefined();
+  });
+});
+
+describe('Handle 对齐瓦片（v14）', () => {
+  it('Task 的 in/out 在瓦片中心 y=44px、post 在 y=64px', () => {
+    const { container, unmount } = renderWithProvider(
+      <EditorTaskNode data={{ task: { name: 'compile', command: 'echo', env: {}, retry: 0, depends_on: [] } }} />,
+    );
+    const handles = Array.from(container.querySelectorAll('.react-flow__handle')) as HTMLElement[];
+    const byId = Object.fromEntries(handles.map((h) => [h.getAttribute('data-handleid'), h]));
+    expect(byId.in.style.top).toBe('44px');
+    expect(byId.out.style.top).toBe('44px');
+    expect(byId.post.style.top).toBe('64px');
+    unmount();
+  });
+
+  it('START/END 的 Handle 在 64px 瓦片中心 y=36px', () => {
+    const { container, unmount } = renderWithProvider(<EditorStartEndNode data={{ variant: 'start' }} />);
+    const handle = container.querySelector('.react-flow__handle') as HTMLElement;
+    expect(handle.style.top).toBe('36px');
+    unmount();
+  });
+});
+
+describe('点击节点打开属性框（v14）', () => {
+  function taskNode(): Node {
+    return {
+      id: '__task__build.compile',
+      type: 'editorTask',
+      position: { x: 0, y: 0 },
+      data: {
+        task: { name: 'compile', command: 'npm run build', env: {}, retry: 0, depends_on: [] },
+        taskType: 'command',
+        subpipelineName: 'build',
+      },
+    };
+  }
+
+  it('查看模式（readOnly）属性框禁用字段、隐藏保存/删除，只保留关闭', async () => {
+    renderWithProviders(
+      <PropertyPanel
+        selectedNode={taskNode()}
+        visible
+        readOnly
+        onClose={() => {}}
+        onSave={() => {}}
+        onDelete={() => {}}
+      />,
+    );
+    await screen.findByRole('dialog');
+    expect(screen.getByLabelText(/名称/)).toBeDisabled();
+    expect(screen.getByLabelText('命令')).toBeDisabled();
+    expect(screen.queryByRole('button', { name: '确认' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '删除节点' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '关闭属性面板' })).toBeInTheDocument();
+    expect(screen.getByText('查看节点属性与上下游依赖。')).toBeInTheDocument();
+  });
+
+  it('START 节点显示只读说明与上下游依赖，而不是无法保存的空表单', async () => {
+    const startNode: Node = {
+      id: '__start__',
+      type: 'editorStartEnd',
+      position: { x: 0, y: 0 },
+      data: { variant: 'start' },
+    };
+    const task = taskNode();
+    renderWithProviders(
+      <PropertyPanel
+        selectedNode={startNode}
+        visible
+        nodes={[startNode, task]}
+        edges={[{ id: 'e1', source: '__start__', target: task.id, type: 'display' } as Edge]}
+        onClose={() => {}}
+        onSave={() => {}}
+        onDelete={() => {}}
+      />,
+    );
+    await screen.findByRole('dialog');
+    expect(screen.getByText(/固定哨兵/)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/名称/)).not.toBeInTheDocument();
+    expect(screen.getByText('compile')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '确认' })).not.toBeInTheDocument();
+  });
+
+  it('编辑模式单击节点会触发 onNodeOpenDetails', async () => {
+    const onNodeOpenDetails = vi.fn();
+    renderWithProviders(
+      <WorkflowEditor
+        pipeline={{
+          name: 'click-test',
+          pipelines: [
+            {
+              name: 'build',
+              depends_on: [],
+              tasks: [{ name: 'compile', command: 'echo', env: {}, retry: 0, depends_on: [] }],
+            },
+          ],
+        }}
+        selectedNodeId={null}
+        onNodeSelect={() => {}}
+        onNodeOpenDetails={onNodeOpenDetails}
+      />,
+    );
+    await waitFor(() => {
+      expect(document.querySelector('.react-flow__node[data-id="__task__build.compile"]')).not.toBeNull();
+    });
+    const nodeEl = document.querySelector('.react-flow__node[data-id="__task__build.compile"]') as HTMLElement;
+    fireEvent.click(nodeEl);
+    expect(onNodeOpenDetails).toHaveBeenCalledWith('__task__build.compile');
+  });
+});

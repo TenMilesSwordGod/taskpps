@@ -3,6 +3,7 @@ import { Play, Square } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { WorkflowHandle } from './WorkflowHandle';
 import { useReadOnly } from './ReadOnlyContext';
+import { WORKFLOW_TILE } from '../nodeMetrics';
 
 interface EditorStartEndNodeData {
   variant: 'start' | 'end';
@@ -58,9 +59,21 @@ function EditorStartEndNode({ data, selected }: { data: EditorStartEndNodeData; 
           否则 START→Pipeline / Pipeline→END 的连线消失；透明且不可连接。
           v13 (2026-12-21): 随 LTR 布局改为 START(out) 右 / END(in) 左 */}
       {isStart ? (
-        <WorkflowHandle id="out" type="source" position="right" readOnly={readOnly} />
+        <WorkflowHandle
+          id="out"
+          type="source"
+          position="right"
+          readOnly={readOnly}
+          style={{ top: WORKFLOW_TILE.startEndCenterY }}
+        />
       ) : (
-        <WorkflowHandle id="in" type="target" position="left" readOnly={readOnly} />
+        <WorkflowHandle
+          id="in"
+          type="target"
+          position="left"
+          readOnly={readOnly}
+          style={{ top: WORKFLOW_TILE.startEndCenterY }}
+        />
       )}
     </div>
   );

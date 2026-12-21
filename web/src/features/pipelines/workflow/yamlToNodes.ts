@@ -1,9 +1,8 @@
 import type { Node, Edge } from '@xyflow/react';
-import { MarkerType } from '@xyflow/react';
 import type { PipelineDetail, PipelineConfig, TaskYAML, TaskType, PostConfig, ArtifactDeclaration } from '@/types';
 import { layoutGraph } from './layoutGraph';
 import { normalizeTopLevelTasks } from '@/utils/normalizePipeline';
-import { WORKFLOW_NODE_SIZES, taskNodeHeight } from './nodeMetrics';
+import { WORKFLOW_NODE_SIZES, WORKFLOW_EDGE, taskNodeHeight, workflowArrow } from './nodeMetrics';
 
 /**
  * YAML (PipelineDetail) → React Flow nodes + edges 反序列化
@@ -24,7 +23,7 @@ import { WORKFLOW_NODE_SIZES, taskNodeHeight } from './nodeMetrics';
  */
 
 export interface EditorEdgeData {
-  edgeType: 'explicit' | 'implicit' | 'post_routing' | 'cross_container';
+  edgeType: 'explicit' | 'implicit' | 'post_routing' | 'cross_container' | 'display';
   subpipelineName?: string;
   sourceTask?: string;
   targetTask?: string;
@@ -156,20 +155,9 @@ export function yamlToNodes(pipeline: PipelineDetail): YamlToNodesResult {
     },
   });
 
-  // START → Pipeline
-  edges.push({
-    id: `__edge__start_to_pipeline`,
-    source: '__start__',
-    target: pipelineId,
-    type: 'default',
-    // v8 (2026-12): 边颜色改用语义 CSS 变量，随 light/dark 主题切换
-    // v9 (2026-12): 边颜色收敛为「中性墨线为主 + 单一墨蓝/失败语义」：
-    // 起止骨架边不再用 success 绿，避免一条链路出现绿→灰→橙→红的彩虹。
-    markerEnd: { type: MarkerType.ArrowClosed, width: 8, height: 8, color: 'var(--edge)' },
-    style: { stroke: 'var(--edge)', strokeWidth: 1.5 },
-    data: { edgeType: 'cross_container', explicit: true, implicit: false },
-  });
-
+  // v14 (2026-12-21，用户反馈连线): START/END 的骨架边不再一律连到不可见的 Pipeline 根容器，
+  // 改为在所有任务与子流水线建立后，直接连到真实入口任务 / 出口任务（见文件末尾 display 边）。
+  // 只有当没有任何可见任务（空流水线）时才回退到容器骨架边。
   const subpipelines = pipeline.pipelines || [];
   const subpipelineOrder: string[] = []; // 拓扑序
 
@@ -284,8 +272,8 @@ export function yamlToNodes(pipeline: PipelineDetail): YamlToNodesResult {
             source: `__task__${sub.name}.${dep}`,
             target: taskId,
             type: 'default',
-            markerEnd: { type: MarkerType.ArrowClosed, width: 8, height: 8, color: 'var(--edge)' },
-            style: { stroke: 'var(--edge)', strokeWidth: 1.5 },
+            markerEnd: workflowArrow('var(--edge)'),
+            style: { stroke: 'var(--edge)', strokeWidth: WORKFLOW_EDGE.strokeWidth },
             data: {
               edgeType: 'explicit',
               subpipelineName: sub.name,
@@ -310,8 +298,8 @@ export function yamlToNodes(pipeline: PipelineDetail): YamlToNodesResult {
               source: `__task__${sub.name}.${lastRenderedTaskName}`,
               target: taskId,
               type: 'default',
-              markerEnd: { type: MarkerType.ArrowClosed, width: 8, height: 8, color: 'var(--edge)' },
-              style: { stroke: 'var(--edge)', strokeWidth: 1.5, strokeDasharray: '3 3' },
+              markerEnd: workflowArrow('var(--edge)'),
+              style: { stroke: 'var(--edge)', strokeWidth: WORKFLOW_EDGE.strokeWidth, strokeDasharray: '5 4' },
               data: {
                 edgeType: 'implicit',
                 subpipelineName: sub.name,
@@ -349,8 +337,8 @@ export function yamlToNodes(pipeline: PipelineDetail): YamlToNodesResult {
           type: 'default',
           // v9 (2026-12): Post 路由边也收敛为中性墨线（独立 critique W4：画布静态结构色 ≤2），
           // 用点划虚线区分于隐式依赖的短虚线，语义由目标 Post 容器承载
-          markerEnd: { type: MarkerType.ArrowClosed, width: 8, height: 8, color: 'var(--edge)' },
-          style: { stroke: 'var(--edge)', strokeWidth: 1.5, strokeDasharray: '2 4' },
+          markerEnd: workflowArrow('var(--edge)'),
+          style: { stroke: 'var(--edge)', strokeWidth: WORKFLOW_EDGE.strokeWidth, strokeDasharray: '6 4' },
           data: { edgeType: 'post_routing', explicit: true, implicit: false },
         });
 
@@ -401,9 +389,10 @@ export function yamlToNodes(pipeline: PipelineDetail): YamlToNodesResult {
             target: `__pipeline__${sub.name}`,
             targetHandle: 'in',
             type: 'default',
-            // v9 (2026-12): 跨子流水线依赖改用唯一强调色（墨蓝）虚线，替代 warning 橙
-            markerEnd: { type: MarkerType.ArrowClosed, width: 8, height: 8, color: 'var(--primary)' },
-            style: { stroke: 'var(--primary)', strokeWidth: 1.5, strokeDasharray: '4 3' },
+            // v14 (2026-12-21，对齐 n8n 参考): 跨子流水线依赖改用与普通连线一致的中性灰虚线，
+            // 避免画布上出现抢眼的黑色虚线箭头；分组框现在有细描边，箭头能明确锚定到分组边缘。
+            markerEnd: workflowArrow('var(--edge)'),
+            style: { stroke: 'var(--edge)', strokeWidth: WORKFLOW_EDGE.strokeWidth, strokeDasharray: '6 4' },
             data: { edgeType: 'cross_container', explicit: true, implicit: false },
           });
         }
@@ -411,17 +400,94 @@ export function yamlToNodes(pipeline: PipelineDetail): YamlToNodesResult {
     }
   }
 
-  // Pipeline → End
-  edges.push({
-    id: `__edge__pipeline_to_end`,
-    source: pipelineId,
-    sourceHandle: 'out',
-    target: '__end__',
+  /*
+   * v14 (2026-12-21，用户反馈连线/箭头): START → 第一个真实任务、最后一个真实任务 → END。
+   *
+   * 为什么：旧实现 START→Pipeline→END 都连到不可见的根容器边缘，画布上表现为
+   * 指向空白的 14px 小箭头；用户看到的节点之间没有真实连接。现在改由子流水线依赖推导：
+   * - 入口任务 = 没有跨子流水线前置依赖的子流水线中、同容器内没有入边的任务；
+   * - 出口任务 = 不被任何子流水线依赖的子流水线中、同容器内没有出边的任务；
+   * - display 边不写入 YAML（nodesToYaml 跳过），布局仍由 liftToLayer 提升为 start→pipeline→end。
+   * 没有任务（空流水线）时回退到原来的容器骨架边，保证 START/END 仍有连接。
+   */
+  const taskNodes = nodes.filter((n) => n.type === 'editorTask');
+  const incomingTaskIds = new Set<string>();
+  const outgoingTaskIds = new Set<string>();
+  for (const edge of edges) {
+    if (edge.source.startsWith('__task__') && edge.target.startsWith('__task__')) {
+      outgoingTaskIds.add(edge.source);
+      incomingTaskIds.add(edge.target);
+    }
+  }
+  const entryTasksBySub = new Map<string, string[]>();
+  const exitTasksBySub = new Map<string, string[]>();
+  for (const sub of subpipelines) {
+    const subId = `__pipeline__${sub.name}`;
+    const ids = taskNodes.filter((n) => n.parentId === subId).map((n) => n.id);
+    if (ids.length === 0) continue;
+    const entries = ids.filter((id) => !incomingTaskIds.has(id));
+    const exits = ids.filter((id) => !outgoingTaskIds.has(id));
+    entryTasksBySub.set(sub.name, entries.length > 0 ? entries : ids);
+    exitTasksBySub.set(sub.name, exits.length > 0 ? exits : ids);
+  }
+  const dependedByOthers = new Set<string>();
+  for (const sub of subpipelines) {
+    for (const dep of sub.depends_on ?? []) dependedByOthers.add(dep);
+  }
+  const rootSubs = subpipelines.filter(
+    (sub) => (sub.depends_on?.length ?? 0) === 0 && entryTasksBySub.has(sub.name),
+  );
+  const leafSubs = subpipelines.filter(
+    (sub) => !dependedByOthers.has(sub.name) && exitTasksBySub.has(sub.name),
+  );
+
+  const makeDisplayEdge = (source: string, target: string, id: string, sourceHandle?: string): Edge<EditorEdgeData> => ({
+    id,
+    source,
+    target,
+    ...(sourceHandle ? { sourceHandle } : null),
+    targetHandle: 'in',
     type: 'default',
-    markerEnd: { type: MarkerType.ArrowClosed, width: 8, height: 8, color: 'var(--edge)' },
-    style: { stroke: 'var(--edge)', strokeWidth: 1.5 },
-    data: { edgeType: 'cross_container', explicit: true, implicit: false },
+    markerEnd: workflowArrow('var(--edge)'),
+    style: { stroke: 'var(--edge)', strokeWidth: WORKFLOW_EDGE.strokeWidth },
+    data: { edgeType: 'display', explicit: true, implicit: false },
   });
+
+  let displayEdgeCount = 0;
+  for (const sub of rootSubs) {
+    for (const taskId of entryTasksBySub.get(sub.name) ?? []) {
+      edges.push(makeDisplayEdge('__start__', taskId, `__edge__display_start_to_${taskId}`, 'out'));
+      displayEdgeCount += 1;
+    }
+  }
+  for (const sub of leafSubs) {
+    for (const taskId of exitTasksBySub.get(sub.name) ?? []) {
+      edges.push(makeDisplayEdge(taskId, '__end__', `__edge__display_${taskId}_to_end`));
+      displayEdgeCount += 1;
+    }
+  }
+  if (displayEdgeCount === 0) {
+    // 空流水线/无可见任务：保留容器骨架边，避免 START/END 变成孤立节点
+    edges.push({
+      id: `__edge__start_to_pipeline`,
+      source: '__start__',
+      target: pipelineId,
+      type: 'default',
+      markerEnd: workflowArrow('var(--edge)'),
+      style: { stroke: 'var(--edge)', strokeWidth: WORKFLOW_EDGE.strokeWidth },
+      data: { edgeType: 'cross_container', explicit: true, implicit: false },
+    });
+    edges.push({
+      id: `__edge__pipeline_to_end`,
+      source: pipelineId,
+      sourceHandle: 'out',
+      target: '__end__',
+      type: 'default',
+      markerEnd: workflowArrow('var(--edge)'),
+      style: { stroke: 'var(--edge)', strokeWidth: WORKFLOW_EDGE.strokeWidth },
+      data: { edgeType: 'cross_container', explicit: true, implicit: false },
+    });
+  }
 
   // === 统一布局 ===
   // 结构构建完成后交给容器感知布局，初始加载与"自动布局"按钮结果一致，

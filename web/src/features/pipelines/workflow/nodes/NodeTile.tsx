@@ -4,6 +4,7 @@ import { cn } from '@/lib/utils';
 import { useReadOnly } from './ReadOnlyContext';
 import { useWorkflowActions } from '../WorkflowActionsContext';
 import { NodeActionsToolbar } from './NodeActionsToolbar';
+import { WORKFLOW_TILE } from '../nodeMetrics';
 
 type TileIcon = ComponentType<{
   className?: string;
@@ -75,12 +76,12 @@ export function NodeTile({
       data-readonly={readOnly ? 'true' : 'false'}
       data-selected={selected ? 'true' : 'false'}
       {...attrs}
-      className="group/node relative flex h-full w-full min-w-0 flex-col items-center text-center"
+      className="group/node relative flex h-full w-full min-w-0 flex-col items-center overflow-visible text-center"
     >
       {!readOnly && (
         <NodeResizer
-          minWidth={96}
-          minHeight={104}
+          minWidth={80}
+          minHeight={112}
           lineClassName="workflow-resize-line"
           handleClassName="workflow-resize-handle"
         />
@@ -105,17 +106,22 @@ export function NodeTile({
         {badge}
       </div>
 
-      {/* 标签：与 n8n 一致放在瓦片下方，居中、单行省略、完整文本在 title */}
-      <div className="mt-2 flex w-full min-w-0 flex-col items-center gap-0.5">
+      {/* 标签：与 n8n 一致放在瓦片下方，居中、单行省略、完整文本在 title。
+          v14: 节点盒宽=瓦片宽 80，标签固定 116px 居中溢出（左右各 18px），避免 Handle/连线
+          被标签宽度撑出的空白隔开；容器 padding 18 正好容纳该溢出。 */}
+      <div
+        className="mt-1.5 flex shrink-0 flex-col items-center gap-0.5"
+        style={{ width: WORKFLOW_TILE.labelWidth }}
+      >
         <span
-          className="w-full truncate text-[14px] font-semibold leading-5 text-foreground"
+          className="w-full truncate text-center text-[14px] font-semibold leading-5 text-foreground"
           title={title}
         >
           {title}
         </span>
         {subtitle && (
           <span
-            className="w-full truncate text-xs leading-4 text-muted-foreground"
+            className="w-full truncate text-center text-xs leading-4 text-muted-foreground"
             title={subtitleTitle ?? (typeof subtitle === 'string' ? subtitle : undefined)}
           >
             {subtitle}

@@ -19,7 +19,6 @@ import {
   type NodeTypes,
   type NodeMouseHandler,
   type ReactFlowInstance,
-  MarkerType,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import './workflow.css';
@@ -49,7 +48,7 @@ import type { EditorNodeData, EditorEdgeData } from './yamlToNodes';
 import type { PipelineDetail } from '@/types';
 import { exportAsPng } from '@/utils/exportImage';
 import { validateDrop, findDropParentContext, getAbsolutePosition, type DropContext } from './validateDrop';
-import { WORKFLOW_LAYOUT, WORKFLOW_NODE_SIZES, taskNodeHeight } from './nodeMetrics';
+import { WORKFLOW_LAYOUT, WORKFLOW_NODE_SIZES, WORKFLOW_EDGE, taskNodeHeight, workflowArrow } from './nodeMetrics';
 import { pickReadOnlyNodeChanges } from './workflowNodeChanges';
 import { WorkflowActionsCtx, type WorkflowActions } from './WorkflowActionsContext';
 import AddNextNodeDialog from './AddNextNodeDialog';
@@ -260,8 +259,8 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
         type: 'default',
         // v8 (2026-12): 连线颜色改用语义 token，跟随 light/dark 主题
         // v9 (2026-12): 用户手动建立的连接用唯一强调色（墨蓝）即时反馈，区别于只读推导出的中性边
-        markerEnd: { type: 'arrowclosed' as const, width: 8, height: 8, color: 'var(--primary)' },
-        style: { stroke: 'var(--primary)', strokeWidth: 1.5 },
+        markerEnd: workflowArrow('var(--primary)'),
+        style: { stroke: 'var(--primary)', strokeWidth: WORKFLOW_EDGE.strokeWidth },
         data: {
           edgeType: 'explicit',
           explicit: true,
@@ -314,11 +313,15 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
   );
 
   // 节点点击 → 选中
+  // v14 (2026-12-21，用户反馈): n8n 的节点点击应有属性框反馈；单点任务/容器节点即打开三栏 NDV，
+  // 不再要求双击（双击仍然保留，作为兼容快捷方式）。只读模式不打开可编辑面板，
+  // 由查看模式页面通过 onNodeSelect 打开只读 NDV。
   const handleNodeClick = useCallback(
     (_event: React.MouseEvent, node: Node) => {
       onNodeSelect(node.id);
+      if (!readOnly) onNodeOpenDetails?.(node.id);
     },
-    [onNodeSelect],
+    [onNodeSelect, onNodeOpenDetails, readOnly],
   );
 
   // 画布空白点击 → 取消选中 + 关闭右键菜单
@@ -928,8 +931,8 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
         source: source.id,
         target: nodeId,
         type: 'default',
-        markerEnd: { type: MarkerType.ArrowClosed, width: 8, height: 8, color: 'var(--edge)' },
-        style: { stroke: 'var(--edge)', strokeWidth: 1.5 },
+        markerEnd: workflowArrow('var(--edge)'),
+        style: { stroke: 'var(--edge)', strokeWidth: WORKFLOW_EDGE.strokeWidth },
         data: {
           edgeType: 'explicit',
           subpipelineName: subName,

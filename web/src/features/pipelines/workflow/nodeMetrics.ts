@@ -1,3 +1,5 @@
+import { MarkerType } from '@xyflow/react';
+
 /**
  * 工作流节点尺寸与布局间距的单一事实来源（v9 2026-12）
  *
@@ -14,10 +16,13 @@
  */
 export const WORKFLOW_NODE_SIZES = {
   // v13 (2026-12-21): 图标瓦片节点（80px 瓦片 + 8px 间距 + 14px 名称 + 12px 摘要）
-  task: { width: 116, height: 128, withWhenHeight: 128 },
-  postChild: { width: 116, height: 128 },
+  // v14 (2026-12-21，用户反馈连线/箭头): 节点盒宽从 116 收回为 80（等于瓦片宽度），
+  // 让 Handle 正对瓦片左右边缘；标签用 116px 溢出容器居中显示（n8n 同样让标签比瓦片宽）。
+  task: { width: 80, height: 128, withWhenHeight: 128 },
+  postChild: { width: 80, height: 128 },
   // v13: START/END 从整行胶囊改为 64px 圆角瓦片 + 下方标签
-  startEnd: { width: 88, height: 100 },
+  // v14: 节点盒宽同样收回为瓦片宽 64，Handle 与瓦片边缘对齐
+  startEnd: { width: 64, height: 96 },
   postParent: { width: 280, height: 140 },
   subPipeline: { width: 300, height: 140 },
   pipeline: { width: 800, height: 400 },
@@ -25,18 +30,61 @@ export const WORKFLOW_NODE_SIZES = {
   collapsed: { width: 220, height: 48 },
 } as const;
 
+/**
+ * 节点瓦片几何（v14 2026-12-21）
+ *
+ * 为什么单独导出：Handle 必须落在瓦片左右的垂直中心，而不是整个节点盒（瓦片+标签）的 50%；
+ * 旧实现 Handle 在 128px 盒子的 50%（y=64），比 80px 瓦片中心（y=44）低 20px，
+ * 连线就像从任务名旁边/瓦片下缘长出来。布局、节点组件与测试统一引用这里的值。
+ */
+export const WORKFLOW_TILE = {
+  taskSize: 80,
+  taskTop: 4,
+  taskCenterY: 44,
+  taskPostY: 64,
+  startEndSize: 64,
+  startEndTop: 4,
+  startEndCenterY: 36,
+  /** 任务标签宽度：比 80px 瓦片宽，居中溢出到左右各 18px（与容器 padding 对齐） */
+  labelWidth: 116,
+} as const;
+
+/**
+ * 连线视觉（v14，对齐 n8n 2.45 实测：2px 线宽、12.5 箭头、strokeWidth 2 的实心箭头）
+ * 旧实现 1.5px + 8px 箭头，在 26px 间距下只剩 14px 的短线，箭头像个悬浮的小三角。
+ */
+export const WORKFLOW_EDGE = {
+  strokeWidth: 2,
+  arrowWidth: 12.5,
+  arrowHeight: 12.5,
+  arrowStrokeWidth: 2,
+} as const;
+
+/** 生成与 n8n 参考一致的连线箭头 marker（颜色跟随边语义色） */
+export function workflowArrow(color: string) {
+  return {
+    type: MarkerType.ArrowClosed,
+    width: WORKFLOW_EDGE.arrowWidth,
+    height: WORKFLOW_EDGE.arrowHeight,
+    strokeWidth: WORKFLOW_EDGE.arrowStrokeWidth,
+    color,
+  };
+}
+
 export const WORKFLOW_LAYOUT = {
-  /** 容器内侧留白（左/右/底） */
-  padding: 14,
+  /** 容器内侧留白（左/右/底）；v14 18 与标签溢出宽度对齐（116-80）/2=18，标签不越出容器 */
+  padding: 18,
   /** 容器标题栏高度：与节点组件 h-[36px] 对齐，子节点从 header + padding 开始
    * v13 (2026-12-21): 30→36，容纳分组标题的 28px 折叠按钮与图标 */
   headerHeight: 36,
   /** 同层节点间距（LR 下为垂直间距） */
-  nodeSep: 18,
-  /** 层与层之间的间距（LR 下为水平间距） */
-  rankSep: 26,
+  nodeSep: 20,
+  /** 层与层之间的间距（LR 下为水平间距）
+   * v14: 26→44。旧值下相邻 Handle 中心只差约 14px，箭头几乎占满整段线且与节点贴合；
+   * 44 让普通节点连线有约 38px 可见线段，同时整图仍能在 1440×900 编辑模式 fitView 约 0.72 倍。 */
+  rankSep: 44,
   /** 无连线孤立节点的堆叠间距 */
-  isolatedGap: 10,
+  isolatedGap: 12,
 } as const;
 
 /**

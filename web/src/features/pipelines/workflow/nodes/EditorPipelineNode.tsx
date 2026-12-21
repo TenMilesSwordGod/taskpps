@@ -30,7 +30,7 @@ function PipelineHandles({ readOnly }: { readOnly: boolean }) {
         type="source"
         position="right"
         readOnly={readOnly}
-        style={{ top: '75%' }}
+        style={{ top: 'calc(50% + 18px)' }}
       />
     </>
   );

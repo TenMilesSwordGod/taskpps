@@ -6,6 +6,7 @@ import { inferTaskType, taskSummary, taskTypeMeta } from '../nodeMeta';
 import { WorkflowHandle } from './WorkflowHandle';
 import { useReadOnly } from './ReadOnlyContext';
 import { NodeTile } from './NodeTile';
+import { WORKFLOW_TILE } from '../nodeMetrics';
 
 interface EditorTaskNodeData {
   task?: TaskYAML;
@@ -28,14 +29,18 @@ interface EditorTaskNodeData {
  * v13 (2026-12-21，n8n 式 LTR 画布): 主流程改为左→右，端口回到 左 in / 右 out，
  * post 仍在右侧偏下（top 75%）与主输出错开，与 n8n 多输出的竖排语义一致。
  */
-function TaskHandles({ readOnly }: { readOnly: boolean }) {
+function TaskHandles({ readOnly, collapsed = false }: { readOnly: boolean; collapsed?: boolean }) {
+  // v14 (2026-12-21): Handle 与 80px 瓦片的垂直中心对齐（y=44），post 在瓦片下部（y=64）；
+  // 折叠态节点是横向小卡，Handle 回到默认 50% 居中。
+  const centerY = collapsed ? undefined : WORKFLOW_TILE.taskCenterY;
+  const postY = collapsed ? undefined : WORKFLOW_TILE.taskPostY;
   return (
     <>
       {/* In 端口 — 左侧（接收上游） */}
-      <WorkflowHandle id="in" type="target" position="left" readOnly={readOnly} />
+      <WorkflowHandle id="in" type="target" position="left" readOnly={readOnly} style={centerY != null ? { top: centerY } : undefined} />
 
       {/* Out 端口 — 右侧（连向下游） */}
-      <WorkflowHandle id="out" type="source" position="right" readOnly={readOnly} />
+      <WorkflowHandle id="out" type="source" position="right" readOnly={readOnly} style={centerY != null ? { top: centerY } : undefined} />
 
       {/* Post 端口 — 右侧偏下（与 out 错开，用于挂接 Post） */}
       <WorkflowHandle
@@ -43,7 +48,7 @@ function TaskHandles({ readOnly }: { readOnly: boolean }) {
         type="source"
         position="right"
         readOnly={readOnly}
-        style={{ top: '75%' }}
+        style={postY != null ? { top: postY } : undefined}
       />
     </>
   );
@@ -96,7 +101,7 @@ function EditorTaskNode({ data, selected }: { data: EditorTaskNodeData; selected
             handleClassName="workflow-resize-handle"
           />
         )}
-        <TaskHandles readOnly={readOnly} />
+        <TaskHandles readOnly={readOnly} collapsed />
         <span className={cn('flex shrink-0 items-center', meta.colorClass)} title={typeHint}>
           <meta.icon className="size-4" strokeWidth={1.6} aria-hidden="true" />
         </span>

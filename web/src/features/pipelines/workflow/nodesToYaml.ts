@@ -119,6 +119,8 @@ export function nodesToYaml(
   for (const edge of edges) {
     // 隐式边不序列化（由 execution_strategy 在运行时决定）
     if (edge.data?.edgeType === 'implicit') continue;
+    // v14 (2026-12-21): START/END 的展示边由拓扑自动生成，不写回 YAML（与固定骨架边同义）
+    if (edge.data?.edgeType === 'display') continue;
 
     const sourceNode = nodeMap.get(edge.source);
     const targetNode = nodeMap.get(edge.target);

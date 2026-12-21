@@ -5,6 +5,7 @@ import { POST_VARIANT_META, taskSummary } from '../nodeMeta';
 import { WorkflowHandle } from './WorkflowHandle';
 import { useReadOnly } from './ReadOnlyContext';
 import { NodeTile } from './NodeTile';
+import { WORKFLOW_TILE } from '../nodeMetrics';
 
 interface EditorPostChildNodeData {
   task?: TaskYAML;
@@ -49,7 +50,7 @@ function EditorPostChildNode({ data, selected }: { data: EditorPostChildNodeData
       iconTitle={meta.tag}
       selected={selected}
       allowAddNext={false}
-      handles={<WorkflowHandle id="in" type="target" position="left" readOnly={readOnly} />}
+      handles={<WorkflowHandle id="in" type="target" position="left" readOnly={readOnly} style={{ top: WORKFLOW_TILE.taskCenterY }} />}
       attrs={{ 'data-variant': variant, 'data-collapsed': 'false' }}
     />
   );
