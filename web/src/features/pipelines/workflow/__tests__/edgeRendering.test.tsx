@@ -47,14 +47,18 @@ function samplePipeline(): PipelineDetail {
 }
 
 describe('START/END 展示边与连线视觉（v14）', () => {
-  it('START 连到入口任务、出口任务连到 END；不再出现 start→pipeline 骨架边', () => {
+  it('START 连入口容器、出口容器连 END；不再指向不可见根容器或容器内任务', () => {
     const { edges, nodes } = yamlToNodes(samplePipeline());
-    const startEdge = edges.find((e) => e.source === '__start__' && e.target === '__task__prepare.install');
-    const endEdge = edges.find((e) => e.source === '__task__build.compile' && e.target === '__end__');
+    const startEdge = edges.find((e) => e.source === '__start__' && e.target === '__pipeline__prepare');
+    const endEdge = edges.find((e) => e.source === '__pipeline__build' && e.target === '__end__');
     expect(startEdge).toBeDefined();
     expect(endEdge).toBeDefined();
     expect(startEdge!.data?.edgeType).toBe('display');
     expect(endEdge!.data?.edgeType).toBe('display');
+    expect(startEdge).toMatchObject({ sourceHandle: 'out', targetHandle: 'in' });
+    expect(endEdge).toMatchObject({ sourceHandle: 'out', targetHandle: 'in' });
+    expect(edges.find((e) => e.source === '__start__' && e.target.startsWith('__task__'))).toBeUndefined();
+    expect(edges.find((e) => e.source.startsWith('__task__') && e.target === '__end__')).toBeUndefined();
     expect(edges.find((e) => e.source === '__start__' && e.target === '__pipeline__')).toBeUndefined();
     expect(edges.find((e) => e.source === '__pipeline__' && e.target === '__end__')).toBeUndefined();
 

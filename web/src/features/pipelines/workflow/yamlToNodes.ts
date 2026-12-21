@@ -401,47 +401,29 @@ export function yamlToNodes(pipeline: PipelineDetail): YamlToNodesResult {
   }
 
   /*
-   * v14 (2026-12-21，用户反馈连线/箭头): START → 第一个真实任务、最后一个真实任务 → END。
-   *
-   * 为什么：旧实现 START→Pipeline→END 都连到不可见的根容器边缘，画布上表现为
-   * 指向空白的 14px 小箭头；用户看到的节点之间没有真实连接。现在改由子流水线依赖推导：
-   * - 入口任务 = 没有跨子流水线前置依赖的子流水线中、同容器内没有入边的任务；
-   * - 出口任务 = 不被任何子流水线依赖的子流水线中、同容器内没有出边的任务；
-   * - display 边不写入 YAML（nodesToYaml 跳过），布局仍由 liftToLayer 提升为 start→pipeline→end。
-   * 没有任务（空流水线）时回退到原来的容器骨架边，保证 START/END 仍有连接。
+   * v14 (2026-12-21，用户反馈连线/箭头): START/END 不再一律连到不可见的 Pipeline 根容器。
+   * v17 (2026-12-21，用户反馈): START 应接入口 SubPipeline 容器的 in 端口，END 从出口
+   * SubPipeline 容器的 out 端口接入，而不是直接插到容器内部的首/尾 Task 瓦片上 ——
+   * 后者让「entry 分组」本身看起来没有入口，也让并行分支出现多条 par-a/par-b→END 的显示边。
+   * - 入口容器 = 没有 depends_on 的根级 SubPipeline（与执行起点一致）；
+   * - 出口容器 = 不被任何子流水线依赖的叶子 SubPipeline（与执行终点一致）；
+   * - display 边不写入 YAML（nodesToYaml 跳过）；layoutGraph 的 liftToLayer 仍会把它们
+   *   提升成 start→pipeline→end，保证根层布局方向不变；
+   * - 空流水线/循环依赖等找不到根/叶时回退到原容器骨架边，避免 START/END 孤立。
    */
-  const taskNodes = nodes.filter((n) => n.type === 'editorTask');
-  const incomingTaskIds = new Set<string>();
-  const outgoingTaskIds = new Set<string>();
-  for (const edge of edges) {
-    if (edge.source.startsWith('__task__') && edge.target.startsWith('__task__')) {
-      outgoingTaskIds.add(edge.source);
-      incomingTaskIds.add(edge.target);
-    }
-  }
-  const entryTasksBySub = new Map<string, string[]>();
-  const exitTasksBySub = new Map<string, string[]>();
-  for (const sub of subpipelines) {
-    const subId = `__pipeline__${sub.name}`;
-    const ids = taskNodes.filter((n) => n.parentId === subId).map((n) => n.id);
-    if (ids.length === 0) continue;
-    const entries = ids.filter((id) => !incomingTaskIds.has(id));
-    const exits = ids.filter((id) => !outgoingTaskIds.has(id));
-    entryTasksBySub.set(sub.name, entries.length > 0 ? entries : ids);
-    exitTasksBySub.set(sub.name, exits.length > 0 ? exits : ids);
-  }
   const dependedByOthers = new Set<string>();
   for (const sub of subpipelines) {
     for (const dep of sub.depends_on ?? []) dependedByOthers.add(dep);
   }
-  const rootSubs = subpipelines.filter(
-    (sub) => (sub.depends_on?.length ?? 0) === 0 && entryTasksBySub.has(sub.name),
-  );
-  const leafSubs = subpipelines.filter(
-    (sub) => !dependedByOthers.has(sub.name) && exitTasksBySub.has(sub.name),
-  );
+  const rootSubs = subpipelines.filter((sub) => (sub.depends_on?.length ?? 0) === 0);
+  const leafSubs = subpipelines.filter((sub) => !dependedByOthers.has(sub.name));
 
-  const makeDisplayEdge = (source: string, target: string, id: string, sourceHandle?: string): Edge<EditorEdgeData> => ({
+  const makeDisplayEdge = (
+    source: string,
+    target: string,
+    id: string,
+    sourceHandle?: string,
+  ): Edge<EditorEdgeData> => ({
     id,
     source,
     target,
@@ -454,15 +436,18 @@ export function yamlToNodes(pipeline: PipelineDetail): YamlToNodesResult {
   });
 
   let displayEdgeCount = 0;
-  for (const sub of rootSubs) {
-    for (const taskId of entryTasksBySub.get(sub.name) ?? []) {
-      edges.push(makeDisplayEdge('__start__', taskId, `__edge__display_start_to_${taskId}`, 'out'));
+  // 只在有 SubPipeline 容器时接容器；空流水线走下方骨架边回退。
+  if (subpipelines.length > 0 && rootSubs.length > 0 && leafSubs.length > 0) {
+    for (const sub of rootSubs) {
+      const subId = `__pipeline__${sub.name}`;
+      edges.push(
+        makeDisplayEdge('__start__', subId, `__edge__display_start_to_${subId}`, 'out'),
+      );
       displayEdgeCount += 1;
     }
-  }
-  for (const sub of leafSubs) {
-    for (const taskId of exitTasksBySub.get(sub.name) ?? []) {
-      edges.push(makeDisplayEdge(taskId, '__end__', `__edge__display_${taskId}_to_end`));
+    for (const sub of leafSubs) {
+      const subId = `__pipeline__${sub.name}`;
+      edges.push(makeDisplayEdge(subId, '__end__', `__edge__display_${subId}_to_end`, 'out'));
       displayEdgeCount += 1;
     }
   }

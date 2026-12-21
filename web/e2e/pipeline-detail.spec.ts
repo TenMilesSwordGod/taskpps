@@ -56,9 +56,11 @@ test.describe('流水线详情与工作流', () => {
     const edgeIds = await page.evaluate(() =>
       [...document.querySelectorAll('.react-flow__edge')].map((g) => g.getAttribute('data-id') || ''),
     )
-    expect(edgeIds.some((id) => id.includes('display_start_to___task__prepare.install-deps'))).toBe(true)
-    expect(edgeIds.some((id) => id.includes('display___task__verify.prod-gate_to_end'))).toBe(true)
-    expect(edgeIds.some((id) => id.includes('display_start_to___pipeline__'))).toBe(false)
+    // v17（用户反馈）：START 接入口 SubPipeline 容器的 in 端口，END 由出口容器 out 接入，
+    // 不再直接连到容器内部首/尾任务，也不再连不可见根容器。
+    expect(edgeIds.some((id) => id.includes('display_start_to___pipeline__prepare'))).toBe(true)
+    expect(edgeIds.some((id) => id.includes('display___pipeline__verify_to_end'))).toBe(true)
+    expect(edgeIds.some((id) => id.includes('display_start_to___task__'))).toBe(false)
 
     const handleAlignment = await page.evaluate(() => {
       const node = document.querySelector('.react-flow__node[data-id="__task__prepare.install-deps"]')
