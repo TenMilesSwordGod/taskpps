@@ -57,7 +57,7 @@ function EditorPipelineNode({ data, selected }: { data: EditorPipelineNodeData; 
       data-selected={selected ? 'true' : 'false'}
       aria-label={label}
       className={cn(
-        'group/container relative h-full w-full min-h-[120px] min-w-[220px] rounded-3xl bg-transparent transition-[background-color,box-shadow] duration-150',
+        'group/container relative h-full w-full min-h-[120px] rounded-3xl bg-transparent transition-[background-color,box-shadow] duration-150',
         selected ? 'ring-2 ring-ring/25' : 'hover:bg-muted/10',
       )}
     >

@@ -8,6 +8,8 @@ import { nodesToYaml } from '../nodesToYaml';
 import { layoutGraph } from '../layoutGraph';
 import EditorTaskNode from '../nodes/EditorTaskNode';
 import EditorStartEndNode from '../nodes/EditorStartEndNode';
+import EditorPostParentNode from '../nodes/EditorPostParentNode';
+import EditorSubPipelineNode from '../nodes/EditorSubPipelineNode';
 import PropertyPanel from '../PropertyPanel';
 import WorkflowEditor from '../WorkflowEditor';
 import type { PipelineDetail } from '@/types';
@@ -111,6 +113,20 @@ describe('Handle 对齐瓦片（v14）', () => {
     const handle = container.querySelector('.react-flow__handle') as HTMLElement;
     expect(handle.style.top).toBe('36px');
     unmount();
+  });
+});
+
+describe('容器 min-width 不撑破布局（v15 组件实测回归）', () => {
+  it('PostParent / SubPipeline 展开态不再带 min-w-[220px]（否则窄容器会盖住相邻 END 节点）', () => {
+    const post = renderWithProvider(<EditorPostParentNode data={{ label: 'Post' }} />);
+    const postRoot = post.container.querySelector('[data-testid="workflow-node"]') as HTMLElement;
+    expect(postRoot.className).not.toContain('min-w-[220px]');
+    post.unmount();
+
+    const sub = renderWithProvider(<EditorSubPipelineNode data={{ label: 'stage' }} />);
+    const subRoot = sub.container.querySelector('[data-testid="workflow-node"]') as HTMLElement;
+    expect(subRoot.className).not.toContain('min-w-[220px]');
+    sub.unmount();
   });
 });
 

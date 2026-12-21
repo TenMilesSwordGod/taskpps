@@ -81,6 +81,16 @@ describe('NodePalette — 折叠分类与搜索', () => {
   });
 });
 
+describe('NodePalette — 搜索框宽度（v15 组件实测回归）', () => {
+  it('节点面板搜索框不再带默认 sm:w-72 溢出容器，清空按钮保持在面板内', () => {
+    renderWithProviders(<NodePalette />);
+    const group = document.querySelector('aside[aria-label="节点面板"] [data-slot="input-group"]') as HTMLElement;
+    expect(group).not.toBeNull();
+    expect(group).toHaveClass('w-full');
+    expect(group.className).not.toContain('sm:w-72');
+  });
+});
+
 describe('NodePalette — 拖拽数据协议', () => {
   it('Start 卡片拖拽写入 startEnd 类型', () => {
     renderWithProviders(<NodePalette />);

@@ -138,7 +138,7 @@ function EditorSubPipelineNode({ id, data, selected }: { id: string; data: Edito
       data-collapsed="false"
       data-strategy={strategy}
       className={cn(
-        'group/container relative h-full w-full min-h-[100px] min-w-[220px] rounded-3xl border border-border/60 bg-transparent transition-[background-color,border-color,box-shadow] duration-150 hover:bg-muted/15',
+        'group/container relative h-full w-full min-h-[100px] rounded-3xl border border-border/60 bg-transparent transition-[background-color,border-color,box-shadow] duration-150 hover:bg-muted/15',
         selectedClass,
       )}
     >

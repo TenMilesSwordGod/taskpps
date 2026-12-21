@@ -45,7 +45,9 @@ export function SearchField({
   return (
     <InputGroup
       className={cn(
-        'h-9 w-full rounded-full border-transparent bg-secondary/70 pr-1 pl-1 sm:w-72',
+        // v15 (2026-12-21，组件实测): 去掉默认 sm:w-72 —— 它会让传入 w-full 的窄侧栏（节点面板）
+        // 在 >=640px 时被 288px 默认宽度撑出容器，清空按钮溢出到画布无法点击。宽度交由调用方决定。
+        'h-9 w-full rounded-full border-transparent bg-secondary/70 pr-1 pl-1',
         'focus-within:bg-card',
         className,
       )}
