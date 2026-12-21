@@ -256,8 +256,14 @@ export function layoutGraph<N extends Node>(nodes: N[], edges: Edge[]): N[] {
         maxRight = Math.max(maxRight, p.x + width);
         maxBottom = Math.max(maxBottom, p.y + height);
       }
+      // v15 (2026-12-21，组件实测): 容器最小宽度必须由布局计算进 computedSizes，
+      // 不能只靠节点 CSS min-width —— 后者会超出 React Flow 计算框遮挡相邻 END/Post 节点。
+      // 这里按类型预留标题栏可读宽度：SubPipeline 需要容纳标题+策略徽标+折叠按钮，PostParent 容纳标题与子节点标签。
+      const containerType = nodeById.get(containerId)?.type;
+      const minWidth =
+        containerType === 'editorSubPipeline' ? 220 : containerType === 'editorPostParent' ? 160 : 0;
       computedSizes.set(containerId, {
-        width: maxRight + PADDING,
+        width: Math.max(maxRight + PADDING, minWidth),
         height: maxBottom + PADDING,
       });
     }

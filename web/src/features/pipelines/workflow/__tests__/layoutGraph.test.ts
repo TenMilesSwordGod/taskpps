@@ -144,6 +144,30 @@ describe('layoutGraph — 容器包裹与嵌套', () => {
     expect(Number.isFinite(sub.x)).toBe(true);
   });
 
+  it('v15: 窄 SubPipeline/PostParent 在布局里保留可读最小宽度，避免标题截断与相邻节点重叠', () => {
+    const nodes = [
+      makeNode('sub', 'editorSubPipeline', { style: { width: 300, height: 140 } }),
+      makeNode('task', 'editorTask', { parentId: 'sub' }),
+      makeNode('post', 'editorPostParent', { style: { width: 280, height: 150 } }),
+      makeNode('hook', 'editorPostChild', { parentId: 'post' }),
+      makeNode('__end__', 'editorStartEnd', { data: { variant: 'end' } }),
+    ];
+    const out = layoutGraph(nodes, []);
+    const subStyle = find(out, 'sub').style as { width: number };
+    const postStyle = find(out, 'post').style as { width: number };
+    expect(subStyle.width).toBeGreaterThanOrEqual(220);
+    expect(postStyle.width).toBeGreaterThanOrEqual(160);
+    // 根层节点按计算后的宽度排布，互不重叠
+    const roots = out.filter((n) => !n.parentId);
+    for (let i = 0; i < roots.length; i++) {
+      for (let j = i + 1; j < roots.length; j++) {
+        const a = nodeRect(roots[i]);
+        const b = nodeRect(roots[j]);
+        expect(a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h).toBe(false);
+      }
+    }
+  });
+
   it('嵌套容器：pipeline 包裹 sub，sub 包裹 task', () => {
     const nodes = [
       makeNode('__pipeline__', 'editorPipeline', { style: { width: 600, height: 300 } }),
