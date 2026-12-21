@@ -11,7 +11,6 @@ import {
   X,
   Loader2,
 } from 'lucide-react';
-import { VariableSizeList as List } from 'react-window';
 import { Button } from '@/components/ui/button';
 import {
   InputGroup,
@@ -161,11 +160,65 @@ const MONO_CHAR_PX = 7.5;
 const WIDTH_SAFETY_PX = 16;
 /** 任务名列最大宽度（列数）：超出截断并用 title 展示全名，避免挤扁日志正文 */
 const MAX_TASK_NAME_COLS = 36;
+/**
+ * v12 (2026-12): 日志虚拟列表的固定 overscan 行数。
+ * 选区覆盖的行会额外保留挂载（见 renderIndices），这里只负责可视区上下的缓冲。
+ */
+const VIRTUAL_OVERSCAN = 2;
 
 /** 计算任务名列实际占用的列数（含方括号，超长截断） */
 function taskNameCols(taskName: string): number {
   if (!taskName) return 0;
   return Math.min(measureDisplayCols(`[${taskName}]`), MAX_TASK_NAME_COLS);
+}
+
+/** 计算每行顶部偏移与总高度：偏移数组长度 = 行数 + 1，便于用 offsets[i+1] 取行底部 */
+function buildOffsets(count: number, getSize: (index: number) => number) {
+  const offsets = new Array<number>(count + 1);
+  offsets[0] = 0;
+  for (let i = 0; i < count; i++) offsets[i + 1] = offsets[i] + getSize(i);
+  return { offsets, totalHeight: offsets[count] };
+}
+
+/**
+ * 可视区起始行：第一个 bottom 大于 scrollTop 的行。
+ * 为什么用二分：日志上限 5 万行，滚动时线性扫描会拖慢主线程。
+ */
+function findVisibleStartIndex(offsets: number[], scrollTop: number, count: number): number {
+  let lo = 0;
+  let hi = count - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (offsets[mid + 1] > scrollTop) hi = mid;
+    else lo = mid + 1;
+  }
+  return lo;
+}
+
+/** 可视区结束行：最后一个 top 小于视口底部的行 */
+function findVisibleEndIndex(offsets: number[], viewportBottom: number, count: number): number {
+  let lo = 0;
+  let hi = count - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (offsets[mid] < viewportBottom) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
+}
+
+/**
+ * 选区端点 → 日志行下标。
+ * 为什么返回 null：选区可能落在工具栏/搜索框或列表空白处，不能把整段日志都当作选中。
+ */
+function findLogRowIndex(node: Node | null, listEl: HTMLElement): number | null {
+  if (!node) return null;
+  const el = node instanceof Element ? node : node.parentElement;
+  if (!el || !listEl.contains(el)) return null;
+  const row = el.closest<HTMLElement>('[data-log-index]');
+  if (!row || !listEl.contains(row)) return null;
+  const index = Number(row.dataset.logIndex);
+  return Number.isInteger(index) ? index : null;
 }
 
 /**
@@ -219,6 +272,9 @@ function renderHighlightedContent(content: string, searchText: string) {
  * - 面板底色统一走 --terminal token（bg-terminal / border-terminal-border / text-terminal-foreground），
  *   移除旧的 #111827/#1f2937/#374151 散落内联色；
  * - 搜索从「仅过滤」增强为「过滤 + 命中高亮」，但过滤语义（区分大小写的子串匹配）与旧实现一致。
+ * v12 (2026-12): 虚拟列表由 react-window 改为组件内自维护实现（原实现滚动会卸载选中行，
+ *   浏览器随之清空选区，导致选中日志后滚轮滚动再 Ctrl+C 复制为空/不全）；
+ *   新实现渲染可视区 + overscan + 选区覆盖行，见 renderIndices。
  */
 export default function LogViewer({
   logs,
@@ -236,10 +292,12 @@ export default function LogViewer({
   const [levelFilter, setLevelFilter] = useState<LogLevel[]>([...ALL_LEVELS]);
   const [showTaskNames, setShowTaskNames] = useState(true);
   const containerRef = useRef<HTMLDivElement>(null);
-  const listRef = useRef<List>(null);
   const outerRef = useRef<HTMLDivElement>(null);
   const [containerHeight, setContainerHeight] = useState(400);
   const [containerWidth, setContainerWidth] = useState(800);
+  // v12 (2026-12): 自维护虚拟列表需要记录滚动位置；选中行是否挂载由 pinnedSelection 决定
+  const [scrollTop, setScrollTop] = useState(0);
+  const [pinnedSelection, setPinnedSelection] = useState<{ start: number; end: number } | null>(null);
   const stickyToBottomRef = useRef(true);
   // 浮动的「滚动到底部」按钮需要参与渲染，因此单独维护状态；ref 仅用于滚动回调里的同步判断
   const [showJumpToBottom, setShowJumpToBottom] = useState(false);
@@ -287,6 +345,11 @@ export default function LogViewer({
     }
     return result;
   }, [sanitizedLogs, effectiveFilter, phaseFilter, searchText, levelFilter]);
+  // 选区监听与异步滚动回调需要读取最新值，避免把过期闭包写进事件/动画帧
+  const filteredLengthRef = useRef(filtered.length);
+  filteredLengthRef.current = filtered.length;
+  const filteredRef = useRef(filtered);
+  filteredRef.current = filtered;
 
   const levelStats = useMemo(() => {
     const stats: Record<LogLevel, number> = { error: 0, warn: 0, info: 0, debug: 0, unknown: 0 };
@@ -326,10 +389,24 @@ export default function LogViewer({
    * react-window 把下一行紧接着画在同一位置，文字相互覆盖，看起来像乱码。
    * 现在按每行真实列宽（任务名宽度、间隙、内边距、滚动条余量）+ 保守列宽估算折行数。
    */
+  /**
+   * v12 (2026-12): 行高只依赖内容/任务名/容器宽度，按 seq 缓存。
+   * 日志流式追加时不再每来一行就重新估算全部换行；宽度或任务名开关变化时换新 Map 整体失效。
+   */
+  const sizeCache = useMemo(
+    () => new Map<number, { content: string; taskName: string; size: number }>(),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 依赖用于缓存失效：宽度/任务名变化时重建 Map
+    [containerWidth, showTaskNames],
+  );
+
   const getItemSize = useCallback(
     (index: number) => {
       const entry = filtered[index];
       if (!entry) return ROW_HEIGHT + ROW_V_PADDING;
+      const cached = sizeCache.get(entry.seq);
+      if (cached && cached.content === entry.content && cached.taskName === entry.taskName) {
+        return cached.size;
+      }
       const nameWidth = showTaskNames ? taskNameCols(entry.taskName) * MONO_CHAR_PX : 0;
       const gaps = showTaskNames ? COL_GAP_PX * 2 : COL_GAP_PX;
       const available =
@@ -342,24 +419,97 @@ export default function LogViewer({
         WIDTH_SAFETY_PX;
       const cols = Math.max(8, Math.floor(Math.max(available, MONO_CHAR_PX * 8) / MONO_CHAR_PX));
       const lineCount = predictWrappedLines(entry.content || '', cols);
-      return Math.max(ROW_HEIGHT + ROW_V_PADDING, lineCount * ROW_HEIGHT + ROW_V_PADDING);
+      const size = Math.max(ROW_HEIGHT + ROW_V_PADDING, lineCount * ROW_HEIGHT + ROW_V_PADDING);
+      sizeCache.set(entry.seq, { content: entry.content, taskName: entry.taskName, size });
+      return size;
     },
-    [filtered, containerWidth, showTaskNames],
+    [filtered, containerWidth, showTaskNames, sizeCache],
   );
 
-  // 重置大小缓存：过滤结果、容器宽度或任务名显示切换都会改变行高
+  const { offsets, totalHeight } = useMemo(
+    () => buildOffsets(filtered.length, getItemSize),
+    [filtered.length, getItemSize],
+  );
+
+  // v12 (2026-12): 底部悬浮按钮出现时压缩列表高度，给按钮留出空间
+  const listHeight = Math.max(
+    120,
+    containerHeight - (showJumpToBottom ? SCROLL_BUTTON_RESERVE_PX : 0),
+  );
+
+  const visibleRange = useMemo(() => {
+    if (filtered.length === 0) return { start: 0, end: -1 };
+    const start = findVisibleStartIndex(offsets, scrollTop, filtered.length);
+    const end = Math.max(start, findVisibleEndIndex(offsets, scrollTop + listHeight, filtered.length));
+    return { start, end };
+  }, [offsets, scrollTop, listHeight, filtered.length]);
+
+  /**
+   * v12 (2026-12): 渲染下标 = 可视区 + overscan + 当前选区覆盖的行。
+   * 为什么额外保留选区行：react-window 会在滚动时卸载不可见行，浏览器随即清空选区，
+   * 导致「选中日志 -> 滚轮滚动 -> Ctrl+C」复制为空/不全。保留这些行后选区 DOM 节点一直存在。
+   */
+  const renderIndices = useMemo(() => {
+    if (filtered.length === 0) return [];
+    const start = Math.max(0, visibleRange.start - VIRTUAL_OVERSCAN);
+    const end = Math.min(filtered.length - 1, visibleRange.end + VIRTUAL_OVERSCAN);
+    const indices = new Set<number>();
+    for (let i = start; i <= end; i++) indices.add(i);
+    if (pinnedSelection) {
+      const pinnedStart = Math.max(0, pinnedSelection.start);
+      const pinnedEnd = Math.min(filtered.length - 1, pinnedSelection.end);
+      for (let i = pinnedStart; i <= pinnedEnd; i++) indices.add(i);
+    }
+    return Array.from(indices).sort((a, b) => a - b);
+  }, [filtered.length, visibleRange, pinnedSelection]);
+
+  /**
+   * v12 (2026-12): 监听浏览器选区，记录选区覆盖的日志行区间。
+   * 只记录行区间（不复制文本），滚动时据此保留这些行的 DOM 节点，原生 Ctrl+C 继续可用。
+   */
   useEffect(() => {
-    listRef.current?.resetAfterIndex(0);
-  }, [filtered, containerWidth, showTaskNames]);
+    const handleSelectionChange = () => {
+      const listEl = outerRef.current;
+      const selection = window.getSelection();
+      let next: { start: number; end: number } | null = null;
+      if (listEl && selection && selection.rangeCount > 0 && !selection.isCollapsed) {
+        const range = selection.getRangeAt(0);
+        if (range.intersectsNode(listEl)) {
+          const total = filteredLengthRef.current;
+          if (total > 0) {
+            const start = findLogRowIndex(range.startContainer, listEl);
+            const end = findLogRowIndex(range.endContainer, listEl);
+            // 选区端点落在列表外（如从工具栏拖到日志）时，用首/末行补齐覆盖区间
+            if (start != null || end != null) {
+              next = { start: start ?? 0, end: end ?? total - 1 };
+            }
+          }
+        }
+      }
+      setPinnedSelection((prev) => {
+        if (prev === null && next === null) return prev;
+        if (prev && next && prev.start === next.start && prev.end === next.end) return prev;
+        return next;
+      });
+    };
+    document.addEventListener('selectionchange', handleSelectionChange);
+    return () => document.removeEventListener('selectionchange', handleSelectionChange);
+  }, []);
+
+  // v12 (2026-12): 过滤/搜索/任务名开关会重排行下标或重建行 DOM，旧选区行区间不再可信
+  useEffect(() => {
+    setPinnedSelection(null);
+  }, [searchText, levelFilter, effectiveFilter, showTaskNames]);
 
   // Jenkins 式自动跟随：用 onScroll 检测用户滚动位置，
   // 避免 onItemsRendered 在 render 阶段同步触发导致的新日志竞态（旧代码 bug）
   const handleScroll = useCallback(
-    ({ scrollOffset, scrollUpdateWasRequested }: { scrollOffset: number; scrollUpdateWasRequested: boolean }) => {
-      if (!outerRef.current || scrollUpdateWasRequested) return;
-      const { scrollHeight, clientHeight } = outerRef.current;
+    (event: React.UIEvent<HTMLDivElement>) => {
+      const el = event.currentTarget;
+      setScrollTop(el.scrollTop);
+      const { scrollHeight, clientHeight, scrollTop: currentScrollTop } = el;
       // 距离底部 < 50px 视为"在底部"，恢复自动跟随
-      const atBottom = scrollHeight - clientHeight - scrollOffset < 50;
+      const atBottom = scrollHeight - clientHeight - currentScrollTop < 50;
       stickyToBottomRef.current = atBottom;
       // 仅在状态变化时触发重渲染，避免滚动过程中高频 setState
       setShowJumpToBottom((prev) => (prev === !atBottom ? prev : !atBottom));
@@ -367,22 +517,53 @@ export default function LogViewer({
     [],
   );
 
+  // v12 (2026-12): 所有程序滚动统一走这里，确保 scrollTop 状态与真实滚动位置同步
+  const scrollToOffset = useCallback((top: number) => {
+    const el = outerRef.current;
+    if (!el) return;
+    el.scrollTop = top;
+    setScrollTop(el.scrollTop);
+  }, []);
+
+  /**
+   * v12 (2026-12): 按偏移表定位任务行；center 对齐用于从任务树选中任务时
+   * 把该行放到视口中间，替代旧版 react-window 的 scrollToItem。
+   */
+  const scrollToIndex = useCallback(
+    (index: number, align: 'start' | 'center' | 'end') => {
+      if (index < 0 || index >= filtered.length) return;
+      const top = offsets[index];
+      const size = offsets[index + 1] - top;
+      let target = top;
+      if (align === 'end') target = top + size - listHeight;
+      else if (align === 'center') target = top - (listHeight - size) / 2;
+      const maxTop = Math.max(0, totalHeight - listHeight);
+      scrollToOffset(Math.max(0, Math.min(target, maxTop)));
+    },
+    [filtered.length, offsets, totalHeight, listHeight, scrollToOffset],
+  );
+  const scrollToIndexRef = useRef(scrollToIndex);
+  scrollToIndexRef.current = scrollToIndex;
+
   // v2 (2026-12): 新日志到来或容器尺寸变化后自动滚动到底部（仅在用户处于底部时），
   // 避免首屏 ResizeObserver 更新行高后停留在顶部却显示「滚动到底部」
   useEffect(() => {
     if (filtered.length === 0 || !stickyToBottomRef.current) return;
-    // 延后一帧：等 resetAfterIndex 重新计算行高偏移后再贴底，避免首屏停在顶部
+    // 延后一帧：等行高偏移重新计算后再贴底，避免首屏停在顶部
     const frame = requestAnimationFrame(() => {
-      listRef.current?.scrollToItem(filtered.length - 1, 'end');
+      scrollToOffset(totalHeight);
     });
     return () => cancelAnimationFrame(frame);
-  }, [filtered.length, containerHeight, containerWidth]);
+  }, [filtered.length, containerHeight, containerWidth, totalHeight, scrollToOffset]);
 
   // 日志被清空时重置为"在底部"状态
   useEffect(() => {
     if (filtered.length === 0) {
       stickyToBottomRef.current = true;
       setShowJumpToBottom(false);
+      setPinnedSelection(null);
+      // 列表分支会卸载滚动容器，清空滚动位置避免重连后首帧按旧偏移渲染
+      setScrollTop(0);
     }
   }, [filtered.length]);
 
@@ -392,12 +573,11 @@ export default function LogViewer({
     if (prev == null || selectedTaskId != null) return;
     const target = prev;
     requestAnimationFrame(() => {
-      const idx = filtered.findIndex((l) => l.taskName === target);
+      const idx = filteredRef.current.findIndex((l) => l.taskName === target);
       if (idx >= 0) {
-        listRef.current?.scrollToItem(idx, 'center');
+        scrollToIndexRef.current(idx, 'center');
       }
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedTaskId]);
 
   const handleExport = () => {
@@ -418,15 +598,17 @@ export default function LogViewer({
     URL.revokeObjectURL(url);
   };
 
+  // v12 (2026-12): 按钮隐藏后列表高度恢复，下一帧再贴底一次，保证末尾行仍完整可见
   const scrollToBottom = useCallback(() => {
     stickyToBottomRef.current = true;
     setShowJumpToBottom(false);
-    if (filtered.length > 0) listRef.current?.scrollToItem(filtered.length - 1, 'end');
+    scrollToOffset(totalHeight);
     // 按钮隐藏后列表高度恢复，下一帧再贴底一次，保证末尾行仍完整可见
     requestAnimationFrame(() => {
-      if (filtered.length > 0) listRef.current?.scrollToItem(filtered.length - 1, 'end');
+      const el = outerRef.current;
+      if (el) scrollToOffset(el.scrollHeight);
     });
-  }, [filtered.length]);
+  }, [scrollToOffset, totalHeight]);
 
   // v2 (2026-12): 兼容旧调用方（只传 connected）；新调用方传 streamState 区分完成/重连/连接中
   const effectiveStreamState: SSEStreamState =
@@ -437,15 +619,27 @@ export default function LogViewer({
       ? FINISHED_STREAM_INTERRUPTED
       : STREAM_STATUS_META[effectiveStreamState];
 
-  const LogRow = useCallback(
-    ({ index, style }: { index: number; style: React.CSSProperties }) => {
+  /**
+   * v12 (2026-12): 行渲染改为普通函数调用（key 稳定为 index），不再作为会随 filtered 变化的组件类型。
+   * 旧实现把 LogRow 定义在组件内并作为 react-window 的 children，日志每追加一行组件类型就变化，
+   * React 会整行卸载重挂载，同样会清掉文本选区。
+   */
+  const renderLogRow = useCallback(
+    (index: number) => {
       const log = filtered[index];
       const ls = LEVEL_STYLE[log.level];
       const showBg = log.level === 'error' || log.stderr;
+      const top = offsets[index];
+      const height = offsets[index + 1] - top;
       return (
         <div
+          key={index}
+          data-log-index={index}
           style={{
-            ...style,
+            position: 'absolute',
+            top,
+            height,
+            width: '100%',
             display: 'grid',
             // v2 (2026-12): 级别列固定 48px、正文列 minmax(0,1fr)，与高度估算的宽度口径一致
             gridTemplateColumns: showTaskNames
@@ -507,7 +701,7 @@ export default function LogViewer({
         </div>
       );
     },
-    [filtered, showTaskNames, searchText],
+    [filtered, offsets, showTaskNames, searchText],
   );
 
   return (
@@ -728,17 +922,20 @@ export default function LogViewer({
           </div>
         ) : (
           <>
-            <List
-              ref={listRef}
-              outerRef={outerRef}
-              height={Math.max(120, containerHeight - (showJumpToBottom ? SCROLL_BUTTON_RESERVE_PX : 0))}
-              itemCount={filtered.length}
-              itemSize={getItemSize}
-              width="100%"
+            <div
+              ref={outerRef}
               onScroll={handleScroll}
+              style={{
+                position: 'relative',
+                height: listHeight,
+                width: '100%',
+                overflow: 'auto',
+              }}
             >
-              {LogRow}
-            </List>
+              <div style={{ position: 'relative', height: totalHeight, width: '100%' }}>
+                {renderIndices.map((index) => renderLogRow(index))}
+              </div>
+            </div>
             {showJumpToBottom && filtered.length > 0 && (
               <div className="absolute right-3 bottom-2">
                 {/* v8 (2026-12): 悬浮按钮用官方 secondary 变体：浅色主题是纸白、深色主题是石墨，

@@ -253,7 +253,7 @@ describe('<LogViewer /> 自动滚动', () => {
       expect(container.querySelectorAll('[data-task-name]').length).toBeGreaterThan(0),
     );
 
-    // react-window 的外层滚动容器（inline overflow: auto）
+    // 虚拟列表的外层滚动容器（inline overflow: auto）
     const outer = container.querySelector<HTMLDivElement>('.log-viewer div[style*="overflow: auto"]');
     expect(outer).not.toBeNull();
     Object.defineProperty(outer!, 'scrollHeight', { value: 2400, configurable: true });
@@ -271,7 +271,7 @@ describe('<LogViewer /> 自动滚动', () => {
 });
 
 describe('<LogViewer /> 虚拟滚动', () => {
-  it('大量日志时只渲染可视区行（react-window 虚拟列表）', async () => {
+  it('大量日志时只渲染可视区行（虚拟列表）', async () => {
     const logs = Array.from({ length: 400 }, (_, i) => makeLog(i + 1, 'TaskA', `line-${i + 1}`));
     const { container } = renderWithProviders(<LogViewer logs={logs} {...baseProps} />);
 
@@ -282,6 +282,62 @@ describe('<LogViewer /> 虚拟滚动', () => {
     expect(renderedRows).toBeLessThan(400);
     expect(renderedRows).toBeLessThanOrEqual(40);
     expect(screen.getByText(/400 行/)).toBeInTheDocument();
+  });
+});
+
+/**
+ * v12 (2026-12): 回归用例。
+ * 旧实现（react-window）滚动时会卸载不可见行，浏览器随即清空跨行选区，
+ * 用户选中日志后滚动鼠标滚轮再 Ctrl+C 会复制为空/不全；现在选区覆盖的行必须保持挂载。
+ */
+describe('<LogViewer /> 选区跨滚动保留', () => {
+  it('选中多行日志后滚动到底部，选中行保持挂载且选区文本完整', async () => {
+    const logs = Array.from({ length: 100 }, (_, i) => makeLog(i + 1, 'TaskA', `line-${i + 1}`));
+    const { container } = renderWithProviders(<LogViewer logs={logs} {...baseProps} />);
+    await waitFor(() =>
+      expect(container.querySelectorAll('[data-log-index]').length).toBeGreaterThan(0),
+    );
+
+    const outer = container.querySelector<HTMLDivElement>('.log-viewer div[style*="overflow: auto"]');
+    expect(outer).not.toBeNull();
+    const firstContent = container.querySelector<HTMLElement>(
+      '[data-log-index="0"] span.text-terminal-foreground',
+    );
+    const thirdContent = container.querySelector<HTMLElement>(
+      '[data-log-index="2"] span.text-terminal-foreground',
+    );
+    expect(firstContent).not.toBeNull();
+    expect(thirdContent).not.toBeNull();
+
+    const range = document.createRange();
+    range.setStart(firstContent!.firstChild!, 0);
+    range.setEnd(thirdContent!.firstChild!, thirdContent!.textContent!.length);
+    const selection = window.getSelection();
+    expect(selection).not.toBeNull();
+    selection!.removeAllRanges();
+    selection!.addRange(range);
+    fireEvent(document, new Event('selectionchange'));
+
+    Object.defineProperty(outer!, 'scrollHeight', { value: 2200, configurable: true });
+    Object.defineProperty(outer!, 'clientHeight', { value: 400, configurable: true });
+    outer!.scrollTop = 1800;
+    fireEvent.scroll(outer!);
+
+    await waitFor(() =>
+      expect(container.querySelector('[data-log-index="99"]')).toBeInTheDocument(),
+    );
+    expect(container.querySelector('[data-log-index="0"]')).toBeInTheDocument();
+    expect(container.querySelector('[data-log-index="2"]')).toBeInTheDocument();
+    expect(firstContent!.isConnected).toBe(true);
+    expect(selection!.toString()).toContain('line-1');
+    expect(selection!.toString()).toContain('line-3');
+
+    // 取消选区后不再额外保留旧行，确认上面的保留来自选区而不是渲染区间本身
+    selection!.removeAllRanges();
+    fireEvent(document, new Event('selectionchange'));
+    await waitFor(() =>
+      expect(container.querySelector('[data-log-index="0"]')).not.toBeInTheDocument(),
+    );
   });
 });
 
