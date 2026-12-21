@@ -1,9 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, fireEvent, cleanup } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Routes, Route } from 'react-router-dom'
-import { App as AntdApp } from 'antd'
-import type { ReactNode } from 'react'
+import { renderWithProviders, screen, fireEvent, cleanup } from '@/test/render'
+import { Routes, Route } from 'react-router-dom'
 import type { PipelineDetail } from '@/types'
 
 /**
@@ -49,6 +46,8 @@ const mockPipeline: PipelineDetail = {
 vi.mock('@/api/pipelines', () => ({
   usePipelineById: () => ({ data: mockPipeline, isLoading: false }),
   usePipelineByFile: () => ({ data: undefined, isLoading: false }),
+  // v12 (2026-12): 详情页标题元信息会读取列表缓存（匹配文件路径/最近运行）；测试里返回空列表
+  usePipelines: () => ({ data: { items: [], folders: [] } }),
   useSavePipelineById: () => ({ mutate: vi.fn(), isPending: false }),
   useSavePipelineByFile: () => ({ mutate: vi.fn(), isPending: false }),
 }))
@@ -73,7 +72,7 @@ vi.mock('@/components/TriggerRunModal', () => ({ default: () => <div /> }))
 vi.mock('@/features/pipelines/YamlEditor', async () => {
   const React = await import('react')
   const Mock = React.forwardRef(
-    (props: { value: string }, _ref: React.Ref<unknown>) =>
+    (props: { value: string }) =>
       React.createElement('div', { 'data-testid': 'yaml-editor' }, props.value),
   )
   return { default: Mock }
@@ -81,18 +80,13 @@ vi.mock('@/features/pipelines/YamlEditor', async () => {
 
 const PipelineDetailPage = (await import('@/features/pipelines/PipelineDetailPage')).default
 
-function Wrapper({ children }: { children: ReactNode }) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
-  return (
-    <QueryClientProvider client={qc}>
-      <AntdApp>
-        <MemoryRouter initialEntries={['/pipelines/proj-1/def-123']}>
-          <Routes>
-            <Route path="/pipelines/:projectId/:definitionId" element={children} />
-          </Routes>
-        </MemoryRouter>
-      </AntdApp>
-    </QueryClientProvider>
+/** v8 (2026-12): 迁移后统一走 renderWithProviders，路由参数通过 Routes 注入 */
+function renderPage() {
+  return renderWithProviders(
+    <Routes>
+      <Route path="/pipelines/:projectId/:definitionId" element={<PipelineDetailPage />} />
+    </Routes>,
+    { route: '/pipelines/proj-1/def-123' },
   )
 }
 
@@ -100,12 +94,10 @@ describe('PipelineDetailPage — YAML 编辑器展示文件原文', () => {
   afterEach(() => cleanup())
 
   it('存在 raw_content 时编辑器展示原文（保留 task: 等模型未声明字段）', () => {
-    render(
-      <Wrapper>
-        <PipelineDetailPage />
-      </Wrapper>,
-    )
+    renderPage()
 
+    // v8 (2026-12): 顶栏“YAML 编辑器”触发器由 foundation 的 shadcn Button 渲染
+    expect(screen.getByRole('button', { name: /YAML 编辑器/ })).toBeInTheDocument()
     fireEvent.click(screen.getByText('YAML 编辑器'))
 
     const editor = screen.getByTestId('yaml-editor')

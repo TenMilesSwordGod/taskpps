@@ -1,7 +1,8 @@
-import { describe, it, expect, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { describe, it, expect } from 'vitest';
+import { waitFor } from '@testing-library/react';
+import { renderWithProviders } from '@/test/render';
 import WorkflowEditor from '../WorkflowEditor';
+import { findContextMenuItem } from './test-utils';
 import type { PipelineDetail } from '@/types';
 import { yamlToNodes } from '../yamlToNodes';
 import { nodesToYaml } from '../nodesToYaml';
@@ -34,23 +35,10 @@ function makePipelineWithPost(): PipelineDetail {
   };
 }
 
-function findMenuItem(container: HTMLElement, text: string): HTMLElement | null {
-  const fixedContainers = container.querySelectorAll('div[style*="position: fixed"]');
-  for (const fixedDiv of fixedContainers) {
-    if (fixedDiv.getAttribute('style')?.includes('width: 0') ||
-        fixedDiv.getAttribute('style')?.includes('height: 0')) continue;
-    for (const child of fixedDiv.children) {
-      if (child instanceof HTMLElement && child.textContent?.trim() === text) {
-        return child;
-      }
-    }
-  }
-  return null;
-}
 
 describe('异常处理 — 空/无效 pipeline', () => {
   it('空 pipeline（无 SubPipeline）→ 正常渲染哨兵节点', async () => {
-    const { container, unmount } = render(
+    const { container, unmount } = renderWithProviders(
       <WorkflowEditor
         pipeline={{ name: 'empty' }}
         selectedNodeId={null}
@@ -82,7 +70,7 @@ describe('异常处理 — 空/无效 pipeline', () => {
   });
 
   it('只有一个 name 的 pipeline → 正常渲染', async () => {
-    const { container, unmount } = render(
+    const { container, unmount } = renderWithProviders(
       <WorkflowEditor
         pipeline={{ name: 'solo' }}
         selectedNodeId={null}
@@ -102,7 +90,7 @@ describe('异常处理 — 空/无效 pipeline', () => {
 describe('异常处理 — 删除容器上下文菜单', () => {
   it('SubPipeline 节点右击 → 菜单包含"删除"选项', async () => {
     const { fireEvent } = await import('@testing-library/react');
-    const { container, unmount } = render(
+    const { container, unmount } = renderWithProviders(
       <WorkflowEditor
         pipeline={makePipelineWithPost()}
         selectedNodeId={null}
@@ -119,7 +107,7 @@ describe('异常处理 — 删除容器上下文菜单', () => {
     fireEvent.contextMenu(subNode!, { clientX: 250, clientY: 250 });
 
     await waitFor(() => {
-      const delItem = findMenuItem(container, '删除');
+      const delItem = findContextMenuItem('删除');
       expect(delItem).not.toBeNull();
     });
 
@@ -127,7 +115,7 @@ describe('异常处理 — 删除容器上下文菜单', () => {
   });
 
   it('删除操作后 React Flow 画布仍正常渲染', async () => {
-    const { container, unmount } = render(
+    const { container, unmount } = renderWithProviders(
       <WorkflowEditor
         pipeline={makePipelineWithPost()}
         selectedNodeId={null}
@@ -180,7 +168,7 @@ describe('异常处理 — 循环依赖防护', () => {
 
 describe('异常处理 — 哨兵节点操作', () => {
   it('Start 节点存在于空 pipeline 画布中', async () => {
-    const { container, unmount } = render(
+    const { container, unmount } = renderWithProviders(
       <WorkflowEditor
         pipeline={{ name: 'start-test' }}
         selectedNodeId={null}
@@ -199,7 +187,7 @@ describe('异常处理 — 哨兵节点操作', () => {
   });
 
   it('End 节点存在于空 pipeline 画布中', async () => {
-    const { container, unmount } = render(
+    const { container, unmount } = renderWithProviders(
       <WorkflowEditor
         pipeline={{ name: 'end-test' }}
         selectedNodeId={null}

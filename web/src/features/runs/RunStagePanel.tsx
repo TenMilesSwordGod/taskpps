@@ -1,10 +1,33 @@
-import { useMemo } from 'react';
-import { Tooltip } from 'antd';
+import { Fragment, useId, useMemo } from 'react';
 import { Check, X, Loader2, SkipForward, Ban, Clock } from 'lucide-react';
 import type { PipelineDetail, TaskRunResponse, TaskStatus } from '@/types';
-import { STATUS_COLOR, STATUS_LABEL } from '@/features/pipelines/nodes/nodeTokens';
+import { cn } from '@/lib/utils';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 
-// v2 (2026-07): STATUS_META 已移除，状态色统一引用 nodeTokens STATUS_COLOR
+/**
+ * v2 (2026-12): 迁移后不再引用 nodeTokens 的固定 hex（该文件归属流水线工作流域），
+ * 状态色改用语义 token：浅深主题自动适配，且去掉跨域依赖。
+ * - pending 中性灰；running info；success success；failed destructive；skipped warning；cancelled skipped
+ * - 圆点内图标使用对应 *-foreground，保证深色主题下浅底状态色上的图标对比度。
+ */
+const STATUS_DOT_CLASS: Record<TaskStatus, string> = {
+  pending: 'bg-muted-foreground text-background',
+  running: 'bg-info text-info-foreground',
+  success: 'bg-success text-success-foreground',
+  failed: 'bg-destructive text-destructive-foreground',
+  skipped: 'bg-warning text-warning-foreground',
+  cancelled: 'bg-skipped text-skipped-foreground',
+};
+
+const STATUS_LABEL: Record<TaskStatus, string> = {
+  pending: '待执行',
+  running: '执行中',
+  success: '成功',
+  failed: '失败',
+  skipped: '跳过',
+  cancelled: '取消',
+};
+
 const ICONS: Record<TaskStatus, typeof Check> = {
   pending: Clock,
   running: Loader2,
@@ -40,43 +63,54 @@ interface RunStagePanelProps {
 
 /** 任务节点：带状态图标的圆点 */
 function StageTaskNode({ node }: { node: StageNode }) {
-  const color = STATUS_COLOR[node.status];
   const label = STATUS_LABEL[node.status];
   const Icon = ICONS[node.status];
   const isRunning = node.status === 'running';
+  const tooltip = `${node.subpipeline ? `${node.subpipeline} / ` : ''}${node.name} · ${label}`;
 
   return (
-    <Tooltip title={`${node.subpipeline ? `${node.subpipeline} / ` : ''}${node.name} · ${label}`}>
-      <span
-        data-testid="stage-node"
-        data-task-name={node.taskId}
-        data-status={node.status}
-        style={{
-          display: 'inline-flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          width: NODE_SIZE,
-          height: NODE_SIZE,
-          borderRadius: '50%',
-          background: color,
-          color: '#fff',
-          flexShrink: 0,
-          cursor: 'default',
-        }}
-      >
-        <Icon size={ICON_SIZE} className={isRunning ? 'animate-spin' : undefined} />
-      </span>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span
+          data-testid="stage-node"
+          data-task-name={node.taskId}
+          data-status={node.status}
+          role="img"
+          aria-label={tooltip}
+          tabIndex={0}
+          className={cn(
+            'inline-flex shrink-0 cursor-default items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring/60',
+            STATUS_DOT_CLASS[node.status],
+          )}
+          style={{ width: NODE_SIZE, height: NODE_SIZE }}
+        >
+          <Icon
+            aria-hidden="true"
+            size={ICON_SIZE}
+            strokeWidth={1.75}
+            className={isRunning ? 'animate-spin' : undefined}
+          />
+        </span>
+      </TooltipTrigger>
+      <TooltipContent>{tooltip}</TooltipContent>
     </Tooltip>
   );
 }
 
 /** stage 之间的带箭头连线 */
 function ArrowLine() {
+  // v2 (2026-12): 用 useId 保证多面板并存时箭头 marker id 不冲突；颜色走语义 token（currentColor）
+  const markerId = useId();
   return (
-    <svg width="20" height="10" style={{ flexShrink: 0, margin: '0 2px' }}>
+    <svg
+      width="20"
+      height="10"
+      aria-hidden="true"
+      className="mx-0.5 shrink-0 text-border"
+    >
       <defs>
         <marker
-          id="stage-arrow"
+          id={markerId}
           markerWidth="6"
           markerHeight="6"
           refX="5"
@@ -84,7 +118,7 @@ function ArrowLine() {
           orient="auto"
           markerUnits="strokeWidth"
         >
-          <polygon points="0 0, 6 3, 0 6" fill="#d1d5db" />
+          <polygon points="0 0, 6 3, 0 6" fill="currentColor" />
         </marker>
       </defs>
       <line
@@ -92,9 +126,9 @@ function ArrowLine() {
         y1="5"
         x2="16"
         y2="5"
-        stroke="#d1d5db"
+        stroke="currentColor"
         strokeWidth={1}
-        markerEnd="url(#stage-arrow)"
+        markerEnd={`url(#${markerId})`}
       />
     </svg>
   );
@@ -102,31 +136,12 @@ function ArrowLine() {
 
 /** 任务之间水平细线 */
 function HLine() {
-  return (
-    <div
-      style={{
-        width: 10,
-        height: 1,
-        background: '#e5e7eb',
-        margin: '0 2px',
-        flexShrink: 0,
-      }}
-    />
-  );
+  return <div aria-hidden="true" className="mx-0.5 h-px w-2.5 shrink-0 bg-border" />;
 }
 
 /** 并行任务之间垂直细线 */
 function VLine() {
-  return (
-    <div
-      style={{
-        width: 1,
-        height: 6,
-        background: '#e5e7eb',
-        flexShrink: 0,
-      }}
-    />
-  );
+  return <div aria-hidden="true" className="h-1.5 w-px shrink-0 bg-border" />;
 }
 
 /** 运行历史详情页顶部的小面板：Jenkins Blue Ocean 风格的 stage 级执行图
@@ -134,6 +149,8 @@ function VLine() {
  *   stage 较多时溢出不可发现；改为撑满容器并保留 thin 滚动条作为溢出提示。
  * v3 (2026-09): 改为进度徽标的悬浮窗内容 — 不再占用头部整行，恢复自然宽度（maxWidth 520），
  *   保留 12px 字号与 thin 滚动条，长流水线在悬浮窗内可横向滚动。
+ * v4 (2026-12): shadcn 迁移 — 内联样式改语义 token class；Tooltip 换 Radix；
+ *   固定节点尺寸与缩进仍保留内联/常量，避免测试与布局约束依赖 Tailwind 运行时。
  */
 export default function RunStagePanel({ pipeline, taskRuns }: RunStagePanelProps) {
   const groups = useMemo<StageGroup[]>(() => {
@@ -205,82 +222,46 @@ export default function RunStagePanel({ pipeline, taskRuns }: RunStagePanelProps
 
   if (groups.length === 0) return null;
 
-  const children: React.ReactNode[] = [];
-  groups.forEach((group, index) => {
-    const isParallel = group.strategy === 'parallel';
-    children.push(
-      <div
-        key={group.subpipeline}
-        style={{
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          gap: 4,
-          flexShrink: 0,
-        }}
-      >
-        <div
-          data-testid={`stage-tasks-${group.subpipeline}`}
-          data-stage-name={group.subpipeline}
-          style={{
-            display: 'flex',
-            flexDirection: isParallel ? 'column' : 'row',
-            alignItems: 'center',
-            gap: isParallel ? 2 : 0,
-          }}
-        >
-          {group.nodes.map((node, nodeIndex) => {
-            const isLast = nodeIndex === group.nodes.length - 1;
-            return (
-              <div
-                key={node.taskId}
-                style={{
-                  display: 'flex',
-                  flexDirection: isParallel ? 'column' : 'row',
-                  alignItems: 'center',
-                }}
-              >
-                <StageTaskNode node={node} />
-                {!isLast && (isParallel ? <VLine /> : <HLine />)}
-              </div>
-            );
-          })}
-        </div>
-        <span
-          style={{
-            fontSize: 12,
-            color: '#6b7280',
-            maxWidth: 112,
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          {group.subpipeline}
-        </span>
-      </div>,
-    );
-
-    if (index < groups.length - 1) {
-      children.push(<ArrowLine key={`arrow-${group.subpipeline}`} />);
-    }
-  });
-
   return (
     <div
       data-testid="stage-panel"
-      style={{
-        display: 'inline-flex',
-        alignItems: 'center',
-        gap: 4,
-        minWidth: 0,
-        maxWidth: 520,
-        padding: '2px 4px',
-        overflowX: 'auto',
-        scrollbarWidth: 'thin',
-      }}
+      className="inline-flex max-w-[520px] min-w-0 items-center gap-1 overflow-x-auto p-0.5 [scrollbar-width:thin]"
     >
-      {children}
+      {groups.map((group, index) => {
+        const isParallel = group.strategy === 'parallel';
+        const isLastGroup = index === groups.length - 1;
+        return (
+          <Fragment key={group.subpipeline}>
+            <div className="flex shrink-0 flex-col items-center gap-1">
+              <div
+                data-testid={`stage-tasks-${group.subpipeline}`}
+                data-stage-name={group.subpipeline}
+                className={cn(
+                  'flex items-center',
+                  isParallel ? 'flex-col gap-0.5' : 'flex-row',
+                )}
+              >
+                {group.nodes.map((node, nodeIndex) => {
+                  const isLast = nodeIndex === group.nodes.length - 1;
+                  return (
+                    <div
+                      key={node.taskId}
+                      className={cn('flex items-center', isParallel && 'flex-col')}
+                    >
+                      <StageTaskNode node={node} />
+                      {!isLast && (isParallel ? <VLine /> : <HLine />)}
+                    </div>
+                  );
+                })}
+              </div>
+              <span className="max-w-[112px] truncate text-xs text-muted-foreground">
+                {group.subpipeline}
+              </span>
+            </div>
+            {!isLastGroup && <ArrowLine />}
+          </Fragment>
+        );
+      })}
     </div>
   );
 }

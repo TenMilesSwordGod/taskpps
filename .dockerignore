@@ -1,0 +1,69 @@
+# Docker 构建上下文过滤
+# 原则：只保留构建镜像所需的源码（web 源码、server 包、execution_agent、official_plugins、
+# docker/、scripts/seed-review-data.py），排除本地数据、缓存、临时产物与无关文档。
+
+# 版本控制与 IDE
+.git
+.gitignore
+.gitattributes
+.agents
+.debug
+.idea
+.vscode
+*.code-workspace
+.DS_Store
+Thumbs.db
+
+# 本地运行数据 / 配置（容器数据走命名卷，由种子脚本生成）；只排除仓库根目录
+/.taskpps
+/taskpps.yaml
+/pipelines
+/agents
+/credentials
+/tasks
+/plugins
+/tests
+/test_projects
+*.db
+*.sqlite
+*.sqlite3
+*.log
+
+# Python 缓存与虚拟环境
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/.ruff_cache
+**/.mypy_cache
+**/.coverage
+server/.venv
+server/.debug
+server/tests
+server/docs
+server/uv.lock
+server/task-id
+server/valid-task-id
+
+# Node 依赖与测试产物（web/dist 不排除：镜像构建在 web-builder 阶段从源码重建，不读取宿主 dist）
+**/node_modules
+web/test-results
+web/playwright-report
+web/e2e
+web/req.md
+web/req-settings-center.md
+web/*.mjs
+
+# 其他模块与文档（不参与镜像构建）
+cli
+wiki
+docs
+ppsctl
+skills-lock.json
+**/*.md
+!official_plugins/README.md
+
+# Agent 构建不需要仓库内预编译二进制与历史产物
+execution_agent/taskpps-agent
+execution_agent/build
+execution_agent/*.json
+execution_agent/.gitignore

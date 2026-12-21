@@ -1,10 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
+import { renderWithProviders, screen, fireEvent, waitFor, cleanup } from '@/test/render'
 import { forwardRef, useImperativeHandle } from 'react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Routes, Route } from 'react-router-dom'
-import { App as AntdApp } from 'antd'
-import type { ReactNode } from 'react'
+import { Routes, Route } from 'react-router-dom'
 import type { PipelineDetail } from '@/types'
 
 /**
@@ -28,6 +25,8 @@ const mockPipeline: PipelineDetail = {
 vi.mock('@/api/pipelines', () => ({
   usePipelineById: () => ({ data: mockPipeline, isLoading: false }),
   usePipelineByFile: () => ({ data: undefined, isLoading: false }),
+  // v12 (2026-12): 详情页标题元信息会读取列表缓存（匹配文件路径/最近运行）；测试里返回空列表
+  usePipelines: () => ({ data: { items: [], folders: [] } }),
   useSavePipelineById: () => ({ mutate: vi.fn(), isPending: false }),
   useSavePipelineByFile: () => ({ mutate: vi.fn(), isPending: false }),
 }))
@@ -66,18 +65,13 @@ vi.mock('@/components/HelpPanel', () => ({ HelpPanel: () => <div /> }))
 
 const PipelineDetailPage = (await import('@/features/pipelines/PipelineDetailPage')).default
 
-function Wrapper({ children }: { children: ReactNode }) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
-  return (
-    <QueryClientProvider client={qc}>
-      <AntdApp>
-        <MemoryRouter initialEntries={['/pipelines/proj-1/def-trig']}>
-          <Routes>
-            <Route path="/pipelines/:projectId/:definitionId" element={children} />
-          </Routes>
-        </MemoryRouter>
-      </AntdApp>
-    </QueryClientProvider>
+/** v8 (2026-12): 迁移后统一走 renderWithProviders；确认弹窗改由 Radix AlertDialog 承载 */
+function renderPage() {
+  return renderWithProviders(
+    <Routes>
+      <Route path="/pipelines/:projectId/:definitionId" element={<PipelineDetailPage />} />
+    </Routes>,
+    { route: '/pipelines/proj-1/def-trig' },
   )
 }
 
@@ -94,56 +88,77 @@ describe('触发运行 — 脏状态守卫（critique P2）', () => {
   })
   afterEach(() => {
     cleanup()
-    document.querySelectorAll('.ant-modal-root, .ant-modal-mask, .ant-modal-wrap').forEach((el) => el.remove())
   })
 
   it('RED: 非 dirty 时点击触发运行，直接打开运行弹窗', async () => {
-    render(
-      <Wrapper>
-        <PipelineDetailPage />
-      </Wrapper>,
-    )
+    renderPage()
     await enterEditModeAndClickTrigger()
     await waitFor(() => expect(screen.getByTestId('trigger-run-modal')).toBeInTheDocument())
     // 不应出现确认对话框
     expect(screen.queryByText(/未保存的修改.*将使用/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
   })
 
   it('RED: dirty 时点击触发运行先弹确认；点「仍要运行」后才打开弹窗', async () => {
     editorDirtyState.value = true
-    render(
-      <Wrapper>
-        <PipelineDetailPage />
-      </Wrapper>,
-    )
+    renderPage()
     await enterEditModeAndClickTrigger()
 
     // 确认对话框出现，且运行弹窗尚未打开
     await waitFor(() =>
       expect(screen.getByText(/本次运行将使用服务器上最近保存的版本/)).toBeInTheDocument(),
     )
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument()
     expect(screen.queryByTestId('trigger-run-modal')).not.toBeInTheDocument()
 
     // 明确选择仍要运行 → 打开运行弹窗
     fireEvent.click(screen.getByRole('button', { name: /仍要运行/ }))
     await waitFor(() => expect(screen.getByTestId('trigger-run-modal')).toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
   })
 
   it('RED: dirty 确认框中取消则不打开运行弹窗', async () => {
     editorDirtyState.value = true
-    render(
-      <Wrapper>
-        <PipelineDetailPage />
-      </Wrapper>,
-    )
+    renderPage()
     await enterEditModeAndClickTrigger()
     await waitFor(() =>
       expect(screen.getByText(/本次运行将使用服务器上最近保存的版本/)).toBeInTheDocument(),
     )
     fireEvent.click(screen.getByRole('button', { name: /返回保存/ }))
     await waitFor(() =>
-      expect(document.querySelector('.ant-modal-confirm')).toBeNull(),
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument(),
     )
     expect(screen.queryByTestId('trigger-run-modal')).not.toBeInTheDocument()
+  })
+
+  // v8 (2026-12): 补齐「退出编辑模式」未保存确认的迁移行为（旧实现用 Modal.confirm，未被单测覆盖）
+  it('编辑模式 dirty 时切换查看模式先确认：取消保留编辑态，确认后退出', async () => {
+    editorDirtyState.value = true
+    renderPage()
+    fireEvent.click(screen.getByRole('button', { name: /编辑模式/ }))
+    await waitFor(() => expect(screen.getByTestId('workflow-editor')).toBeInTheDocument())
+
+    fireEvent.click(screen.getByRole('button', { name: /查看模式/ }))
+    await waitFor(() =>
+      expect(screen.getByText(/退出编辑模式将丢失所有未保存的修改/)).toBeInTheDocument(),
+    )
+    // 取消：仍停留在编辑模式
+    fireEvent.click(screen.getByRole('button', { name: /继续编辑/ }))
+    await waitFor(() =>
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument(),
+    )
+    expect(screen.getByRole('button', { name: /查看模式/ })).toBeInTheDocument()
+
+    // 确认退出：回到查看模式
+    fireEvent.click(screen.getByRole('button', { name: /查看模式/ }))
+    await waitFor(() =>
+      expect(screen.getByText(/退出编辑模式将丢失所有未保存的修改/)).toBeInTheDocument(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: /确定退出/ }))
+    await waitFor(() => expect(screen.queryByTestId('trigger-run-modal')).not.toBeInTheDocument())
+    await waitFor(() =>
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument(),
+    )
+    expect(screen.getByRole('button', { name: /编辑模式/ })).toBeInTheDocument()
   })
 })

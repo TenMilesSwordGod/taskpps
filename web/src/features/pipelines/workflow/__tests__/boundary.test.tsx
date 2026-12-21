@@ -1,10 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { render, waitFor } from '@testing-library/react';
-import type { Node, Edge } from '@xyflow/react';
+import { waitFor } from '@testing-library/react';
+import { renderWithProviders } from '@/test/render';
+import type { Node } from '@xyflow/react';
 import type { PipelineDetail } from '@/types';
 import { yamlToNodes } from '../yamlToNodes';
 import { nodesToYaml } from '../nodesToYaml';
-import type { EditorNodeData, EditorEdgeData } from '../yamlToNodes';
+import type { EditorNodeData } from '../yamlToNodes';
 import { renderWithProvider } from './test-utils';
 import WorkflowEditor from '../WorkflowEditor';
 import EditorSubPipelineNode from '../nodes/EditorSubPipelineNode';
@@ -44,7 +45,7 @@ describe('边界场景: 空 Pipeline', () => {
     };
 
     const { nodes, edges } = yamlToNodes(p);
-    const { pipeline: restored, errors } = nodesToYaml(nodes, edges);
+    const { errors } = nodesToYaml(nodes, edges);
 
     // 空 SubPipeline 会产生验证错误
     expect(errors.length).toBeGreaterThan(0);
@@ -52,7 +53,7 @@ describe('边界场景: 空 Pipeline', () => {
   });
 
   it('空 nodes/edges 序列化返回空 pipeline', () => {
-    const { pipeline, errors } = nodesToYaml([], []);
+    const { pipeline } = nodesToYaml([], []);
 
     expect(pipeline).toBeDefined();
     expect(pipeline?.name || 'unnamed').toBeDefined();
@@ -132,7 +133,7 @@ describe('边界场景: 深层嵌套', () => {
     expect(postChildren.length).toBe(1);
 
     // 往返测试
-    const { pipeline: restored, errors } = nodesToYaml(nodes, []);
+    const { pipeline: restored } = nodesToYaml(nodes, []);
     // 由于跨容器边未提供，depends_on 可能丢失，但结构应保留
     expect(restored?.pipelines?.length).toBe(3);
   });
@@ -405,76 +406,85 @@ describe('数据层补充: 性能测试', () => {
 });
 
 describe('数据层补充: 节点视觉验证', () => {
-  it('SubPipeline 节点使用蓝色虚线边框（层级模型颜色）', () => {
+  // v9 (2026-12): 视觉重设计 —— 节点改为中性墨线卡片，不再用蓝/绿/红色描边做类型装饰
+  // （独立 critique W4：画布静态结构色 ≤2 种）。以下断言改为验证「中性表面 + 语义 data 属性」，
+  // 类型信息由图标/文字标签承载，而不是彩虹描边。
+  it('SubPipeline 节点使用中性透明分组容器而非蓝色描边（v10.2 去扁平卡片嵌套）', () => {
     const { container, unmount } = renderWithProvider(
       <EditorSubPipelineNode data={{ label: 'build' }} />,
     );
-    const root = container.firstChild as HTMLElement;
-    const style = root.getAttribute('style') || '';
-    expect(style).toContain('dashed');
-    // #3b82f6 → rgb(59, 130, 246)
-    expect(style).toContain('59, 130, 246');
+    const root = container.querySelector('[data-testid="workflow-node"]') as HTMLElement;
+    expect(root).toHaveAttribute('data-node-kind', 'subpipeline');
+    // v10.2 (2026-12-18，Impeccable nested-cards)：组框不再做成描边卡片，分组感交给标题 hairline 与间距；
+    // 仍保持 rounded-2xl 几何与透明中性底，不使用语义类型描边
+    expect(root).toHaveClass('bg-transparent');
+    expect(root).not.toHaveClass('border-info');
+    expect(root).not.toHaveClass('border-border');
     unmount();
   });
 
-  it('Task 节点使用绿色虚线边框', () => {
+  it('Task 节点使用中性纸面卡片而非绿色描边', () => {
     const { container, unmount } = renderWithProvider(
       <EditorTaskNode data={{ task: { name: 'test', env: {}, retry: 0, depends_on: [] } }} />,
     );
-    const root = container.firstChild as HTMLElement;
-    const style = root.getAttribute('style') || '';
-    expect(style).toContain('dashed');
-    // #22c55e → rgb(34, 197, 94)
-    expect(style).toContain('34, 197, 94');
+    const root = container.querySelector('[data-testid="workflow-node"]') as HTMLElement;
+    expect(root).toHaveAttribute('data-node-kind', 'task');
+    expect(root).toHaveClass('bg-card');
+    expect(root).toHaveClass('border-border');
+    expect(root).not.toHaveClass('border-success');
+    expect(root).not.toHaveClass('border-dashed');
     unmount();
   });
 
-  it('Post 父容器节点使用红色虚线边框', () => {
+  it('Post 父容器节点使用中性透明容器而非红色描边（v10.2）', () => {
     const { container, unmount } = renderWithProvider(
       <EditorPostParentNode data={{ label: 'Post' }} />,
     );
-    const root = container.firstChild as HTMLElement;
-    const style = root.getAttribute('style') || '';
-    // #ef4444 → rgb(239, 68, 68)
-    expect(style).toContain('239, 68, 68');
+    const root = container.querySelector('[data-testid="workflow-node"]') as HTMLElement;
+    expect(root).toHaveAttribute('data-node-kind', 'post-parent');
+    // v10.2 (Impeccable nested-cards)：展开的 Post 组框去描边/底色，不再与内部任务卡片形成卡片嵌套
+    expect(root).toHaveClass('bg-transparent');
+    expect(root).not.toHaveClass('border-destructive');
+    expect(root).not.toHaveClass('border-border');
     unmount();
   });
 
-  it('Post 子容器 on_fail 使用红色强调条', () => {
+  it('Post 子容器 on_fail 用中性卡片 + 中文标签表达语义，不再整卡染红', () => {
     const { container, unmount } = renderWithProvider(
       <EditorPostChildNode
         data={{ task: { name: 'alert', env: {}, retry: 0, depends_on: [] }, postVariant: 'on_fail' }}
       />,
     );
-    const root = container.firstChild as HTMLElement;
-    const style = root.getAttribute('style') || '';
-    expect(style).toContain('3px');
-    // #ef4444 → rgb(239, 68, 68)
-    expect(style).toContain('239, 68, 68');
+    const root = container.querySelector('[data-testid="workflow-node"]') as HTMLElement;
+    expect(root).toHaveAttribute('data-variant', 'on_fail');
+    expect(root).toHaveClass('bg-card');
+    expect(root).not.toHaveClass('border-l-destructive');
+    expect(root.querySelector('.border-l-destructive')).toBeNull();
+    expect(root.textContent).toContain('失败时');
     unmount();
   });
 
-  it('Post 子容器 on_success 使用绿色强调条', () => {
+  it('Post 子容器 on_success 用中性卡片 + 中文标签表达语义，不再整卡染绿', () => {
     const { container, unmount } = renderWithProvider(
       <EditorPostChildNode
         data={{ task: { name: 'tag', env: {}, retry: 0, depends_on: [] }, postVariant: 'on_success' }}
       />,
     );
-    const root = container.firstChild as HTMLElement;
-    const style = root.getAttribute('style') || '';
-    expect(style).toContain('3px');
-    // #22c55e → rgb(34, 197, 94)
-    expect(style).toContain('34, 197, 94');
+    const root = container.querySelector('[data-testid="workflow-node"]') as HTMLElement;
+    expect(root).toHaveAttribute('data-variant', 'on_success');
+    expect(root).not.toHaveClass('border-l-success');
+    expect(root.querySelector('.border-l-success')).toBeNull();
+    expect(root.textContent).toContain('成功时');
     unmount();
   });
 
-  it('SubPipeline 容器使用圆角边框', () => {
+  it('SubPipeline 容器使用比节点更大的分组圆角（v8: rounded-2xl）', () => {
     const { container, unmount } = renderWithProvider(
       <EditorSubPipelineNode data={{ label: 'build' }} />,
     );
-    const root = container.firstChild as HTMLElement;
-    const style = root.getAttribute('style') || '';
-    expect(style).toContain('border-radius');
+    const root = container.querySelector('[data-testid="workflow-node"]') as HTMLElement;
+    // v8 (2026-12): shadcn 官方圆角体系下，节点用 rounded-xl，组框用 rounded-2xl 保持层级
+    expect(root).toHaveClass('rounded-2xl');
     unmount();
   });
 });
@@ -571,7 +581,7 @@ describe('渲染性能: 100 节点画布渲染', () => {
     const p: PipelineDetail = { name: 'perf-render', pipelines };
 
     const start = performance.now();
-    const { container, unmount } = render(
+    const { container, unmount } = renderWithProviders(
       <WorkflowEditor
         pipeline={p}
         selectedNodeId={null}

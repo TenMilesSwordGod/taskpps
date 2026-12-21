@@ -12,6 +12,8 @@ import EditorPostParentNode from '../../nodes/EditorPostParentNode';
  *   2. 容器展开状态的 width 应为弹性（非硬编码固定值），使 NodeResizer 的尺寸变更可见
  */
 describe('Bug #44 — 容器节点缺失 resize 手柄', () => {
+  // v10 (2026-12): 缩放手柄恢复「始终挂载」（保持未选中即可拖拽的既有行为），
+  // 静置时的视觉收敛改由 CSS（hover/选中才显形）完成，不改变 DOM 契约。
   it('EditorSubPipelineNode 渲染时应包含 resize 控制元素', () => {
     const { container, unmount } = renderWithProvider(
       <EditorSubPipelineNode data={{ label: 'build' }} />,
@@ -52,6 +54,7 @@ describe('Bug #44 — 容器节点缺失 resize 手柄', () => {
   // ──────────────────────────────────────────────
   // 展开状态验证：容器应使用弹性 width（修复后确认不再硬编码）
   // v2 (2026-07-21): 修复 width:180 硬编码问题，改为 width:100%
+  // v8 (2026-12): 弹性宽度迁移为 Tailwind w-full class
   // ──────────────────────────────────────────────
   it('EditorTaskNode 展开态使用弹性 width（无硬编码 180px）', () => {
     const { container, unmount } = renderWithProvider(
@@ -62,8 +65,9 @@ describe('Bug #44 — 容器节点缺失 resize 手柄', () => {
       />,
     );
 
-    const styleAttr = container.firstElementChild?.getAttribute('style') || '';
-    expect(styleAttr).not.toMatch(/width:\s*180/);
+    const root = container.querySelector('[data-testid="workflow-node"]') as HTMLElement;
+    expect(root).toHaveClass('w-full');
+    expect(root.getAttribute('style') || '').not.toMatch(/width:\s*180/);
 
     unmount();
   });
@@ -73,8 +77,8 @@ describe('Bug #44 — 容器节点缺失 resize 手柄', () => {
       <EditorSubPipelineNode data={{ label: 'build' }} />,
     );
 
-    const styleAttr = container.firstElementChild?.getAttribute('style') || '';
-    expect(styleAttr).toMatch(/width:\s*100%/);
+    const root = container.querySelector('[data-testid="workflow-node"]') as HTMLElement;
+    expect(root).toHaveClass('w-full');
 
     unmount();
   });
@@ -84,8 +88,8 @@ describe('Bug #44 — 容器节点缺失 resize 手柄', () => {
       <EditorPostParentNode data={{ label: 'Post' }} />,
     );
 
-    const styleAttr = container.firstElementChild?.getAttribute('style') || '';
-    expect(styleAttr).toMatch(/width:\s*100%/);
+    const root = container.querySelector('[data-testid="workflow-node"]') as HTMLElement;
+    expect(root).toHaveClass('w-full');
 
     unmount();
   });

@@ -1,0 +1,27 @@
+/*
+ * Storybook 预览环境专用覆盖样式（2026-12 新增）
+ *
+ * 为什么这么写：
+ * - 业务 src/index.css 的 @layer base 把 html、body、#root 设为 height: 100%，这是给 SPA 全屏布局
+ *   （AppLayout 内部自己滚动）用的；在 Storybook 的 canvas/docs iframe 里会把内容高度锁死为视口高度，
+ *   长文档页与长 story 无法随内容滚动；
+ * - 这里只作用于 Storybook 预览 iframe（不会进入业务构建产物），解除高度限制并恢复 body 纵向滚动；
+ * - 不使用 `@layer`，保证优先级高于业务 base 层与 @import 之后的样式。
+ */
+html,
+body {
+  height: auto !important;
+  min-height: 100%;
+}
+
+body {
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+#root,
+#storybook-root,
+#storybook-docs {
+  height: auto !important;
+  min-height: 0;
+}

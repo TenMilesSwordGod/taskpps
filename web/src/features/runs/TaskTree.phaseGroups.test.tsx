@@ -1,6 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { renderWithProviders, screen, fireEvent, waitFor } from '@/test/render';
 import TaskTree from './TaskTree';
 import type { PipelineDetail } from '@/types';
 
@@ -33,20 +32,37 @@ const pipeline: PipelineDetail = {
   ],
 };
 
-function Wrapper({ children }: { children: React.ReactNode }) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-  return <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
-}
-
 describe('<TaskTree /> phase 分组去重（v2 2026-09）', () => {
   it('后端重复声明的 SUB:SETUP 合并为同一个 phase 节点，不产生重复分组', () => {
-    render(
-      <Wrapper>
-        <TaskTree pipeline={pipeline} onSelect={vi.fn()} debugVisible runId="r1" />
-      </Wrapper>,
+    renderWithProviders(
+      <TaskTree pipeline={pipeline} onSelect={vi.fn()} debugVisible runId="r1" />,
     );
 
     // "sub1 setup" 只应出现一次（重复标签合并到首次出现的组）
     expect(screen.getAllByText('sub1 setup')).toHaveLength(1);
+  });
+
+  // v2 (2026-12): 自建树默认折叠 phase 分组，点击后展开并显示日志行（保持旧 AntD Tree 行为等价）
+  it('点击 phase 分组可展开/折叠日志行', async () => {
+    renderWithProviders(
+      <TaskTree pipeline={pipeline} onSelect={vi.fn()} debugVisible runId="r1" />,
+    );
+
+    const phaseNode = screen.getByText('sub1 setup').closest('[role="treeitem"]') as HTMLElement;
+    expect(phaseNode).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText(/Starting SubPipeline/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('sub1 setup'));
+
+    await waitFor(() => {
+      expect(phaseNode).toHaveAttribute('aria-expanded', 'true');
+      expect(screen.getByText(/Starting SubPipeline/)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText('sub1 setup'));
+    await waitFor(() => {
+      expect(phaseNode).toHaveAttribute('aria-expanded', 'false');
+      expect(screen.queryByText(/Starting SubPipeline/)).not.toBeInTheDocument();
+    });
   });
 });

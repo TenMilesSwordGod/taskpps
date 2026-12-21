@@ -3,6 +3,7 @@ import { MarkerType } from '@xyflow/react';
 import type { PipelineDetail, PipelineConfig, TaskYAML, TaskType, PostConfig, ArtifactDeclaration } from '@/types';
 import { layoutGraph } from './layoutGraph';
 import { normalizeTopLevelTasks } from '@/utils/normalizePipeline';
+import { WORKFLOW_NODE_SIZES, taskNodeHeight } from './nodeMetrics';
 
 /**
  * YAML (PipelineDetail) → React Flow nodes + edges 反序列化
@@ -61,8 +62,17 @@ export interface EditorNodeData {
   [key: string]: unknown;
 }
 
-const NODE_W = 180;
-const CONTAINER_PADDING = 40;
+/**
+ * v9 (2026-12): 节点尺寸统一来自 nodeMetrics。
+ * 旧实现把 180×56 硬编码在这里，新增节点无 style 时由内容撑宽，布局估算与实际 DOM 漂移；
+ * 现在任务节点按是否有 when 决定 60/82 高度，宽度 320，足以让 12px 命令在首屏可读。
+ */
+function taskSizeStyle(task: TaskYAML): { width: number; height: number } {
+  return {
+    width: WORKFLOW_NODE_SIZES.task.width,
+    height: taskNodeHeight(Boolean(task.when)),
+  };
+}
 
 /** 推断任务类型 */
 function inferType(task: TaskYAML): TaskType {
@@ -127,7 +137,7 @@ export function yamlToNodes(pipeline: PipelineDetail): YamlToNodesResult {
     id: pipelineId,
     type: 'editorPipeline',
     position: { x: 0, y: 0 },
-    style: { width: 800, height: 400 },
+      style: { ...WORKFLOW_NODE_SIZES.pipeline },
     data: {
       label: pipeline.name,
       executionStrategy: resolveStrategy(topOptions, null),
@@ -147,8 +157,11 @@ export function yamlToNodes(pipeline: PipelineDetail): YamlToNodesResult {
     source: '__start__',
     target: pipelineId,
     type: 'smoothstep',
-    markerEnd: { type: MarkerType.ArrowClosed, width: 10, height: 10, color: '#10B981' },
-    style: { stroke: '#10B981', strokeWidth: 1.5 },
+    // v8 (2026-12): 边颜色改用语义 CSS 变量，随 light/dark 主题切换
+    // v9 (2026-12): 边颜色收敛为「中性墨线为主 + 单一墨蓝/失败语义」：
+    // 起止骨架边不再用 success 绿，避免一条链路出现绿→灰→橙→红的彩虹。
+    markerEnd: { type: MarkerType.ArrowClosed, width: 8, height: 8, color: 'var(--edge)' },
+    style: { stroke: 'var(--edge)', strokeWidth: 1.5 },
     data: { edgeType: 'cross_container', explicit: true, implicit: false },
   });
 
@@ -196,7 +209,7 @@ export function yamlToNodes(pipeline: PipelineDetail): YamlToNodesResult {
         type: 'editorSubPipeline',
         parentId: pipelineId,
         position: { x: 0, y: 0 },
-        style: { width: NODE_W + CONTAINER_PADDING * 2, height: 140 },
+        style: { ...WORKFLOW_NODE_SIZES.subPipeline },
         data: {
           label: sub.name,
           executionStrategy: strategy,
@@ -244,7 +257,8 @@ export function yamlToNodes(pipeline: PipelineDetail): YamlToNodesResult {
           // v2 (2026-07): 显式尺寸必须与 layoutGraph 的默认估算一致。
           // 否则节点在浏览器中由内容自适应宽度（when 标签/长名称会撑宽），
           // 初始布局按 180 估算会导致子节点越出容器（e2e 实测暴露）。
-          style: { width: 180, height: 56 },
+          // v9 (2026-12): 320×60/82 来自 nodeMetrics；when 行不再溢出固定高度。
+          style: taskSizeStyle(task),
           data: {
             task,
             taskType: inferType(task),
@@ -265,8 +279,8 @@ export function yamlToNodes(pipeline: PipelineDetail): YamlToNodesResult {
             source: `__task__${sub.name}.${dep}`,
             target: taskId,
             type: 'smoothstep',
-            markerEnd: { type: MarkerType.ArrowClosed, width: 8, height: 8, color: '#94a3b8' },
-            style: { stroke: '#94a3b8', strokeWidth: 2 },
+            markerEnd: { type: MarkerType.ArrowClosed, width: 8, height: 8, color: 'var(--edge)' },
+            style: { stroke: 'var(--edge)', strokeWidth: 1.5 },
             data: {
               edgeType: 'explicit',
               subpipelineName: sub.name,
@@ -291,8 +305,8 @@ export function yamlToNodes(pipeline: PipelineDetail): YamlToNodesResult {
               source: `__task__${sub.name}.${lastRenderedTaskName}`,
               target: taskId,
               type: 'smoothstep',
-              markerEnd: { type: MarkerType.ArrowClosed, width: 8, height: 8, color: '#cbd5e1' },
-              style: { stroke: '#cbd5e1', strokeWidth: 1.5, strokeDasharray: '3 3' },
+              markerEnd: { type: MarkerType.ArrowClosed, width: 8, height: 8, color: 'var(--edge)' },
+              style: { stroke: 'var(--edge)', strokeWidth: 1.5, strokeDasharray: '3 3' },
               data: {
                 edgeType: 'implicit',
                 subpipelineName: sub.name,
@@ -317,7 +331,7 @@ export function yamlToNodes(pipeline: PipelineDetail): YamlToNodesResult {
           type: 'editorPostParent',
           parentId: pipelineId,
           position: { x: 0, y: 0 },
-          style: { width: 280, height: 200 },
+          style: { ...WORKFLOW_NODE_SIZES.postParent },
           data: { label: `${sub.name} Post`, parentTaskId: subId },
         });
 
@@ -328,8 +342,10 @@ export function yamlToNodes(pipeline: PipelineDetail): YamlToNodesResult {
           sourceHandle: 'post',
           target: postParentId,
           type: 'smoothstep',
-          markerEnd: { type: MarkerType.ArrowClosed, width: 8, height: 8, color: '#ef4444' },
-          style: { stroke: '#ef4444', strokeWidth: 2, strokeDasharray: '4 3' },
+          // v9 (2026-12): Post 路由边也收敛为中性墨线（独立 critique W4：画布静态结构色 ≤2），
+          // 用点划虚线区分于隐式依赖的短虚线，语义由目标 Post 容器承载
+          markerEnd: { type: MarkerType.ArrowClosed, width: 8, height: 8, color: 'var(--edge)' },
+          style: { stroke: 'var(--edge)', strokeWidth: 1.5, strokeDasharray: '2 4' },
           data: { edgeType: 'post_routing', explicit: true, implicit: false },
         });
 
@@ -348,7 +364,8 @@ export function yamlToNodes(pipeline: PipelineDetail): YamlToNodesResult {
               parentId: postParentId,
               position: { x: 0, y: 0 },
               // v2 (2026-07): 与 layoutGraph 默认估算一致，避免内容撑宽导致越界
-              style: { width: 180, height: 56 },
+              // v9 (2026-12): 尺寸来自 nodeMetrics
+              style: { ...WORKFLOW_NODE_SIZES.postChild },
               data: {
                 task: pt,
                 taskType: inferType(pt),
@@ -379,8 +396,9 @@ export function yamlToNodes(pipeline: PipelineDetail): YamlToNodesResult {
             target: `__pipeline__${sub.name}`,
             targetHandle: 'in',
             type: 'smoothstep',
-            markerEnd: { type: MarkerType.ArrowClosed, width: 10, height: 10, color: '#f59e0b' },
-            style: { stroke: '#f59e0b', strokeWidth: 1.5, strokeDasharray: '4 3' },
+            // v9 (2026-12): 跨子流水线依赖改用唯一强调色（墨蓝）虚线，替代 warning 橙
+            markerEnd: { type: MarkerType.ArrowClosed, width: 8, height: 8, color: 'var(--primary)' },
+            style: { stroke: 'var(--primary)', strokeWidth: 1.5, strokeDasharray: '4 3' },
             data: { edgeType: 'cross_container', explicit: true, implicit: false },
           });
         }
@@ -395,8 +413,8 @@ export function yamlToNodes(pipeline: PipelineDetail): YamlToNodesResult {
     sourceHandle: 'out',
     target: '__end__',
     type: 'smoothstep',
-    markerEnd: { type: MarkerType.ArrowClosed, width: 10, height: 10, color: '#94A3B8' },
-    style: { stroke: '#94A3B8', strokeWidth: 1.5 },
+    markerEnd: { type: MarkerType.ArrowClosed, width: 8, height: 8, color: 'var(--edge)' },
+    style: { stroke: 'var(--edge)', strokeWidth: 1.5 },
     data: { edgeType: 'cross_container', explicit: true, implicit: false },
   });
 
@@ -418,6 +436,8 @@ export function extractYamlStructure(nodes: Node<EditorNodeData>[], _edges: Edge
   subNames: string[];
   tasksBySub: Map<string, string[]>;
 } {
+  // v8 (2026-12): 保留 edges 参数以兼容既有调用签名（当前结构推断只依赖节点）
+  void _edges;
   const subNames: string[] = [];
   const tasksBySub = new Map<string, string[]>();
 

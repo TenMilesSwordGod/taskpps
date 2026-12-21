@@ -14,7 +14,7 @@ function makeMinimalPipeline(): PipelineDetail {
 describe('YAML to Nodes deserialization', () => {
   describe('basic pipeline structure', () => {
     it('空 pipeline 生成 start/end 节点', () => {
-      const { nodes, edges } = yamlToNodes(makeMinimalPipeline());
+      const { nodes } = yamlToNodes(makeMinimalPipeline());
       const startNode = nodes.find(n => n.id === '__start__');
       const endNode = nodes.find(n => n.id === '__end__');
       expect(startNode).toBeDefined();

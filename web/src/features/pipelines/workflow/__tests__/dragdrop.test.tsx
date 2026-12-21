@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { screen, fireEvent, waitFor } from '@testing-library/react';
+import { renderWithProviders } from '@/test/render';
 import userEvent from '@testing-library/user-event';
 import WorkflowEditor from '../WorkflowEditor';
 
@@ -22,7 +23,7 @@ import WorkflowEditor from '../WorkflowEditor';
 describe('真实拖放 → 画布根层级', () => {
   it('拖 SubPipeline 到画布后画布出现对应节点', async () => {
     const onGraphChange = vi.fn();
-    const { container, unmount } = render(
+    const { container, unmount } = renderWithProviders(
       <WorkflowEditor
         pipeline={{ name: 'drop-test' }}
         selectedNodeId={null}
@@ -65,7 +66,7 @@ describe('真实拖放 → 画布根层级', () => {
 
   it('拖 Task 到画布根层级 → Task 节点出现', async () => {
     const onGraphChange = vi.fn();
-    const { container, unmount } = render(
+    const { container, unmount } = renderWithProviders(
       <WorkflowEditor
         pipeline={{ name: 'task-drop' }}
         selectedNodeId={null}
@@ -97,7 +98,7 @@ describe('真实拖放 → 画布根层级', () => {
 
   it('拖 Post 父容器到画布根层级 → 节点出现（validateDrop 允许 canvas-root 放 post_parent）', async () => {
     const onGraphChange = vi.fn();
-    const { container, unmount } = render(
+    const { container, unmount } = renderWithProviders(
       <WorkflowEditor
         pipeline={{ name: 'post-drop' }}
         selectedNodeId={null}
@@ -126,7 +127,7 @@ describe('真实拖放 → 画布根层级', () => {
 
   it('拖放节点后 isDirty=true → 脏标记出现', async () => {
     const onGraphChange = vi.fn();
-    const { container, unmount } = render(
+    const { container, unmount } = renderWithProviders(
       <WorkflowEditor
         pipeline={{ name: 'dirty-drop' }}
         selectedNodeId={null}
@@ -166,7 +167,7 @@ describe('真实拖放 → 画布根层级', () => {
     { nodeType: 'task_atomic_invoke', label: 'INVOKE' },
   ])('拖 $label 原子节点到画布 → 画布出现 $nodeType 节点', async ({ nodeType, label }) => {
     const onGraphChange = vi.fn();
-    const { container, unmount } = render(
+    const { container, unmount } = renderWithProviders(
       <WorkflowEditor
         pipeline={{ name: `atomic-${label.toLowerCase()}` }}
         selectedNodeId={null}
@@ -199,7 +200,7 @@ describe('真实拖放 → 画布根层级', () => {
 
   it('空 dataTransfer（缺失 reactflow-type）→ 不创建节点，组件不崩溃', async () => {
     const onGraphChange = vi.fn();
-    const { container, unmount } = render(
+    const { container, unmount } = renderWithProviders(
       <WorkflowEditor
         pipeline={{ name: 'empty-drop' }}
         selectedNodeId={null}
@@ -229,7 +230,7 @@ describe('真实拖放 → 画布根层级', () => {
 describe('NodePalette 拖拽数据格式（保留原有验证）', () => {
   it('从面板拖拽 SubPipeline 卡片设置正确的 drag data', async () => {
     const NodePalette = (await import('../NodePalette')).default;
-    const { unmount } = render(<NodePalette />);
+    const { unmount } = renderWithProviders(<NodePalette />);
     const card = screen.getByText('SubPipeline');
     const draggable = card.closest('[draggable="true"]');
     expect(draggable).not.toBeNull();
@@ -246,7 +247,7 @@ describe('NodePalette 拖拽数据格式（保留原有验证）', () => {
   it('面板搜索过滤可正常工作（userEvent 输入）', async () => {
     const user = userEvent.setup();
     const NodePalette = (await import('../NodePalette')).default;
-    const { unmount } = render(<NodePalette />);
+    const { unmount } = renderWithProviders(<NodePalette />);
 
     const searchInput = screen.getByPlaceholderText('搜索节点...');
     expect(screen.getByText('SubPipeline')).toBeInTheDocument();

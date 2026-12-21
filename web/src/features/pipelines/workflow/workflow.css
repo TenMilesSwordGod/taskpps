@@ -1,0 +1,198 @@
+/*
+ * 工作流画布主题层（v11 2026-12，第四轮参考产品重设计：Airflow/Prefect 画布层次 + v9 深蓝灰主题）
+ *
+ * 为什么放在 workflow/ 内部而不是改 index.css：
+ * - 画布是唯一使用 React Flow 的界面，其 minimap / controls / resizer 覆盖不应污染全局；
+ * - 所有颜色仍从 index.css 的语义 token 派生（color-mix），不写死 hex，也不写 dark: 覆盖，
+ *   这样 foundation 调整主题时画布自动跟随；
+ * - 选择器统一挂在 .workflow-canvas 下，特异性高于 React Flow 默认与 index.css 的全局 .react-flow__* 规则。
+ */
+.workflow-canvas {
+  /* MiniMap：浅色纸白 / 深色墨蓝，均由 card/canvas/foreground 派生 */
+  --wf-minimap-bg: var(--card);
+  --wf-minimap-mask: color-mix(in oklch, var(--canvas) 74%, transparent);
+  --wf-minimap-mask-stroke: var(--border);
+  --wf-minimap-node-stroke: color-mix(in oklch, var(--foreground) 18%, transparent);
+  /* v9 (2026-12): 独立 critique W4 —— 缩略图与画布语义一致，只使用墨色层级 + 唯一墨蓝强调，
+     不再用 success/destructive 绿/红色块（旧的绿/蓝/红 minimap 像玩具像素图）。 */
+  --wf-minimap-pipeline: color-mix(in oklch, var(--foreground) 10%, transparent);
+  --wf-minimap-container: color-mix(in oklch, var(--foreground) 22%, transparent);
+  --wf-minimap-task: color-mix(in oklch, var(--foreground) 50%, transparent);
+  --wf-minimap-post-container: color-mix(in oklch, var(--foreground) 14%, transparent);
+  --wf-minimap-muted: color-mix(in oklch, var(--foreground) 28%, transparent);
+  /* v12 (2026-12-18，第五轮 Apple/Linear)：强调色回到系统蓝 focus（主色已为黑白），
+     缩略图/选中框/端口仍只用这一枚蓝，不引入多色。 */
+  --wf-minimap-accent: var(--ring);
+}
+
+.workflow-canvas .react-flow {
+  --xy-background-color: var(--canvas);
+  --xy-edge-stroke-default: var(--edge);
+  --xy-edge-stroke-selected: var(--ring);
+  --xy-connectionline-stroke-default: var(--ring);
+  --xy-minimap-background-color: var(--wf-minimap-bg);
+  --xy-minimap-mask-background-color: var(--wf-minimap-mask);
+  --xy-minimap-mask-stroke-color: var(--wf-minimap-mask-stroke);
+  --xy-minimap-node-stroke-color: var(--wf-minimap-node-stroke);
+  --xy-controls-button-background-color: transparent;
+  --xy-controls-button-background-color-hover: var(--accent);
+  --xy-controls-button-color: var(--muted-foreground);
+  --xy-controls-button-color-hover: var(--foreground);
+  --xy-controls-button-border-color: var(--border);
+  --xy-controls-box-shadow: none;
+  --xy-resize-background-color: var(--ring);
+  --xy-selection-background-color: color-mix(in oklch, var(--ring) 9%, transparent);
+  --xy-selection-border: 1px solid color-mix(in oklch, var(--ring) 45%, transparent);
+  background-color: var(--canvas);
+}
+
+/* 点阵背景在纸面上保持低对比；点色由 Background 组件的 --canvas-dot 内联变量控制 */
+
+/* 缩略图：纸白/墨蓝表面 + 发丝边 + 轻浮层阴影，修正默认 background:#fff 造成的白色空块 */
+.workflow-canvas .react-flow__minimap {
+  /* v11 (2026-12): 缩略图是画布角落的小地图卡片，不抢画布内容；
+     v12 (2026-12-18): Apple/Linear 大圆角半透明卡片（rounded-2xl + hairline + 柔浮层阴影），
+     与左上玻璃胶囊工具栏、右下控件形成同一材质层级，不再像嵌入式仪表盘图框。 */
+  background: color-mix(in oklch, var(--wf-minimap-bg) 88%, transparent);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-2xl);
+  box-shadow: var(--shadow-soft);
+  margin: 16px;
+  overflow: hidden;
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+}
+
+.workflow-canvas .react-flow__minimap svg {
+  display: block;
+}
+
+.workflow-canvas .react-flow__minimap-mask {
+  stroke-dasharray: none;
+}
+
+.workflow-canvas .react-flow__minimap-node {
+  shape-rendering: geometricPrecision;
+}
+
+/* 缩放控件（v10 2026-12）：参考 Railway 的 32px 方形图标组 —— 逐枚 1px 发丝边、8px 圆角、无容器阴影，
+   右下角竖排，不再与左下 MiniMap 重叠，也不抢画布注意力。 */
+.workflow-canvas .react-flow__controls {
+  /* v8 (2026-12): 官方 Card 化控件组，按键共享容器边界；
+     v12 (2026-12-18): 改成大圆角玻璃卡片（rounded-2xl + 柔阴影），不再用重浮层阴影抢画布焦点。 */
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-2xl);
+  background: color-mix(in oklch, var(--card) 88%, transparent);
+  box-shadow: var(--shadow-soft);
+  margin: 16px;
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+}
+
+.workflow-canvas .react-flow__controls button {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted-foreground);
+}
+
+.workflow-canvas .react-flow__controls button:last-child {
+  border-bottom: 0;
+}
+
+.workflow-canvas .react-flow__controls button:hover {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+.workflow-canvas .react-flow__controls button svg {
+  max-width: 12px;
+  max-height: 12px;
+}
+
+/* 缩放读数：紧邻左下 MiniMap 右侧（12px 边距 + 176px 宽 + 12px 间隙），不遮挡底部节点 */
+.workflow-canvas .react-flow__panel.workflow-zoom-readout {
+  margin-left: 204px;
+  margin-bottom: 16px;
+}
+
+/* 节点缩放柄：只在选中节点出现（isVisible={selected}），样式收敛为墨蓝小方块 */
+.workflow-canvas .react-flow__resize-control.workflow-resize-handle {
+  width: 6px;
+  height: 6px;
+  border: 1px solid var(--ring);
+  border-radius: 2px;
+  background: var(--card);
+}
+
+.workflow-canvas .react-flow__resize-control.workflow-resize-line {
+  border-color: transparent;
+  background: transparent;
+}
+
+/*
+ * 缩放手柄保留「始终挂载」行为（未选中也可直接拖拽调整尺寸，不强迫先点开属性面板），
+ * 但静置时隐藏、hover / 选中 / 拖拽中显形，避免编辑模式每个节点四角都挂小方块。
+ */
+.workflow-canvas .react-flow__resize-control {
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.workflow-canvas .react-flow__node:hover .react-flow__resize-control,
+.workflow-canvas .react-flow__node:focus-within .react-flow__resize-control,
+.workflow-canvas .react-flow__node.resizing .react-flow__resize-control,
+.workflow-canvas .react-flow__node:has([data-selected="true"]) .react-flow__resize-control {
+  opacity: 1;
+}
+
+/* 端口 hover 的可发现性：只加阴影，不改布局尺寸 */
+.workflow-canvas .react-flow__handle:hover {
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--ring) 22%, transparent);
+}
+
+/*
+ * 编辑模式端口收敛（v10 2026-12）：参考 Railway 画布不在静置节点上铺满连接点。
+ * 端口仍在 DOM 中、位置不变（边锚点与测试契约保持），只在 hover / 选中 / 拖线时显形；
+ * 只读模式的端口由内联 opacity:0 控制，内联样式优先级高于这里的规则，不会被误显示。
+ */
+.workflow-canvas .react-flow__node .react-flow__handle {
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.workflow-canvas .react-flow__node:hover .react-flow__handle,
+.workflow-canvas .react-flow__node:focus-within .react-flow__handle,
+.workflow-canvas .react-flow__node:has([data-selected="true"]) .react-flow__handle,
+.workflow-canvas .react-flow__node:has(.react-flow__handle.connectingfrom) .react-flow__handle,
+.workflow-canvas .react-flow__node:has(.react-flow__handle.connectingto) .react-flow__handle {
+  opacity: 1;
+}
+
+/* 连线端帽与选中态：让边在纸面上更利落 */
+.workflow-canvas .react-flow__edge-path {
+  stroke-linecap: round;
+}
+
+.workflow-canvas .react-flow__connection-path {
+  stroke: var(--ring);
+  stroke-width: 1.5;
+}
+
+/* 节点聚焦态沿用 React Flow 的可聚焦行为，仅去掉默认方框，用卡片自身的 selected ring 表达 */
+.workflow-canvas .react-flow__node:focus {
+  outline: none;
+}
+
+/* 框选矩形跟随主题 */
+.workflow-canvas .react-flow__selection {
+  border-radius: 8px;
+}

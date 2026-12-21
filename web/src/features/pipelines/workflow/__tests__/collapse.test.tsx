@@ -1,8 +1,8 @@
-import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { describe, it, expect } from 'vitest';
+import { screen, fireEvent, waitFor } from '@testing-library/react';
+import { renderWithProviders } from '@/test/render';
 import WorkflowEditor from '../WorkflowEditor';
-import { renderWithProvider } from './test-utils';
+import { renderWithProvider, findContextMenuItem } from './test-utils';
 import EditorSubPipelineNode from '../nodes/EditorSubPipelineNode';
 import type { PipelineDetail } from '@/types';
 
@@ -38,23 +38,10 @@ function makeSubPipelineData(): PipelineDetail {
   };
 }
 
-function findMenuItem(container: HTMLElement, text: string): HTMLElement | null {
-  const fixedContainers = container.querySelectorAll('div[style*="position: fixed"]');
-  for (const fixedDiv of fixedContainers) {
-    if (fixedDiv.getAttribute('style')?.includes('width: 0') ||
-        fixedDiv.getAttribute('style')?.includes('height: 0')) continue;
-    for (const child of fixedDiv.children) {
-      if (child instanceof HTMLElement && child.textContent?.trim() === text) {
-        return child;
-      }
-    }
-  }
-  return null;
-}
 
 describe('折叠/展开 — 通过右键菜单交互', () => {
   it('展开态 SubPipeline → 右击打开菜单 → 看到"折叠"选项', async () => {
-    const { container, unmount } = render(
+    const { container, unmount } = renderWithProviders(
       <WorkflowEditor
         pipeline={makeSubPipelineData()}
         selectedNodeId={null}
@@ -71,7 +58,7 @@ describe('折叠/展开 — 通过右键菜单交互', () => {
     fireEvent.contextMenu(subNode!, { clientX: 300, clientY: 200 });
 
     await waitFor(() => {
-      const foldItem = findMenuItem(container, '折叠');
+      const foldItem = findContextMenuItem('折叠');
       expect(foldItem).not.toBeNull();
     });
 
@@ -80,7 +67,7 @@ describe('折叠/展开 — 通过右键菜单交互', () => {
 
   it('折叠态 SubPipeline → 右击打开菜单 → 看到"展开"选项', async () => {
     // 渲染一个 collapsed pipeline 后，上下文菜单应显示"展开"而非"折叠"
-    const { container, unmount } = render(
+    const { container, unmount } = renderWithProviders(
       <WorkflowEditor
         pipeline={makeSubPipelineData()}
         selectedNodeId={null}
@@ -97,7 +84,7 @@ describe('折叠/展开 — 通过右键菜单交互', () => {
     fireEvent.contextMenu(subNode!, { clientX: 200, clientY: 200 });
 
     await waitFor(() => {
-      const foldItem = findMenuItem(container, '折叠');
+      const foldItem = findContextMenuItem('折叠');
       expect(foldItem).not.toBeNull();
     });
 
@@ -170,15 +157,17 @@ describe('折叠/展开 — 节点组件渲染验证', () => {
     );
 
     expect(screen.getByText('ci-build')).toBeInTheDocument();
-    expect(screen.getByText('(5 tasks, 2 atomic)')).toBeInTheDocument();
+    // v9 (2026-12): 摘要文案中文化（原 "(5 tasks, 2 atomic)"），并补充折叠态自带的「展开」按钮
+    expect(screen.getByText('5 个任务 · 2 原子')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '展开节点' })).toHaveAttribute('title', '展开');
 
     // v3 (2026-07): 折叠态保留端口作为边锚点（视觉上小圆点仍在，边不断）
     const handles = container.querySelectorAll('[data-handleid]');
     expect(handles.length).toBe(3);
 
-    // 折叠态不显示 SEQ/PAR 角标
-    expect(screen.queryByText('SEQ')).not.toBeInTheDocument();
-    expect(screen.queryByText('PAR(∞)')).not.toBeInTheDocument();
+    // 折叠态不显示策略角标（v9: 中文策略标签「顺序 / 并行 ∞」）
+    expect(screen.queryByText('顺序')).not.toBeInTheDocument();
+    expect(screen.queryByText('并行 ∞')).not.toBeInTheDocument();
     unmount();
   });
 });

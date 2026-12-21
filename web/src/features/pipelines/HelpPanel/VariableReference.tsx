@@ -1,8 +1,5 @@
 import { useMemo } from 'react'
-import { Table, Tooltip, Typography } from 'antd'
-import type { ColumnsType } from 'antd/es/table'
-
-const { Text } = Typography
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 
 interface VariableDef {
   name: string
@@ -80,56 +77,56 @@ const BUILTIN_VARIABLES: VariableDef[] = [
   },
 ]
 
-const columns: ColumnsType<VariableDef> = [
-  {
-    title: '名称',
-    dataIndex: 'name',
-    key: 'name',
-    width: 160,
-    render: (name: string) => (
-      <Tooltip title={name}>
-        <Text code className="text-xs">{name}</Text>
-      </Tooltip>
-    ),
-  },
-  {
-    title: '类型',
-    dataIndex: 'type',
-    key: 'type',
-    width: 80,
-  },
-  {
-    title: '说明',
-    dataIndex: 'description',
-    key: 'description',
-  },
-  {
-    title: '示例值',
-    dataIndex: 'example',
-    key: 'example',
-    width: 200,
-    render: (example: string) => (
-      <Text code className="text-xs">{example}</Text>
-    ),
-  },
-]
-
+/**
+ * v2 (2026-12): 从 AntD Table + Typography.Text 迁移到 DataTable + shadcn Badge/Tooltip。
+ * 为什么用 DataTable：它是项目统一的表格封装（原生 table 语义 + 横向滚动 + 边框）；
+ * 名称列保留悬浮提示，补 tabIndex 让键盘用户也能触发 Radix Tooltip。
+ *
+ * v8 (2026-12，回到 shadcn 官方侧栏语言)：
+ * - 为什么从 4 列表格改成列表：帮助侧栏只有 320px，名称/类型/说明/示例四列必然横向滚动或挤压；
+ *   shadcn 侧边栏里更合适的是「变量名 + 类型 Badge + 说明 + 示例」的纵向条目（divide-y 分隔），
+ *   一次能读到完整说明，同时保留变量名的 Tooltip 与键盘可聚焦；
+ * - 数据仍是同一份 BUILTIN_VARIABLES（真实内置变量清单），不增删条目；testid 与变量文本不变。
+ */
 export default function VariableReference() {
   const dataSource = useMemo(() => BUILTIN_VARIABLES, [])
 
   return (
-    <div data-testid="variable-reference-content">
-      <div className="mb-2 text-xs text-gray-500">
-        以下变量可在 Pipeline YAML 中通过 <Text code className="text-xs">{'${name}'}</Text> 语法引用：
-      </div>
-      <Table
-        rowKey="name"
-        columns={columns}
-        dataSource={dataSource}
-        size="small"
-        pagination={false}
-        scroll={{ x: 600 }}
-      />
+    <div data-testid="variable-reference-content" className="flex flex-col gap-3">
+      <p className="text-xs leading-relaxed text-muted-foreground">
+        以下变量可在 Pipeline YAML 中通过{' '}
+        <code className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
+          {'${name}'}
+        </code>{' '}
+        语法引用：
+      </p>
+      <ul aria-label="内置变量参考" className="flex flex-col divide-y divide-border/60">
+        {dataSource.map((row) => (
+          <li key={row.name} className="flex flex-col gap-1 py-2.5 first:pt-0 last:pb-0">
+            <div className="flex items-center justify-between gap-2">
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <code
+                    tabIndex={0}
+                    className="inline-block max-w-full cursor-help truncate rounded-md bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground"
+                  >
+                    {row.name}
+                  </code>
+                </TooltipTrigger>
+                <TooltipContent className="max-w-xs break-all">{row.name}</TooltipContent>
+              </Tooltip>
+              <span className="shrink-0 text-[11px] text-muted-foreground">{row.type}</span>
+            </div>
+            <p className="text-xs leading-relaxed text-muted-foreground">{row.description}</p>
+            <code
+              className="truncate font-mono text-xs text-muted-foreground"
+              title={row.example}
+            >
+              {row.example}
+            </code>
+          </li>
+        ))}
+      </ul>
     </div>
   )
 }

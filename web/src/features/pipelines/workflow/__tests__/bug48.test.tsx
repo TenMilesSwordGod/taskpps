@@ -12,13 +12,14 @@
  *   本测试改为断言"存在且透明"。
  */
 
-import { describe, it, expect, vi } from 'vitest';
-import { render, waitFor } from '@testing-library/react';
+import { describe, it, expect } from 'vitest';
+import { waitFor } from '@testing-library/react';
+import { renderWithProviders } from '@/test/render';
 import WorkflowEditor from '../WorkflowEditor';
 
 describe('Bug #48 — 编辑模式和查看模式渲染一致', () => {
   it('readOnly=true 模式保留 Handle（透明不可连接），保证连线可见', async () => {
-    const { container } = render(
+    const { container } = renderWithProviders(
       <WorkflowEditor
         pipeline={{
           name: 'bug48',
@@ -47,8 +48,8 @@ describe('Bug #48 — 编辑模式和查看模式渲染一致', () => {
     }
   });
 
-  it('RED: readOnly=true 时节点边框应为实线（非虚线）', async () => {
-    const { container } = render(
+  it('readOnly=true 时节点标记为只读，且不再使用虚线边框', async () => {
+    const { container } = renderWithProviders(
       <WorkflowEditor
         pipeline={{
           name: 'bug48',
@@ -68,19 +69,21 @@ describe('Bug #48 — 编辑模式和查看模式渲染一致', () => {
       expect(container.querySelector('.react-flow__node')).toBeTruthy();
     });
 
-    // 当前 bug：编辑节点使用 dashed 边框 → 存在虚线边框样式
-    // 期望：readOnly=true 时使用 solid 边框
-    const nodes = container.querySelectorAll('.react-flow__node');
-    nodes.forEach((node) => {
-      const borderStyle = (node as HTMLElement).style.border;
-      if (borderStyle) {
-        expect(borderStyle).not.toContain('dashed');
-      }
+    // v9 (2026-12): 视觉重设计移除彩色虚线边框；只读状态统一由 data-readonly 表达。
+    // v10 (2026-12): 组框使用中性细虚线（Railway 分组框语法），卡片使用中性实线；
+    // 因此这里只断言只读标记与「无红绿语义描边」，不再要求所有节点都是实线。
+    const frames = container.querySelectorAll('.react-flow__node [data-node-kind]');
+    expect(frames.length).toBeGreaterThan(0);
+    frames.forEach((frame) => {
+      expect(frame.getAttribute('data-readonly')).toBe('true');
+      expect(frame.className).not.toContain('border-info');
+      expect(frame.className).not.toContain('border-success');
+      expect(frame.className).not.toContain('border-destructive');
     });
   });
 
   it('RED: readOnly=false（编辑模式）端口正常渲染', async () => {
-    const { container } = render(
+    const { container } = renderWithProviders(
       <WorkflowEditor
         pipeline={{
           name: 'bug48',

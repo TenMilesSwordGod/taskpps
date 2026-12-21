@@ -1,43 +1,49 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
-import { App as AntdApp } from 'antd'
+import { screen, waitFor, renderWithProviders, userEvent } from '@/test/render'
 import RegisterProjectModal from '../RegisterProjectModal'
 
-const mockRegisterProject = vi.fn()
+const mocks = vi.hoisted(() => ({ registerProject: vi.fn() }))
+
 vi.mock('@/api/projects', () => ({
-  useRegisterProject: () => ({ mutateAsync: mockRegisterProject, isPending: false }),
+  useRegisterProject: () => ({ mutateAsync: mocks.registerProject, isPending: false }),
 }))
 
-function Wrapper({ children }: { children: React.ReactNode }) {
-  return <AntdApp>{children}</AntdApp>
-}
+beforeEach(() => {
+  mocks.registerProject.mockReset()
+})
 
 describe('<RegisterProjectModal /> v3', () => {
-  beforeEach(() => {
-    mockRegisterProject.mockReset()
-  })
-
   it('提交 workdir 与可选名称，成功后关闭', async () => {
-    mockRegisterProject.mockResolvedValue({ id: 'p1', name: 'App', workdir: '/srv/app' })
+    mocks.registerProject.mockResolvedValue({ id: 'p1', name: 'App', workdir: '/srv/app' })
     const onClose = vi.fn()
     const user = userEvent.setup()
-    render(<RegisterProjectModal open onClose={onClose} />, { wrapper: Wrapper })
+    renderWithProviders(<RegisterProjectModal open onClose={onClose} />)
 
     await user.type(screen.getByPlaceholderText('/path/to/your/project'), '/srv/app')
     await user.type(screen.getByPlaceholderText('留空则显示为目录名'), 'App')
-    await user.click(screen.getByRole('button', { name: /注\s*册/ }))
+    await user.click(screen.getByRole('button', { name: '注册' }))
 
-    await waitFor(() => expect(mockRegisterProject).toHaveBeenCalledTimes(1))
-    expect(mockRegisterProject).toHaveBeenCalledWith({ workdir: '/srv/app', name: 'App' })
+    await waitFor(() => expect(mocks.registerProject).toHaveBeenCalledTimes(1))
+    expect(mocks.registerProject).toHaveBeenCalledWith({ workdir: '/srv/app', name: 'App' })
     expect(onClose).toHaveBeenCalled()
   })
 
-  it('workdir 为空时阻止提交', async () => {
+  it('workdir 为空时阻止提交并展示错误', async () => {
     const user = userEvent.setup()
-    render(<RegisterProjectModal open onClose={vi.fn()} />, { wrapper: Wrapper })
+    renderWithProviders(<RegisterProjectModal open onClose={vi.fn()} />)
+    await user.click(screen.getByRole('button', { name: '注册' }))
+    expect(await screen.findByText('请输入项目目录路径')).toBeInTheDocument()
+    expect(mocks.registerProject).not.toHaveBeenCalled()
+  })
 
-    await user.click(screen.getByRole('button', { name: /注\s*册/ }))
-    expect(mockRegisterProject).not.toHaveBeenCalled()
+  it('接口失败时展示服务端错误且不关闭弹窗', async () => {
+    mocks.registerProject.mockRejectedValue(new Error('目录不存在'))
+    const onClose = vi.fn()
+    const user = userEvent.setup()
+    renderWithProviders(<RegisterProjectModal open onClose={onClose} />)
+    await user.type(screen.getByPlaceholderText('/path/to/your/project'), '/not/exist')
+    await user.click(screen.getByRole('button', { name: '注册' }))
+    expect(await screen.findByText('目录不存在')).toBeInTheDocument()
+    expect(onClose).not.toHaveBeenCalled()
   })
 })

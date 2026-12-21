@@ -1,125 +1,171 @@
-import { useEffect, useMemo } from 'react';
-import { Modal, Form, Select, Alert, App, AutoComplete } from 'antd';
-import { useProjects } from '@/api/projects';
-import { usePipelines, useCreateFolder } from '@/api/pipelines';
+import { useEffect, useMemo, useState } from 'react'
+import { FormProvider, useForm } from 'react-hook-form'
+import { zodResolver } from '@hookform/resolvers/zod'
+import { z } from 'zod'
+import { TriangleAlert } from 'lucide-react'
+import { toast } from 'sonner'
+import { useProjects } from '@/api/projects'
+import { usePipelines, useCreateFolder } from '@/api/pipelines'
+import { FormDialog } from '@/components/app/form-dialog'
+import { FormField } from '@/components/form/form-field'
+import { Combobox } from '@/components/app/combobox'
+import { Input } from '@/components/ui/input'
+import { FieldGroup } from '@/components/ui/field'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { normalizeRelativePath, relativePathSchema } from '@/lib/relative-path'
+import PathPreview from './PathPreview'
 
 interface CreateFolderModalProps {
-  open: boolean;
-  onClose: () => void;
+  open: boolean
+  onClose: () => void
 }
 
+const schema = z.object({
+  project_id: z.string().min(1, '请选择项目'),
+  folder: relativePathSchema('请输入文件夹路径', '文件夹路径不能包含 ..'),
+})
+type FormValues = z.infer<typeof schema>
+
 /**
- * v3 (2026-09): 网页端新建流水线文件夹弹窗。
- * 空文件夹由后端目录扫描返回，创建后立即出现在列表的项目分组下。
+ * 网页端新建流水线文件夹弹窗（v3 2026-09 功能；v2 2026-12 迁移到 FormDialog + RHF/zod）
+ *
+ * 为什么这么写：
+ * - 文件夹建议改用原生 datalist：既允许自由输入新路径，又提示已有目录，避免自造可创建输入的
+ *   Combobox 复杂度（Combobox 只支持选择）；
+ * - 校验规则与旧版一致（必填、去首尾斜杠、拒绝 .. 穿越），统一由 relativePathSchema 提供；
+ * - 空项目提示用 Alert（危险/提醒语义明确），无项目时禁用项目选择与提示；
+ * - 成功 toast + 关闭，失败通过 FormDialog 的 error Alert 呈现，字段错误由 FormField 展示。
+ * v8 (2026-12): 字段集合用 FieldGroup 包裹，保持与其它 shadcn 表单弹窗一致的纵向节奏；
+ *   路径预览条（PathPreview）仍只回显用户输入，校验/提交/文案不变。
  */
 export default function CreateFolderModal({ open, onClose }: CreateFolderModalProps) {
-  const [form] = Form.useForm();
-  const { message } = App.useApp();
+  const { data: projects } = useProjects(open)
+  const { data: pipelineData } = usePipelines()
+  const createFolder = useCreateFolder()
+  const [submitError, setSubmitError] = useState<string | null>(null)
 
-  const { data: projects } = useProjects(open);
-  const { data: pipelineData } = usePipelines();
-
-  const selectedProjectId: string | undefined = Form.useWatch('project_id', form);
-  const createFolder = useCreateFolder();
+  const form = useForm<FormValues>({
+    resolver: zodResolver(schema),
+    defaultValues: { project_id: '', folder: '' },
+  })
+  const selectedProjectId = form.watch('project_id')
+  // v4 (2026-12): 实时展示最终文件夹路径，避免用户对相对层级产生歧义
+  const folderValue = form.watch('folder')
 
   const projectOptions = useMemo(
     () => (projects ?? []).map((p) => ({ value: p.id, label: p.name || p.workdir })),
     [projects],
-  );
+  )
 
   // 文件夹建议：避免用户手输的路径与已有目录大小写/层级不一致
   const folderOptions = useMemo(() => {
-    if (!selectedProjectId) return [];
-    const folders = new Set<string>();
+    if (!selectedProjectId) return []
+    const folders = new Set<string>()
     for (const item of pipelineData?.items ?? []) {
-      if (item.project_id === selectedProjectId && item.folder) folders.add(item.folder);
+      if (item.project_id === selectedProjectId && item.folder) folders.add(item.folder)
     }
     for (const f of pipelineData?.folders ?? []) {
-      if (f.project_id === selectedProjectId && f.folder) folders.add(f.folder);
+      if (f.project_id === selectedProjectId && f.folder) folders.add(f.folder)
     }
-    return [...folders].sort().map((value) => ({ value }));
-  }, [pipelineData, selectedProjectId]);
+    return [...folders].sort()
+  }, [pipelineData, selectedProjectId])
 
   useEffect(() => {
-    if (open) {
-      form.resetFields();
-      if (projects?.length === 1) form.setFieldsValue({ project_id: projects[0].id });
-    }
-  }, [open, projects, form]);
+    if (!open) return
+    setSubmitError(null)
+    form.reset({ project_id: '', folder: '' })
+    if (projects?.length === 1) form.setValue('project_id', projects[0].id)
+  }, [open, projects, form])
 
-  const handleOk = async () => {
+  const handleSubmit = form.handleSubmit(async (values) => {
+    setSubmitError(null)
     try {
-      const values = await form.validateFields();
-      const folder = values.folder.trim().replace(/^\/+|\/+$/g, '');
-      await createFolder.mutateAsync({ projectId: values.project_id, folder });
-      message.success('文件夹已创建');
-      onClose();
-    } catch (e: unknown) {
-      if (e && typeof e === 'object' && 'errorFields' in e) return;
-      message.error(e instanceof Error ? e.message : '创建文件夹失败');
+      await createFolder.mutateAsync({
+        projectId: values.project_id,
+        folder: normalizeRelativePath(values.folder),
+      })
+      toast.success('文件夹已创建')
+      onClose()
+    } catch (err: unknown) {
+      setSubmitError(err instanceof Error ? err.message : '创建文件夹失败')
     }
-  };
+  })
+
+  const previewFolder = (folderValue ?? '').trim().replace(/^\/+|\/+$/g, '')
+  const previewPath = `pipelines/${previewFolder || '…'}`
 
   return (
-    <Modal
-      title="新建文件夹"
-      open={open}
-      onOk={handleOk}
-      onCancel={onClose}
-      confirmLoading={createFolder.isPending}
-      destroyOnHidden
-      okText="创建"
-      width={520}
-    >
-      {projectOptions.length === 0 && (
-        <Alert
-          type="warning"
-          showIcon
-          style={{ marginBottom: 16 }}
-          message="暂无可选项目，请先注册项目目录"
-        />
-      )}
-      <Form form={form} layout="vertical">
-        <Form.Item
-          name="project_id"
-          label="所属项目"
-          rules={[{ required: true, message: '请选择项目' }]}
-        >
-          <Select
-            placeholder="选择已注册项目"
-            options={projectOptions}
-            showSearch
-            optionFilterProp="label"
-            disabled={projectOptions.length === 0}
+    <FormProvider {...form}>
+      <FormDialog
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) onClose()
+        }}
+        title="新建文件夹"
+        description="在已注册项目下创建流水线文件夹（路径相对 pipelines/ 目录）。"
+        onSubmit={handleSubmit}
+        pending={createFolder.isPending}
+        error={submitError}
+        submitLabel="创建"
+        pendingSubmitLabel="创建中…"
+        size="md"
+      >
+        {projectOptions.length === 0 && (
+          <Alert>
+            <TriangleAlert aria-hidden="true" className="text-warning" />
+            <AlertTitle>暂无可选项目，请先注册项目目录</AlertTitle>
+            <AlertDescription>新建文件夹需要先有一个已注册的项目。</AlertDescription>
+          </Alert>
+        )}
+        <FieldGroup className="[&_svg.lucide]:stroke-[1.75]">
+          <FormField
+            name="project_id"
+            label="所属项目"
+            required
+            render={({ field, id, invalid, describedBy }) => (
+              <Combobox
+                id={id}
+                options={projectOptions}
+                value={typeof field.value === 'string' ? field.value : ''}
+                onChange={field.onChange}
+                placeholder="选择已注册项目"
+                searchPlaceholder="搜索项目…"
+                disabled={projectOptions.length === 0}
+                aria-invalid={invalid}
+                aria-describedby={describedBy}
+                className="w-full"
+              />
+            )}
           />
-        </Form.Item>
-
-        <Form.Item
-          name="folder"
-          label="文件夹路径"
-          rules={[
-            { required: true, message: '请输入文件夹路径' },
-            {
-              validator: (_, value: string) => {
-                const v = (value ?? '').trim().replace(/^\/+|\/+$/g, '');
-                if (!v) return Promise.reject(new Error('请输入文件夹路径'));
-                if (v.split('/').some((seg) => seg === '..')) {
-                  return Promise.reject(new Error('文件夹路径不能包含 ..'));
-                }
-                return Promise.resolve();
-              },
-            },
-          ]}
-        >
-          <AutoComplete
-            options={folderOptions}
-            placeholder="例如：deploy/prod"
-            filterOption={(input, option) =>
-              (option?.value ?? '').toLowerCase().includes(input.toLowerCase())
-            }
+          <FormField
+            name="folder"
+            label="文件夹路径"
+            required
+            description="相对 pipelines/ 目录，可创建多级目录（如 deploy/prod）"
+            render={({ field, id, invalid, describedBy }) => (
+              <>
+                <Input
+                  id={id}
+                  list="create-folder-suggestions"
+                  placeholder="例如：deploy/prod"
+                  value={typeof field.value === 'string' ? field.value : ''}
+                  onChange={field.onChange}
+                  onBlur={field.onBlur}
+                  name={field.name}
+                  aria-invalid={invalid || undefined}
+                  aria-describedby={describedBy}
+                />
+                <datalist id="create-folder-suggestions">
+                  {folderOptions.map((folder) => (
+                    <option key={folder} value={folder} />
+                  ))}
+                </datalist>
+              </>
+            )}
           />
-        </Form.Item>
-      </Form>
-    </Modal>
-  );
+        </FieldGroup>
+        <PathPreview label="文件夹位置" path={previewPath} />
+      </FormDialog>
+    </FormProvider>
+  )
 }

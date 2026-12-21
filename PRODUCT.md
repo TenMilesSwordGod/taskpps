@@ -34,7 +34,7 @@ web
 - 插件化：触发器（Cron）、通知器、执行器均可扩展；插件目录可配置（plugins/）。
 - 安全：API 密钥认证（可选中间件）。
 - 国际化：内建中文 / English（taskpps.yaml 中 locale 可配置）。
-- 技术栈：server = Python FastAPI + SQLModel + aiosqlite（uv 管理依赖）；cli = Go + Cobra；web = React 18 + TypeScript + Vite + Ant Design 5 + Tailwind + React Flow（xyflow）+ CodeMirror + Zustand + TanStack Query；execution_agent = Go + WebSocket。
+- 技术栈：server = Python FastAPI + SQLModel + aiosqlite（uv 管理依赖）；cli = Go + Cobra；web = React 19 + TypeScript + Vite + Tailwind CSS v4 + shadcn/ui（Radix）+ react-hook-form + zod + sonner + React Flow（xyflow）+ CodeMirror + Zustand + TanStack Query + next-themes；组件文档 = Storybook；部署 = Docker（含真实种子数据的审阅环境）；execution_agent = Go + WebSocket。
 - 术语：pipeline（流水线）、task（任务）、agent（远程执行节点）、project（server 侧管理的项目，与代码仓库 Code 解耦）。
 
 ## Brand Commitments

@@ -1,18 +1,17 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router-dom'
+import { renderWithProviders, screen, fireEvent, waitFor, act, userEvent } from '@/test/render'
 import ServerCard from './ServerCard'
 import type { AgentWithConfig, PendingCommandItem } from '@/types'
 
 /** Mock api/agents 的 hooks */
 const mockUsePendingCommands = vi.fn()
 const mockUseDeployAgent = vi.fn()
+const mockUseUpdateDeployAgent = vi.fn()
 const mockUseAgentStatus = vi.fn()
 
 vi.mock('@/api/agents', () => ({
   useDeployAgent: () => mockUseDeployAgent(),
-  useUpdateDeployAgent: () => mockUseDeployAgent(),
+  useUpdateDeployAgent: () => mockUseUpdateDeployAgent(),
   usePendingCommands: (agentId: string | undefined, enabled: boolean) => mockUsePendingCommands(agentId, enabled),
   useAgentStatus: (agentId: string | undefined) => mockUseAgentStatus(agentId),
 }))
@@ -49,22 +48,15 @@ function makeAgent(overrides: Partial<AgentWithConfig> = {}): AgentWithConfig {
   }
 }
 
-/** Wrapper with QueryClient & Router */
-function Wrapper({ children }: { children: React.ReactNode }) {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false, gcTime: 0 } },
-  })
-  return (
-    <QueryClientProvider client={qc}>
-      <MemoryRouter>{children}</MemoryRouter>
-    </QueryClientProvider>
-  )
-}
-
 describe('<ServerCard />', () => {
   beforeEach(() => {
     mockUsePendingCommands.mockReturnValue({ data: [] })
     mockUseDeployAgent.mockReturnValue({
+      mutate: vi.fn(),
+      isPending: false,
+      variables: null,
+    })
+    mockUseUpdateDeployAgent.mockReturnValue({
       mutate: vi.fn(),
       isPending: false,
       variables: null,
@@ -79,79 +71,111 @@ describe('<ServerCard />', () => {
   })
 
   it('显示运行中、等待中数量和最大并发', () => {
-    render(
+    renderWithProviders(
       <ServerCard agent={makeAgent({ running_commands: 2, queued_commands: 3, max_parallel: 4 })} />,
-      { wrapper: Wrapper },
     )
     expect(screen.getByText('运行中 2 / 等待中 3 / 并发 4')).toBeInTheDocument()
   })
 
   it('max_parallel 缺失时默认显示为 1', () => {
-    render(
+    renderWithProviders(
       <ServerCard
         agent={makeAgent({ running_commands: 0, queued_commands: 0, max_parallel: undefined as unknown as number })}
       />,
-      { wrapper: Wrapper },
     )
     expect(screen.getByText('运行中 0 / 等待中 0 / 并发 1')).toBeInTheDocument()
   })
 
   it('信息区展示执行 shell 与环境变量数量', () => {
-    render(
+    renderWithProviders(
       <ServerCard agent={makeAgent({ shell: '/bin/zsh', env: { A: '1', B: '2' } })} />,
-      { wrapper: Wrapper },
     )
     expect(screen.getByText('/bin/zsh')).toBeInTheDocument()
     expect(screen.getByText(/ENV 2/)).toBeInTheDocument()
   })
 
   it('未配置执行环境时展示默认提示', () => {
-    render(<ServerCard agent={makeAgent({ shell: '', env: {} })} />, { wrapper: Wrapper })
+    renderWithProviders(<ServerCard agent={makeAgent({ shell: '', env: {} })} />)
     expect(screen.getByText('默认 shell')).toBeInTheDocument()
     expect(screen.getByText(/ENV 0/)).toBeInTheDocument()
   })
 
   it('已配置客户端排队等待超时时在信息区展示', () => {
-    render(
+    renderWithProviders(
       <ServerCard agent={makeAgent({ shell: '/bin/zsh', queue_timeout: 7200 })} />,
-      { wrapper: Wrapper },
     )
     expect(screen.getByText('排队 2h 0m')).toBeInTheDocument()
   })
 
   it('未单独配置时信息区展示全局默认排队超时', () => {
-    render(
+    renderWithProviders(
       <ServerCard agent={makeAgent({ queue_timeout: 21600, queue_timeout_overridden: false })} />,
-      { wrapper: Wrapper },
     )
     expect(screen.getByText('排队 6h 0m')).toBeInTheDocument()
   })
 
   it('点击客户端设置按钮回调 onShowExecEnv', async () => {
     const onShowExecEnv = vi.fn()
-    render(
+    renderWithProviders(
       <ServerCard agent={makeAgent()} onShowExecEnv={onShowExecEnv} />,
-      { wrapper: Wrapper },
     )
     fireEvent.click(screen.getByRole('button', { name: '客户端设置' }))
     expect(onShowExecEnv).toHaveBeenCalledTimes(1)
   })
 
+  // v10 (2026-12-18): 行内「主机详情」「Web REPL」改为安静图标/胶囊后仍保留可访问名称与回调；
+  // e2e 依赖 getByRole('button', { name: '主机详情' | /Web REPL/ })，这里用单测固定语义。
+  it('点击主机详情与 Web REPL 分别回调 onShowDetail / onShowRepl', () => {
+    const onShowDetail = vi.fn()
+    const onShowRepl = vi.fn()
+    renderWithProviders(
+      <ServerCard
+        agent={makeAgent({ connected: true })}
+        onShowDetail={onShowDetail}
+        onShowRepl={onShowRepl}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: '主机详情' }))
+    expect(onShowDetail).toHaveBeenCalledTimes(1)
+    const repl = screen.getByRole('button', { name: 'Web REPL' })
+    expect(repl).toBeEnabled()
+    fireEvent.click(repl)
+    expect(onShowRepl).toHaveBeenCalledTimes(1)
+  })
+
+  it('离线服务器保留 Web REPL 禁用态与未连接/网络状态文案', () => {
+    renderWithProviders(
+      <ServerCard
+        agent={makeAgent({ connected: false, net_status: 'unreachable' })}
+        onShowRepl={vi.fn()}
+      />,
+    )
+    expect(screen.getByRole('button', { name: 'Web REPL' })).toBeDisabled()
+    expect(screen.getByText('离线')).toBeInTheDocument()
+    expect(screen.getByText('未连接')).toBeInTheDocument()
+    expect(screen.getByText('网络不可达')).toBeInTheDocument()
+  })
+
+  // v8 (2026-12): 管理/部署动作收进 CardAction 菜单后，无任何可用动作时不渲染空触发器
+  it('在线本地节点且非管理员时不渲染空操作菜单', () => {
+    renderWithProviders(<ServerCard agent={makeAgent({ type: 'local' })} />)
+    expect(screen.queryByRole('button', { name: '服务器操作 Test Agent' })).not.toBeInTheDocument()
+  })
+
   it('点击信息区的执行环境行也能打开客户端设置', async () => {
     const onShowExecEnv = vi.fn()
-    render(
+    renderWithProviders(
       <ServerCard
         agent={makeAgent({ shell: '/bin/zsh', env: { A: '1' } })}
         onShowExecEnv={onShowExecEnv}
       />,
-      { wrapper: Wrapper },
     )
     fireEvent.click(screen.getByRole('button', { name: '编辑客户端设置' }))
     expect(onShowExecEnv).toHaveBeenCalledTimes(1)
   })
 
   it('无运行/等待命令时状态不可点击且不会弹出空队列', async () => {
-    render(<ServerCard agent={makeAgent({ running_commands: 0, queued_commands: 0 })} />, { wrapper: Wrapper })
+    renderWithProviders(<ServerCard agent={makeAgent({ running_commands: 0, queued_commands: 0 })} />)
     const status = screen.getByText('运行中 0 / 等待中 0 / 并发 4')
     expect(status).toHaveAttribute('tabIndex', '-1')
     fireEvent.click(status)
@@ -187,7 +211,7 @@ describe('<ServerCard />', () => {
     ]
     mockUsePendingCommands.mockReturnValue({ data: pending })
 
-    render(<ServerCard agent={makeAgent({ running_commands: 2 })} />, { wrapper: Wrapper })
+    renderWithProviders(<ServerCard agent={makeAgent({ running_commands: 2 })} />)
     fireEvent.click(screen.getByText('运行中 2 / 等待中 0 / 并发 4'))
 
     await waitFor(() => {
@@ -230,9 +254,8 @@ describe('<ServerCard />', () => {
     ]
     mockUsePendingCommands.mockReturnValue({ data: pending })
 
-    render(
+    renderWithProviders(
       <ServerCard agent={makeAgent({ running_commands: 1, queued_commands: 1 })} />,
-      { wrapper: Wrapper },
     )
     fireEvent.click(screen.getByText('运行中 1 / 等待中 1 / 并发 4'))
 
@@ -261,7 +284,7 @@ describe('<ServerCard />', () => {
     ]
     mockUsePendingCommands.mockReturnValue({ data: pending })
 
-    render(<ServerCard agent={makeAgent({ running_commands: 1 })} />, { wrapper: Wrapper })
+    renderWithProviders(<ServerCard agent={makeAgent({ running_commands: 1 })} />)
     fireEvent.click(screen.getByText('运行中 1 / 等待中 0 / 并发 4'))
 
     await waitFor(() => {
@@ -276,9 +299,8 @@ describe('<ServerCard />', () => {
 
   describe('LastExecTime', () => {
     it('无执行记录时显示"暂无执行记录"', () => {
-      render(
+      renderWithProviders(
         <ServerCard agent={makeAgent({ last_execution_time: 0 })} />,
-        { wrapper: Wrapper },
       )
       expect(screen.getByText('暂无执行记录')).toBeInTheDocument()
     })
@@ -286,9 +308,8 @@ describe('<ServerCard />', () => {
     it('有执行记录时显示绝对时间格式', () => {
       // 使用固定时间戳验证格式：2026-05-23 12:23:11 UTC = 1766186591
       const ts = 1766186591
-      render(
+      renderWithProviders(
         <ServerCard agent={makeAgent({ last_execution_time: ts })} />,
-        { wrapper: Wrapper },
       )
       // 检查显示格式 YYYY-MM-DD HH:mm:ss
       const timeText = screen.getByText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
@@ -299,9 +320,8 @@ describe('<ServerCard />', () => {
       // 使用一个已知的时间戳，方便验证相对时间
       const now = Math.floor(Date.now() / 1000)
       const ts = now - 125 // 2分钟前
-      render(
+      renderWithProviders(
         <ServerCard agent={makeAgent({ last_execution_time: ts })} />,
-        { wrapper: Wrapper },
       )
       const timeEl = screen.getByText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
       fireEvent.click(timeEl)
@@ -319,9 +339,8 @@ describe('<ServerCard />', () => {
         isFetching: true, // 后台刷新中
         dataUpdatedAt: 0,
       })
-      render(
+      renderWithProviders(
         <ServerCard agent={makeAgent({ connected: true, running_commands: 2, queued_commands: 3 })} />,
-        { wrapper: Wrapper },
       )
       // 探测中：底部显示"获取中…"
       expect(screen.getByText('获取中…')).toBeInTheDocument()
@@ -329,7 +348,7 @@ describe('<ServerCard />', () => {
       expect(screen.getByText('运行中 2 / 等待中 3 / 并发 4')).toBeInTheDocument()
     })
 
-    it('实时状态回来后覆盖列表快照并展示"更新于 X秒前"', () => {
+    it('实时状态回来后覆盖列表快照（状态与并发取实时值）', () => {
       const updatedAt = Date.now() - 3000
       mockUseAgentStatus.mockReturnValue({
         data: {
@@ -352,16 +371,114 @@ describe('<ServerCard />', () => {
         isFetching: false,
         dataUpdatedAt: updatedAt,
       })
-      render(
+      renderWithProviders(
         <ServerCard agent={makeAgent({ connected: true, running_commands: 2, queued_commands: 3, max_parallel: 4 })} />,
-        { wrapper: Wrapper },
       )
       // 实时状态覆盖：离线
       expect(screen.getByText('离线')).toBeInTheDocument()
       // 实时并发覆盖为 2
       expect(screen.getByText('运行中 1 / 等待中 0 / 并发 2')).toBeInTheDocument()
-      // 展示"更新于 X秒前"
-      expect(screen.getByText(/^更新于 \d+秒前$/)).toBeInTheDocument()
+      // v2 (2026-12): 卡片内不再重复全局「更新于 X秒前」，只保留状态与连接信息
+      expect(screen.queryByText(/^更新于 \d+秒前$/)).not.toBeInTheDocument()
+      expect(screen.getByText('未连接')).toBeInTheDocument()
+    })
+  })
+
+  describe('管理操作确认（AlertDialog）与通知', () => {
+    it('管理员删除服务器需二次确认，确认后调用 onDelete', async () => {
+      const onDelete = vi.fn()
+      const user = userEvent.setup()
+      renderWithProviders(
+        <ServerCard agent={makeAgent()} isAdmin onDelete={onDelete} />,
+      )
+      // v8 (2026-12): 编辑/删除等低频管理动作移入 CardAction 的官方 DropdownMenu
+      await user.click(screen.getByRole('button', { name: '服务器操作 Test Agent' }))
+      await user.click(await screen.findByRole('menuitem', { name: '删除服务器配置' }))
+      expect(await screen.findByRole('alertdialog')).toBeInTheDocument()
+      expect(screen.getByText('将从 agents/ 配置中移除；若仍被流水线引用会被拒绝。')).toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: '删除' }))
+      await waitFor(() => expect(onDelete).toHaveBeenCalledTimes(1))
+      expect(onDelete.mock.calls[0][0]).toMatchObject({ agent_id: 'agent-1' })
+    })
+
+    it('离线服务器部署需二次确认，成功结果由卡片 toast 展示', async () => {
+      const mutate = vi.fn()
+      mockUseDeployAgent.mockReturnValue({ mutate, isPending: false, variables: null })
+      const user = userEvent.setup()
+      renderWithProviders(
+        <ServerCard agent={makeAgent({ connected: false, net_status: 'reachable' })} />,
+      )
+      await user.click(screen.getByRole('button', { name: '服务器操作 Test Agent' }))
+      await user.click(await screen.findByRole('menuitem', { name: '部署 agent' }))
+      expect(await screen.findByRole('alertdialog')).toBeInTheDocument()
+      expect(screen.getByText('将在该主机部署并启动 agent，耗时数分钟。')).toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: '部署' }))
+      await waitFor(() => expect(mutate).toHaveBeenCalledTimes(1))
+      expect(mutate.mock.calls[0][0]).toBe('agent-1')
+
+      act(() => {
+        mutate.mock.calls[0][1].onSuccess({ success: true, agent_id: 'agent-1' })
+      })
+      expect(await screen.findByText('Agent agent-1 部署成功')).toBeInTheDocument()
+    })
+
+    it('部署未完成与失败时展示对应告警/错误提示', async () => {
+      const mutate = vi.fn()
+      mockUseDeployAgent.mockReturnValue({ mutate, isPending: false, variables: null })
+      const user = userEvent.setup()
+      renderWithProviders(
+        <ServerCard agent={makeAgent({ connected: false, net_status: 'reachable' })} />,
+      )
+      await user.click(screen.getByRole('button', { name: '服务器操作 Test Agent' }))
+      await user.click(await screen.findByRole('menuitem', { name: '部署 agent' }))
+      await user.click(await screen.findByRole('button', { name: '部署' }))
+      await waitFor(() => expect(mutate).toHaveBeenCalledTimes(1))
+      act(() => {
+        mutate.mock.calls[0][1].onSuccess({ success: false, agent_id: 'agent-1', message: 'agent 端超时' })
+      })
+      expect(await screen.findByText('Agent agent-1 部署未完成：agent 端超时')).toBeInTheDocument()
+
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+      await user.click(screen.getByRole('button', { name: '服务器操作 Test Agent' }))
+      await user.click(await screen.findByRole('menuitem', { name: '部署 agent' }))
+      await user.click(await screen.findByRole('button', { name: '部署' }))
+      await waitFor(() => expect(mutate).toHaveBeenCalledTimes(2))
+      act(() => {
+        mutate.mock.calls[1][1].onError({ response: { data: { detail: 'SSH 连接失败' } } })
+      })
+      expect(await screen.findByText('Agent agent-1 部署失败：SSH 连接失败')).toBeInTheDocument()
+    })
+
+    it('TCP 不可达时部署按钮禁用并说明原因', async () => {
+      const user = userEvent.setup()
+      renderWithProviders(
+        <ServerCard agent={makeAgent({ connected: false, net_status: 'unreachable' })} />,
+      )
+      await user.click(screen.getByRole('button', { name: '服务器操作 Test Agent' }))
+      const deployItem = await screen.findByRole('menuitem', { name: 'TCP 不可达，无法部署' })
+      expect(deployItem).toHaveAttribute('aria-disabled', 'true')
+    })
+
+    it('在线 SSH 服务器更新部署需二次确认', async () => {
+      const mutate = vi.fn()
+      mockUseUpdateDeployAgent.mockReturnValue({ mutate, isPending: false, variables: null })
+      const user = userEvent.setup()
+      renderWithProviders(
+        <ServerCard agent={makeAgent({ type: 'ssh-username-password' })} />,
+      )
+      await user.click(screen.getByRole('button', { name: '服务器操作 Test Agent' }))
+      await user.click(
+        await screen.findByRole('menuitem', { name: '更新部署（重新上传二进制并重启）' }),
+      )
+      expect(await screen.findByRole('alertdialog')).toBeInTheDocument()
+      expect(screen.getByText('将重新上传最新二进制并重启 agent 进程，耗时数分钟。')).toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: '更新部署' }))
+      await waitFor(() => expect(mutate).toHaveBeenCalledTimes(1))
+      expect(mutate.mock.calls[0][0]).toBe('agent-1')
+      act(() => {
+        mutate.mock.calls[0][1].onSuccess({ success: true, agent_id: 'agent-1' })
+      })
+      expect(await screen.findByText('Agent agent-1 更新部署成功')).toBeInTheDocument()
     })
   })
 })

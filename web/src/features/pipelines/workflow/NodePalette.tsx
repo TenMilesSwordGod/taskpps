@@ -1,32 +1,47 @@
 import { DragEvent, useState, useCallback } from 'react';
-import { Input, Collapse } from 'antd';
-import { SearchOutlined } from '@ant-design/icons';
-import { TYPE_COLOR, FONT_MONO } from '@/features/pipelines/nodes/nodeTokens';
-import { SubPipelineIcon, TaskIcon, PostParentIcon, CmdIcon, StepIcon, PluginIcon, InvokeIcon } from './icons';
+import {
+  CircleCheckIcon,
+  CircleXIcon,
+  GripVerticalIcon,
+  Layers,
+  PlayIcon,
+  RotateCwIcon,
+  SquareIcon,
+  TriangleAlertIcon,
+} from 'lucide-react';
+import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+} from '@/components/ui/accordion';
+import { SearchField } from '@/components/app/search-field';
+import { TASK_TYPE_META } from './nodeMeta';
 
 /**
- * 右侧节点面板 — n8n 风格可拖拽节点列表
- * 支持:
- *   - 按分类折叠展示
- *   - 搜索过滤
- *   - 拖拽到画布新增节点
+ * 右侧节点面板 — 可拖拽节点库（v10 2026-12，对齐 GitHub Actions / Railway 侧栏列表）
  *
- * v2 (2026-07): SVG 图标替换 emoji
+ * 为什么改：
+ * - 参考 GHA Actions 侧栏：窄（220–240px）、平直细边、扁平搜索、分组行 32–36px、
+ *   以「图标 + 名称」的列表行表达节点，而不是 12 张带大图标瓦片/两行说明的气球卡；
+ * - 图标统一墨线中性（仅失败后/成功后保留区分性图标形状，不用红绿颜色），hover 才点亮为墨蓝；
+ * - 搜索/清空按钮的可访问名称、分类折叠/展开、默认全部展开、拖拽 dataTransfer 协议保持不变；
+ * - 搜索无结果时给出明确空态提示与可尝试关键字，分类标题仍保留方便修改搜索词。
+ * v12 (2026-12-18，第五轮 Apple × Vercel/Linear 去 AI 感)：
+ *   - 面板改为玻璃/安静侧栏（bg-card/80 + backdrop-blur-xl），标题 15/600，说明 12.5 muted；
+ *   - 搜索统一用公共 SearchField（胶囊轨道、可清除）；节点行去掉小 icon 底色瓦片，只保留 14px 单色
+ *     Lucide 图标 + 13px 名称，hover 用中性 accent；拖拽手柄只在 hover 出现；无匹配提示去掉虚线框。
+ *   - 原有搜索/清空/分类折叠/拖拽协议与 aria 名称完全保留。
  */
-
 interface DraggableCardProps {
   type: string;
   nodeType: string;
   label: string;
   description: string;
   icon: React.ReactNode;
-  color: string;
 }
 
-const CARD_HEIGHT = 52;
-const CARD_ICON_SIZE = 22;
-
-function DraggableCard({ type, nodeType, label, description, icon, color }: DraggableCardProps) {
+function DraggableCard({ type, nodeType, label, description, icon }: DraggableCardProps) {
   const handleDragStart = useCallback(
     (event: DragEvent) => {
       event.dataTransfer.setData('application/reactflow-type', type);
@@ -41,49 +56,30 @@ function DraggableCard({ type, nodeType, label, description, icon, color }: Drag
     <div
       draggable
       onDragStart={handleDragStart}
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: 10,
-        height: CARD_HEIGHT,
-        padding: '0 12px',
-        border: '1px solid #e5e7eb',
-        borderRadius: 6,
-        background: '#ffffff',
-        cursor: 'grab',
-        userSelect: 'none',
-        transition: 'background 150ms, transform 150ms',
-      }}
-      className="hover:bg-blue-50 hover:-translate-y-px active:bg-blue-100 active:scale-95"
+      title={`${label} · ${description}`}
+      className="group flex h-8 cursor-grab items-center gap-2 rounded-lg px-2 text-[13px] text-foreground select-none transition-colors hover:bg-accent active:cursor-grabbing active:bg-accent"
     >
-      <div
-        style={{
-          width: CARD_ICON_SIZE,
-          height: CARD_ICON_SIZE,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          fontSize: 16,
-          color,
-          flexShrink: 0,
-        }}
-      >
+      {/* v12 (2026-12-18): 去掉 20px 灰底 icon 瓦片，只留单色图标（Apple/Linear 的克制列表行） */}
+      <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground transition-colors group-hover:text-foreground">
         {icon}
-      </div>
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontFamily: FONT_MONO, fontSize: 12, fontWeight: 600, color: '#0f172a' }}>
-          {label}
-        </div>
-        <div style={{ fontSize: 10, color: '#94a3b8', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {description}
-        </div>
-      </div>
+      </span>
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      <GripVerticalIcon
+        className="size-3.5 shrink-0 text-muted-foreground/50 opacity-0 transition-opacity group-hover:opacity-100"
+        aria-hidden="true"
+      />
     </div>
   );
 }
 
-// v2 (2026-07): SVG 图标尺寸常量
-const PALETTE_ICON_STYLE = { width: 18, height: 18 };
+/** 图标尺寸 class：交给 Tailwind 语义 token，避免内联样式 */
+const PALETTE_ICON_CLASS = 'size-3.5';
+
+interface NodeCategory {
+  key: string;
+  label: string;
+  cards: DraggableCardProps[];
+}
 
 export default function NodePalette() {
   const [search, setSearch] = useState('');
@@ -94,113 +90,96 @@ export default function NodePalette() {
     return cards.filter(c => c.label.toLowerCase().includes(lower) || c.description.toLowerCase().includes(lower));
   };
 
+  // v10 (2026-12): 全部单色墨线图标（包括 Post 变体），不再使用红绿/多色图标墙
   const flowCards: DraggableCardProps[] = filterCards([
-    { type: 'startEnd', nodeType: 'startend', label: 'Start', description: '流程开始', icon: <span style={{ fontSize: 16 }}>▶</span>, color: '#10B981' },
-    { type: 'startEnd', nodeType: 'startend', label: 'End', description: '流程结束', icon: <span style={{ fontSize: 16 }}>⏹</span>, color: '#94A3B8' },
+    { type: 'startEnd', nodeType: 'startend', label: 'Start', description: '流程开始', icon: <PlayIcon className={PALETTE_ICON_CLASS} aria-hidden="true" /> },
+    { type: 'startEnd', nodeType: 'startend', label: 'End', description: '流程结束', icon: <SquareIcon className={PALETTE_ICON_CLASS} aria-hidden="true" /> },
   ]);
 
   const containerCards: DraggableCardProps[] = filterCards([
-    { type: 'subpipeline', nodeType: 'subpipeline', label: 'SubPipeline', description: '子流水线容器', icon: <SubPipelineIcon style={{ ...PALETTE_ICON_STYLE, color: '#3b82f6' }} />, color: '#3b82f6' },
-    { type: 'task', nodeType: 'task', label: 'Task', description: '任务容器', icon: <TaskIcon style={{ ...PALETTE_ICON_STYLE, color: '#22c55e' }} />, color: '#22c55e' },
-    { type: 'post_parent', nodeType: 'post_parent', label: 'Post 父容器', description: '后置动作容器', icon: <PostParentIcon style={{ ...PALETTE_ICON_STYLE, color: '#ef4444' }} />, color: '#ef4444' },
+    { type: 'subpipeline', nodeType: 'subpipeline', label: 'SubPipeline', description: '子流水线容器', icon: <Layers className={PALETTE_ICON_CLASS} strokeWidth={1.75} aria-hidden="true" /> },
+    { type: 'task', nodeType: 'task', label: 'Task', description: '任务容器', icon: <TASK_TYPE_META.command.icon className={PALETTE_ICON_CLASS} aria-hidden="true" /> },
+    { type: 'post_parent', nodeType: 'post_parent', label: 'Post 父容器', description: '后置动作容器', icon: <TriangleAlertIcon className={PALETTE_ICON_CLASS} aria-hidden="true" /> },
   ]);
 
   const atomicCards: DraggableCardProps[] = filterCards([
-    { type: 'task', nodeType: 'task_atomic_cmd', label: 'CMD', description: '命令执行', icon: <CmdIcon style={{ ...PALETTE_ICON_STYLE, color: TYPE_COLOR.command }} />, color: TYPE_COLOR.command },
-    { type: 'task', nodeType: 'task_atomic_step', label: 'STEP', description: '步骤执行', icon: <StepIcon style={{ ...PALETTE_ICON_STYLE, color: TYPE_COLOR.steps }} />, color: TYPE_COLOR.steps },
-    { type: 'task', nodeType: 'task_atomic_plugin', label: 'PLUGIN', description: '插件', icon: <PluginIcon style={{ ...PALETTE_ICON_STYLE, color: TYPE_COLOR.plugin }} />, color: TYPE_COLOR.plugin },
-    { type: 'task', nodeType: 'task_atomic_invoke', label: 'INVOKE', description: '调用', icon: <InvokeIcon style={{ ...PALETTE_ICON_STYLE, color: TYPE_COLOR.invoke }} />, color: TYPE_COLOR.invoke },
+    { type: 'task', nodeType: 'task_atomic_cmd', label: 'CMD', description: '命令执行', icon: <TASK_TYPE_META.command.icon className={PALETTE_ICON_CLASS} aria-hidden="true" /> },
+    { type: 'task', nodeType: 'task_atomic_step', label: 'STEP', description: '步骤执行', icon: <TASK_TYPE_META.steps.icon className={PALETTE_ICON_CLASS} aria-hidden="true" /> },
+    { type: 'task', nodeType: 'task_atomic_plugin', label: 'PLUGIN', description: '插件', icon: <TASK_TYPE_META.plugin.icon className={PALETTE_ICON_CLASS} aria-hidden="true" /> },
+    { type: 'task', nodeType: 'task_atomic_invoke', label: 'INVOKE', description: '调用', icon: <TASK_TYPE_META.invoke.icon className={PALETTE_ICON_CLASS} aria-hidden="true" /> },
   ]);
 
   const postCards: DraggableCardProps[] = filterCards([
-    { type: 'post_child', nodeType: 'post_child_on_fail', label: '失败后', description: '失败时触发', icon: <span style={{ fontSize: 16 }}>✕</span>, color: '#ef4444' },
-    { type: 'post_child', nodeType: 'post_child_on_success', label: '成功后', description: '成功时触发', icon: <span style={{ fontSize: 16 }}>✓</span>, color: '#22c55e' },
-    { type: 'post_child', nodeType: 'post_child_always', label: '始终', description: '始终触发', icon: <span style={{ fontSize: 16 }}>↻</span>, color: '#6b7280' },
+    { type: 'post_child', nodeType: 'post_child_on_fail', label: '失败后', description: '失败时触发', icon: <CircleXIcon className={PALETTE_ICON_CLASS} aria-hidden="true" /> },
+    { type: 'post_child', nodeType: 'post_child_on_success', label: '成功后', description: '成功时触发', icon: <CircleCheckIcon className={PALETTE_ICON_CLASS} aria-hidden="true" /> },
+    { type: 'post_child', nodeType: 'post_child_always', label: '始终', description: '始终触发', icon: <RotateCwIcon className={PALETTE_ICON_CLASS} aria-hidden="true" /> },
   ]);
 
-  const collapseItems = [
-    {
-      key: 'flow',
-      label: <span style={{ fontSize: 12, fontWeight: 700, color: '#6b7280', letterSpacing: 0.5 }}>流程控制</span>,
-      children: (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {flowCards.map((c) => (
-            <DraggableCard key={c.label} {...c} />
-          ))}
-        </div>
-      ),
-    },
-    {
-      key: 'container',
-      label: <span style={{ fontSize: 12, fontWeight: 700, color: '#6b7280', letterSpacing: 0.5 }}>容器</span>,
-      children: (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {containerCards.map((c) => (
-            <DraggableCard key={c.label} {...c} />
-          ))}
-        </div>
-      ),
-    },
-    {
-      key: 'atomic',
-      label: <span style={{ fontSize: 12, fontWeight: 700, color: '#6b7280', letterSpacing: 0.5 }}>基础任务</span>,
-      children: (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {atomicCards.map((c) => (
-            <DraggableCard key={c.label} {...c} />
-          ))}
-        </div>
-      ),
-    },
-    {
-      key: 'post',
-      label: <span style={{ fontSize: 12, fontWeight: 700, color: '#6b7280', letterSpacing: 0.5 }}>Post 处理</span>,
-      children: (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {postCards.map((c) => (
-            <DraggableCard key={c.label} {...c} />
-          ))}
-        </div>
-      ),
-    },
+  const categories: NodeCategory[] = [
+    { key: 'flow', label: '流程控制', cards: flowCards },
+    { key: 'container', label: '容器', cards: containerCards },
+    { key: 'atomic', label: '基础任务', cards: atomicCards },
+    { key: 'post', label: 'Post 处理', cards: postCards },
   ];
 
+  const totalMatched = categories.reduce((sum, category) => sum + category.cards.length, 0);
+
   return (
-    <div style={{ width: 280, height: '100%', display: 'flex', flexDirection: 'column', borderLeft: '1px solid #f0f0f0', background: '#fafafa' }}>
-      {/* 标题栏 */}
-      <div
-        style={{
-          padding: '10px 12px',
-          borderBottom: '1px solid #f0f0f0',
-          background: '#ffffff',
-        }}
-      >
-        <span style={{ fontSize: 13, fontWeight: 600, color: '#374151' }}>节点面板</span>
+    <aside
+      aria-label="节点面板"
+      className="flex h-full w-[236px] shrink-0 flex-col border-l border-border/70 bg-card/80 backdrop-blur-xl [&_svg.lucide]:stroke-[1.75]"
+    >
+      {/* v8 (2026-12): 面板标题与搜索对齐官方 Card/InputGroup 语言；
+          v12 (2026-12-18): 标题 15/600、说明 12.5 muted，与 Apple/Linear inspector 层级一致 */}
+      <div className="border-b border-border/60 px-5 pb-4 pt-5">
+        <h2 className="text-[15px] font-semibold leading-5 tracking-[-0.015em] text-foreground">节点面板</h2>
+        <p className="mt-1 text-[12.5px] leading-5 text-muted-foreground">
+          拖拽到画布或容器内添加
+        </p>
       </div>
 
-      {/* 搜索框 */}
-      <div style={{ padding: '8px 12px' }}>
-        <Input
-          size="small"
-          prefix={<SearchOutlined style={{ color: '#94a3b8' }} />}
-          placeholder="搜索节点..."
+      <div className="px-4 py-3">
+        <SearchField
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          allowClear
-          style={{ borderRadius: 6 }}
+          onValueChange={setSearch}
+          placeholder="搜索节点..."
+          aria-label="搜索节点"
+          clearLabel="清空搜索"
+          className="w-full"
         />
       </div>
 
-      {/* 分类折叠列表 */}
-      <div style={{ flex: 1, overflow: 'auto', padding: '0 8px 8px' }}>
-        <Collapse
-          defaultActiveKey={['flow', 'container', 'atomic', 'post']}
-          items={collapseItems}
-          size="small"
-          style={{ background: 'transparent', border: 'none' }}
-          expandIconPosition="end"
-        />
+      {/* 分组列表：分类行 30px、节点行 32px */}
+      <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2">
+        {search && totalMatched === 0 && (
+          <div
+            role="status"
+            className="mx-2 mb-2 rounded-xl bg-muted/50 px-3 py-2.5 text-xs leading-5 text-muted-foreground"
+          >
+            没有匹配「{search}」的节点，试试 CMD、SubPipeline 或 失败后。
+          </div>
+        )}
+        <Accordion
+          type="multiple"
+          defaultValue={['flow', 'container', 'atomic', 'post']}
+          className="w-full"
+        >
+          {categories.map((category) => (
+            <AccordionItem key={category.key} value={category.key} className="border-b-0">
+              <AccordionTrigger className="px-2 py-1.5 text-[12px] font-medium text-muted-foreground hover:text-foreground hover:no-underline">
+                <span>{category.label}</span>
+              </AccordionTrigger>
+              <AccordionContent className="pb-0.5">
+                <div className="flex flex-col">
+                  {category.cards.map((c) => (
+                    <DraggableCard key={`${category.key}-${c.label}`} {...c} />
+                  ))}
+                </div>
+              </AccordionContent>
+            </AccordionItem>
+          ))}
+        </Accordion>
       </div>
-    </div>
+    </aside>
   );
 }

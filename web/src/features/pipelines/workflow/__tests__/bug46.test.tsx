@@ -15,14 +15,15 @@
  */
 
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
+import { renderWithProviders } from '@/test/render';
 import userEvent from '@testing-library/user-event';
 import WorkflowEditor from '../WorkflowEditor';
 
 describe('Bug #46 — 自动布局后子节点 position 应为相对父容器的偏移', () => {
   it('布局后子节点（有 parentId）的相对 position 必须落在父容器范围内', async () => {
     const onGraphChange = vi.fn();
-    const { unmount } = render(
+    const { unmount } = renderWithProviders(
       <WorkflowEditor
         pipeline={{
           name: 'bug46',

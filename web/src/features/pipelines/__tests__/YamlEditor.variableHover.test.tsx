@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { render } from '@testing-library/react'
+import { renderWithProviders } from '@/test/render'
 import YamlEditor from '../YamlEditor'
 import { buildVariableIndex, buildVariableTooltipDom, resolveVariableInfo } from '@/utils/yamlVariables'
 
@@ -40,12 +40,14 @@ pipelines:
 
 describe('YamlEditor 变量悬浮渲染', () => {
   it('传入 variableHover 时编辑器正常渲染', () => {
-    const { container } = render(
+    // v8 (2026-12): 统一走 renderWithProviders（全局上下文由基础层提供）
+    const { container } = renderWithProviders(
       <YamlEditor
         value="name: t"
         onChange={() => {}}
         variableHover={{ index: buildVariableIndex('name: t\n') }}
       />,
+      { withToaster: false },
     )
     expect(container.querySelector('.cm-editor')).toBeTruthy()
   })

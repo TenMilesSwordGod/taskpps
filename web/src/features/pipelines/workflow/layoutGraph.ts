@@ -1,5 +1,6 @@
 import dagre from 'dagre';
 import type { Node, Edge } from '@xyflow/react';
+import { WORKFLOW_LAYOUT, WORKFLOW_NODE_SIZES } from './nodeMetrics';
 
 /**
  * 容器感知的分层布局（Phase 1）
@@ -17,26 +18,30 @@ import type { Node, Edge } from '@xyflow/react';
  * 这样每层都是平面图，dagre 的能力被正确使用，且不再需要后处理补丁。
  */
 
-/** 节点未测量时按类型回退的默认尺寸（与节点组件 minWidth/minHeight 对齐） */
+/**
+ * 节点未测量时按类型回退的默认尺寸（与节点组件 minWidth/minHeight 对齐）
+ * v9 (2026-12): 统一引用 nodeMetrics，避免 yamlToNodes 与布局估算漂移；
+ * 宽度 180→320、高度 56→60/82（含 when），配合压缩后的间距让首屏 fitView 保持可读。
+ */
 const DEFAULT_SIZES: Record<string, { width: number; height: number }> = {
-  editorTask: { width: 180, height: 56 },
-  editorPostChild: { width: 180, height: 56 },
-  editorStartEnd: { width: 64, height: 28 },
-  editorPostParent: { width: 220, height: 100 },
-  editorSubPipeline: { width: 220, height: 120 },
-  editorPipeline: { width: 400, height: 200 },
+  editorTask: WORKFLOW_NODE_SIZES.task,
+  editorPostChild: WORKFLOW_NODE_SIZES.postChild,
+  editorStartEnd: WORKFLOW_NODE_SIZES.startEnd,
+  editorPostParent: WORKFLOW_NODE_SIZES.postParent,
+  editorSubPipeline: WORKFLOW_NODE_SIZES.subPipeline,
+  editorPipeline: WORKFLOW_NODE_SIZES.pipeline,
 };
-const FALLBACK_SIZE = { width: 180, height: 56 };
+const FALLBACK_SIZE = WORKFLOW_NODE_SIZES.task;
 
 /** 容器内边距：四周留白，子节点不贴边 */
-const PADDING = 24;
-/** 容器标题栏预留高度：标题绝对定位 top:8 + 行高，避免子节点压住标题 */
-const HEADER = 32;
+const PADDING = WORKFLOW_LAYOUT.padding;
+/** 容器标题栏预留高度（v9 2026-12: 32→34，与节点组件 h-[34px] 对齐），避免子节点压住标题 */
+const HEADER = WORKFLOW_LAYOUT.headerHeight;
 /** dagre 同层间距与层间距 */
-const NODESEP = 40;
-const RANKSEP = 60;
+const NODESEP = WORKFLOW_LAYOUT.nodeSep;
+const RANKSEP = WORKFLOW_LAYOUT.rankSep;
 /** 无连线节点纵向堆叠间距 */
-const ISOLATED_GAP = 16;
+const ISOLATED_GAP = WORKFLOW_LAYOUT.isolatedGap;
 
 interface Size {
   width: number;
@@ -209,8 +214,9 @@ export function layoutGraph<N extends Node>(nodes: N[], edges: Edge[]): N[] {
     //    PAR 执行策略的任务看起来像串行链，语义误导（截图验证）。
     const isPostContainer =
       containerId !== null && nodeById.get(containerId)?.type === 'editorPostParent';
-    let stackX = PADDING;
-    let stackY = baseY;
+    // v9 (2026-12): 显式标注 number —— 间距常量来自 as const 字面量，累加后会触发字面量类型错误
+    let stackX: number = PADDING;
+    let stackY: number = baseY;
     if (involved.length > 0) {
       let maxBottom = -Infinity;
       let minLeft = Infinity;

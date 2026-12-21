@@ -1,14 +1,25 @@
 import { memo, useState, useCallback } from 'react';
-import { Tooltip, Popconfirm, Tag, Popover } from 'antd';
+import { toast } from 'sonner';
 import type { AgentWithConfig, PendingCommandItem } from '@/types';
 import {
-  Cpu, Globe, Hash, Activity, Wifi, WifiOff, Plug, Unplug, HelpCircle,
-  CloudUpload, Loader2, Info, ExternalLink, Clock, Timer, Terminal, RefreshCw,
-  Pencil, Trash2, SquareTerminal,
+  Server, CloudUpload, Loader2, ExternalLink, Clock, Timer, RefreshCw,
+  Pencil, Trash2, MoreHorizontal, Info, Settings2,
 } from 'lucide-react';
 import { useDeployAgent, useUpdateDeployAgent, usePendingCommands, useAgentStatus } from '@/api/agents';
+import type { AgentDeployResult } from '@/api/agents';
 import { useNavigate } from 'react-router-dom';
-import { RelativeTime } from '@/components/RelativeTime';
+import { Button } from '@/components/ui/button';
+import { ConfirmDialog } from '@/components/app/confirm-dialog';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@/components/ui/popover';
+import { cn } from '@/lib/utils';
 
 interface ServerCardProps {
   agent: AgentWithConfig;
@@ -18,18 +29,10 @@ interface ServerCardProps {
   onShowRepl?: (agent: AgentWithConfig) => void;
   /** 查看/编辑客户端设置（shell、env、超时、默认工作目录） */
   onShowExecEnv?: (agent: AgentWithConfig) => void;
-  /** 仅管理员可见编辑/删除入口（权限判断在页面层，卡片保持展示型） */
+  /** 仅管理员可见编辑/删除入口（权限判断在页面层，行组件保持展示型） */
   isAdmin?: boolean;
   onEdit?: (agent: AgentWithConfig) => void;
   onDelete?: (agent: AgentWithConfig) => void;
-}
-
-function getOsIcon(system: string): string {
-  const s = (system || '').toLowerCase();
-  if (s.includes('linux')) return '/static/servers/linux.svg';
-  if (s.includes('darwin') || s.includes('macos') || s.includes('mac os') || s.includes('apple')) return '/static/servers/apple.svg';
-  if (s.includes('windows')) return '/static/servers/windows.svg';
-  return '/static/servers/server.svg';
 }
 
 function getSystemLabel(system: string): string {
@@ -76,25 +79,31 @@ function fallbackArch(): string {
   return '';
 }
 
-function NetStatusIcon({ netStatus }: { netStatus: 'unknown' | 'reachable' | 'unreachable' }) {
-  if (netStatus === 'reachable') {
-    return (
-      <Tooltip title="网络可达">
-        <Plug size={14} color="#10b981" />
-      </Tooltip>
+/** 从接口错误中提取可展示原因（axios error 优先取后端 detail），供 toast 使用 */
+function describeApiError(err: unknown): string {
+  const e = err as { response?: { data?: { detail?: string } }; message?: string } | null;
+  return e?.response?.data?.detail ?? e?.message ?? '未知错误';
+}
+
+/**
+ * 部署/更新部署结果提示（2026-12 迁移新增）
+ *
+ * 为什么这么写：API 层已移除 AntD message 依赖，只返回结构化结果/抛出错误；
+ * 提示文案在这里集中处理，保持与迁移前完全一致的语义（成功/未完成/失败）。
+ */
+function notifyDeployResult(agentId: string, updating: boolean, result: AgentDeployResult) {
+  if (result?.success) {
+    toast.success(updating ? `Agent ${agentId} 更新部署成功` : `Agent ${agentId} 部署成功`);
+  } else {
+    toast.warning(
+      `Agent ${agentId} ${updating ? '更新部署' : '部署'}未完成：${result?.message ?? '请检查 agent 端日志'}`,
     );
   }
-  if (netStatus === 'unreachable') {
-    return (
-      <Tooltip title="网络不可达">
-        <Unplug size={14} color="#ef4444" />
-      </Tooltip>
-    );
-  }
-  return (
-    <Tooltip title="网络状态未知">
-      <HelpCircle size={14} color="#8C8C8C" />
-    </Tooltip>
+}
+
+function notifyDeployError(agentId: string, updating: boolean, err: unknown) {
+  toast.error(
+    `Agent ${agentId} ${updating ? '更新部署' : '部署'}失败：${describeApiError(err)}`,
   );
 }
 
@@ -147,71 +156,50 @@ function CommandRow({
 }) {
   const isRunning = status === 'running';
   return (
-    <div
-      key={cmd.command_id}
-      style={{ padding: '6px 12px', borderBottom: '1px solid #E0E0E0', fontSize: 12 }}
-    >
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 2 }}>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+    <div className="border-b border-border/60 px-3 py-2 text-xs last:border-b-0">
+      <div className="mb-1 flex items-center justify-between gap-2">
+        <span className="inline-flex min-w-0 items-center gap-1.5">
+          {/* 顺序徽标与任务名保持相邻兄弟关系：队列序号是执行先后顺序的唯一提示 */}
           <span
-            style={{
-              width: 18,
-              height: 18,
-              borderRadius: 4,
-              background: isRunning ? 'rgba(126, 173, 255, 0.1)' : '#E0E0E0',
-              color: isRunning ? '#1F1F1F' : '#8C8C8C',
-              fontSize: 10,
-              fontWeight: 600,
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
             title="执行顺序"
+            className={cn(
+              'inline-flex size-4 shrink-0 items-center justify-center rounded text-[10px] font-semibold tabular-nums',
+              isRunning ? 'text-foreground' : 'text-muted-foreground',
+            )}
           >
             {index + 1}
           </span>
-          <span style={{ fontWeight: 600, color: '#262626' }}>
-            {cmd.task_name || <span style={{ color: '#8C8C8C' }}>未知任务</span>}
+          <span className="truncate font-medium text-foreground">
+            {cmd.task_name || <span className="text-muted-foreground">未知任务</span>}
           </span>
         </span>
         <span
-          style={{
-            color: isRunning ? '#1F1F1F' : '#8C8C8C',
-            fontSize: 11,
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 2,
-          }}
+          className={cn(
+            'inline-flex shrink-0 items-center gap-1 text-[11px] tabular-nums',
+            isRunning ? 'text-foreground' : 'text-muted-foreground',
+          )}
         >
-          {isRunning ? <Loader2 size={10} className="animate-spin" /> : <Clock size={10} />}
+          {isRunning ? (
+            <Loader2 className="size-2.5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+          ) : (
+            <Clock className="size-2.5" aria-hidden="true" />
+          )}
           {formatDuration(cmd.duration_s)}
         </span>
       </div>
-      <div
-        style={{
-          fontFamily: 'monospace',
-          fontSize: 11,
-          color: '#262626',
-          whiteSpace: 'nowrap',
-          overflow: 'hidden',
-          textOverflow: 'ellipsis',
-        }}
-        title={cmd.command}
-      >
+      <div className="truncate font-mono text-[11px] text-foreground" title={cmd.command}>
         {cmd.command || '—'}
       </div>
       {cmd.run_id && (
-        <div style={{ marginTop: 3 }}>
-          <span
-            role="button"
-            tabIndex={0}
+        <div className="mt-1">
+          <button
+            type="button"
             onClick={() => onRunClick(cmd.run_id)}
-            onKeyDown={(e) => { if (e.key === 'Enter') onRunClick(cmd.run_id); }}
-            style={{ fontSize: 11, color: '#1F1F1F', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 3 }}
+            className="inline-flex items-center gap-1 rounded-sm text-[11px] text-link hover:underline focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/30"
           >
-            <ExternalLink size={10} />
+            <ExternalLink className="size-2.5" aria-hidden="true" />
             {cmd.run_id.slice(0, 8)}
-          </span>
+          </button>
         </div>
       )}
     </div>
@@ -220,24 +208,20 @@ function CommandRow({
 
 function PendingCommandsContent({ commands, onRunClick }: { commands?: PendingCommandItem[]; onRunClick: (runId: string) => void }) {
   if (!commands?.length) {
-    return <div style={{ padding: '8px 12px', color: '#8C8C8C', fontSize: 12 }}>暂无运行中或等待中命令</div>;
+    return <div className="px-3 py-2.5 text-xs text-muted-foreground">暂无运行中或等待中命令</div>;
   }
   const running = commands.filter((c) => c.status === 'running');
   const queued = commands.filter((c) => c.status === 'queued');
   return (
     <div>
       {running.length > 0 && (
-        <div style={{ padding: '4px 12px', fontSize: 11, color: '#1F1F1F', fontWeight: 600, background: '#F5F5F5' }}>
-          运行中 ({running.length})
-        </div>
+        <div className="px-3 pt-2.5 pb-1 text-[11px] font-medium text-muted-foreground">{`运行中 (${running.length})`}</div>
       )}
       {running.map((cmd, index) => (
         <CommandRow key={cmd.command_id} cmd={cmd} index={index} status="running" onRunClick={onRunClick} />
       ))}
       {queued.length > 0 && (
-        <div style={{ padding: '4px 12px', fontSize: 11, color: '#8C8C8C', fontWeight: 600, background: '#F5F5F5' }}>
-          等待中 ({queued.length})
-        </div>
+        <div className="px-3 pt-2.5 pb-1 text-[11px] font-medium text-muted-foreground">{`等待中 (${queued.length})`}</div>
       )}
       {queued.map((cmd, index) => (
         <CommandRow key={cmd.command_id} cmd={cmd} index={index} status="queued" onRunClick={onRunClick} />
@@ -260,37 +244,30 @@ function LastExecTime({ timestamp }: { timestamp: number }) {
 
   if (!timestamp) {
     return (
-      <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: '#8C8C8C', marginBottom: 6 }}>
-        <Timer size={12} style={{ flexShrink: 0 }} />
+      <span className="inline-flex items-center gap-1.5 text-[12px] leading-5 text-muted-foreground">
+        <Timer className="size-3 shrink-0" aria-hidden="true" />
         <span>暂无执行记录</span>
-      </div>
+      </span>
     );
   }
 
   const displayText = showRelative ? formatRelativeTime(timestamp) : formatDateTime(timestamp);
 
   return (
-    <div
-      role="button"
-      tabIndex={0}
+    // v11 (2026-12-17): 用真实 button 承载时间切换（Web Interface Guidelines：动作使用原生 button），
+    // 保留键盘 Enter/Space、title 提示与相对/绝对时间切换行为
+    // v10 (2026-12-18): 视觉降为安静 12px 文本按钮，hover 才提亮；行内不再需要翻转动画噪声，保留 150ms 切换以兼容测试与防闪烁
+    <button
+      type="button"
       onClick={handleToggle}
-      onKeyDown={(e) => { if (e.key === 'Enter') handleToggle(); }}
+      aria-label={`最近执行时间 ${displayText}，点击切换相对/绝对时间`}
       title="点击切换相对/绝对时间"
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: 5,
-        fontSize: 11,
-        color: '#262626',
-        cursor: 'pointer',
-        marginBottom: 6,
-        userSelect: 'none',
-      }}
+      className="flex w-fit cursor-pointer items-center gap-1.5 rounded-md text-[12px] leading-5 text-muted-foreground outline-none select-none transition-colors hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/30"
     >
-      <Timer size={12} style={{ flexShrink: 0, color: '#8C8C8C' }} />
+      <Timer className="size-3 shrink-0" aria-hidden="true" />
       <span
+        className="inline-block tabular-nums"
         style={{
-          display: 'inline-block',
           transform: flipping ? 'rotateX(90deg)' : 'rotateX(0deg)',
           opacity: flipping ? 0 : 1,
           transition: 'transform 0.15s ease-in-out, opacity 0.15s ease-in-out',
@@ -299,98 +276,25 @@ function LastExecTime({ timestamp }: { timestamp: number }) {
       >
         {displayText}
       </span>
-    </div>
+    </button>
   );
 }
 
-/** 操作按钮：统一的图标按钮样式 */
-function IconBtn({
-  icon, title, onClick, disabled, accent, spinIcon,
-}: {
-  icon: React.ReactNode;
-  title: string;
-  onClick?: (e: React.MouseEvent) => void;
-  disabled?: boolean;
-  accent?: boolean;
-  spinIcon?: boolean;
-}) {
-  return (
-    <Tooltip title={title}>
-      <span
-        role="button"
-        aria-label={title}
-        tabIndex={disabled ? -1 : 0}
-        onClick={(e) => { e.stopPropagation(); if (disabled) return; onClick?.(e); }}
-        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.stopPropagation(); if (!disabled) onClick?.(e as unknown as React.MouseEvent); } }}
-        style={{
-          display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-          width: 28, height: 28, borderRadius: 6, cursor: disabled ? 'not-allowed' : 'pointer',
-          color: disabled ? '#E0E0E0' : accent ? '#1F1F1F' : '#8C8C8C',
-          transition: 'background 0.15s, color 0.15s',
-          opacity: disabled ? 0.6 : 1,
-        }}
-        onMouseEnter={(e) => { if (!disabled) { e.currentTarget.style.background = accent ? 'rgba(126, 173, 255, 0.1)' : '#F5F5F5'; e.currentTarget.style.color = accent ? '#1F1F1F' : '#262626'; } }}
-        onMouseLeave={(e) => { e.currentTarget.style.background = ''; e.currentTarget.style.color = disabled ? '#E0E0E0' : accent ? '#1F1F1F' : '#8C8C8C'; }}
-      >
-        {spinIcon ? <span className="animate-spin" style={{ display: 'inline-flex' }}>{icon}</span> : icon}
-      </span>
-    </Tooltip>
-  );
-}
-
-/** 状态点：three 态
- *  - 'syncing'：正在获取该服务器实时信息（呼吸灯，琥珀色）
- *  - 'online' ：已连接（呼吸灯，绿色）
- *  - 'offline'：未连接（静态灰）
+/**
+ * 服务器行（v10 2026-12-18，Apple × Linear/Vercel 资源列表重做）
+ *
+ * 演进：
+ * - v2/v8/v9（2026-12）是 3 列浓密卡片：彩色图标瓦片、2 列 dl、执行环境子卡、底栏状态行与一排按钮。
+ * - v10 为什么改成安静的行：用户指出 v9 仍“非常 AI”，要求参考 Apple / Vercel / Linear；
+ *   Apple System Settings / Linear resource list 用单个圆角列表容器 + 安静的行列，不把每条记录再包成卡片。
+ *   行内只保留：状态点 + 单色 Server 图标 + 名称/身份、地址/系统、执行环境/队列、最近执行/连接网络、
+ *   右侧可访问图标按钮（主机详情/客户端设置）与一个 Web REPL 胶囊；管理动作继续收进更多菜单。
+ * - 全部业务逻辑（实时状态回退、队列 Popover、部署/更新/删除二次确认、时间切换、权限）保持不变。
  */
-type DotState = 'syncing' | 'online' | 'offline';
-function StatusDot({ state }: { state: DotState }) {
-  const color = state === 'online' ? '#10b981' : state === 'syncing' ? '#F59E0B' : '#C9CBD3';
-  const glow = state === 'online'
-    ? '0 0 6px rgba(16, 185, 129, 0.45)'
-    : state === 'syncing'
-      ? '0 0 6px rgba(245, 158, 11, 0.5)'
-      : 'none';
-  const shouldPulse = state !== 'offline';
-  return (
-    <span style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 8, height: 8 }}>
-      {shouldPulse && (
-        <span
-          style={{
-            position: 'absolute', width: 8, height: 8, borderRadius: '50%',
-            background: color, opacity: 0.35,
-            animation: 'serverDotPulse 1.8s ease-out infinite',
-          }}
-        />
-      )}
-      <span
-        style={{
-          width: 8, height: 8, borderRadius: '50%',
-          background: color,
-          boxShadow: glow,
-          position: 'relative', zIndex: 1,
-          // 绿↔灰切换时柔和过渡，避免硬切造成闪烁
-          transition: 'background-color 0.45s ease, box-shadow 0.45s ease',
-        }}
-      />
-      <style>{`
-        @keyframes serverDotPulse {
-          0% { transform: scale(1); opacity: 0.35; }
-          70% { transform: scale(2.2); opacity: 0; }
-          100% { transform: scale(2.2); opacity: 0; }
-        }
-        @media (prefers-reduced-motion: reduce) {
-          @keyframes serverDotPulse { 0%,100% { opacity: 0; } }
-        }
-      `}</style>
-    </span>
-  );
-}
-
 function ServerCard({
   agent, detectedSystem, detectedArch, onShowDetail, onShowRepl, onShowExecEnv, isAdmin, onEdit, onDelete,
 }: ServerCardProps) {
-  // 每卡独立拉取实时状态：谁先回来谁先点亮，不再等整批都好才一起显示
+  // 每行独立拉取实时状态：谁先回来谁先点亮，不再等整批都好才一起显示
   const liveQuery = useAgentStatus(agent.agent_id);
   const live = liveQuery.data;
   // 仅在"尚无任何实时数据"时显示获取中（呼吸灯变黄）；稳态后台刷新时保持当前
@@ -404,7 +308,9 @@ function ServerCard({
   const isUpdating = updateDeploy.isPending && updateDeploy.variables === agent.agent_id;
   const isSshAgent = (agent.type || '').startsWith('ssh-');
   const [popoverOpen, setPopoverOpen] = useState(false);
-  // 实时字段优先用每卡拉取的结果，未回来前回退到列表快照（老数据）
+  // 确认弹窗状态：删除 / 部署 / 更新部署共用一个受控 ConfirmDialog，避免 Popconfirm 与 Tooltip 嵌套
+  const [confirmAction, setConfirmAction] = useState<'delete' | 'deploy' | 'update' | null>(null);
+  // 实时字段优先用每行拉取的结果，未回来前回退到列表快照（老数据）
   const online = hasLive ? live!.connected : agent.connected;
   const hasQueue = (hasLive ? live!.running_commands : agent.running_commands) > 0
     || (hasLive ? live!.queued_commands : agent.queued_commands) > 0;
@@ -416,7 +322,6 @@ function ServerCard({
   const effectiveArch = detectedArch
     || (hasLive && live!.arch) || agent.arch
     || fallbackArch();
-  const osIcon = getOsIcon(effectiveSystem);
   const systemLabel = effectiveSystem ? getSystemLabel(effectiveSystem) : '—';
   const archLabel = effectiveArch ? getArchLabel(effectiveArch) : '—';
   const typeLabel = getTypeLabel(agent.type);
@@ -434,296 +339,360 @@ function ServerCard({
   const agentQueueTimeout = agent.queue_timeout ?? null;
   const connectedAt = hasLive && live!.connected_at ? live!.connected_at : agent.connected_at;
   const deployDisabled = !online && agent.net_status === 'unreachable';
-  // 最近更新时间：每卡状态拉取完成时刻（dataUpdatedAt 为 ms）
-  const lastUpdatedAt = liveQuery.dataUpdatedAt || undefined;
+  const runningCount = hasLive ? live!.running_commands : agent.running_commands;
+  const queuedCount = hasLive ? live!.queued_commands : agent.queued_commands;
+  // v8 (2026-12): 编辑/删除/部署/更新部署属于低频管理动作，收进官方 DropdownMenu，
+  // 行内只保留高频只读入口与 Web REPL；无任何可用动作时不渲染空菜单触发器。
+  const canUpdateDeploy = online && isSshAgent;
+  const canDeploy = !online;
+  const hasActions = isAdmin || canUpdateDeploy || canDeploy;
+
+  // v10：状态文字/连接文字与颜色分离，保证仅靠状态点颜色不能传达信息（读屏和色弱用户都能读到文字）
+  const statusText = syncing ? '获取中…' : online ? '在线' : '离线';
+  const connectionText = syncing ? '同步状态中…' : online ? `连接 ${formatTs(connectedAt)}` : '未连接';
+  const networkText = agent.net_status === 'reachable' ? '网络可达' : '网络不可达';
+  const networkUnreachable = agent.net_status === 'unreachable';
+
+  const handleDeployConfirm = () => {
+    const agentId = agent.agent_id;
+    deploy.mutate(agentId, {
+      onSuccess: (data) => notifyDeployResult(agentId, false, data),
+      onError: (err) => notifyDeployError(agentId, false, err),
+    });
+  };
+
+  const handleUpdateConfirm = () => {
+    const agentId = agent.agent_id;
+    updateDeploy.mutate(agentId, {
+      onSuccess: (data) => notifyDeployResult(agentId, true, data),
+      onError: (err) => notifyDeployError(agentId, true, err),
+    });
+  };
 
   return (
-    <div
-      style={{
-        background: '#FFFFFF',
-        border: '1px solid #E0E0E0',
-        borderRadius: 8,
-        padding: '14px 16px 12px',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 10,
-        position: 'relative',
-        overflow: 'hidden',
-        transition: 'box-shadow 0.22s cubic-bezier(0.76, 0, 0.24, 1), transform 0.22s cubic-bezier(0.76, 0, 0.24, 1), border-color 0.22s cubic-bezier(0.76, 0, 0.24, 1)',
-      }}
-      onMouseEnter={(e) => {
-        e.currentTarget.style.boxShadow = 'rgba(17, 26, 74, 0.1) 0px 1px 3px 0px';
-        e.currentTarget.style.transform = 'translateY(-1px)';
-        e.currentTarget.style.borderColor = online ? 'rgba(16, 185, 129, 0.4)' : '#C9CBD3';
-      }}
-      onMouseLeave={(e) => {
-        e.currentTarget.style.boxShadow = '';
-        e.currentTarget.style.transform = 'translateY(0)';
-        e.currentTarget.style.borderColor = '#E0E0E0';
-      }}
+    <li
+      className={cn(
+        // v10：行高 72–76px（label 16 + 主值 20 + 次行 16 + 上下 20），桌面 5 列；<md 堆叠不裁切
+        'group/server flex flex-col gap-3 px-5 py-4 transition-colors hover:bg-accent/40',
+        'md:grid md:min-h-[72px] md:grid-cols-[minmax(0,1.35fr)_minmax(0,0.82fr)_minmax(0,1.42fr)_minmax(0,0.9fr)_auto] md:items-center md:gap-x-4 md:gap-y-0 md:py-2.5',
+      )}
     >
-      {/* 顶部：图标 + 名称 + 状态指示 */}
-      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
-        <div
-          style={{
-            width: 40,
-            height: 40,
-            borderRadius: 8,
-            background: '#F5F5F5',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            flexShrink: 0,
-            opacity: online ? 1 : 0.55,
-            transition: 'opacity 0.22s',
-          }}
-        >
-          <img src={osIcon} alt="" style={{ width: 24, height: 24, objectFit: 'contain' }} />
-        </div>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+      {/* 1) 身份：状态点 + 单色 Server 图标 + 名称/在线文字 + mono 身份；无彩色图标瓦片 */}
+      <div className="flex min-w-0 items-center gap-2.5">
+        <span
+          aria-hidden="true"
+          className={cn(
+            'size-[7px] shrink-0 rounded-full',
+            syncing
+              ? 'animate-pulse bg-warning motion-reduce:animate-none'
+              : online
+                ? 'bg-success'
+                : 'bg-muted-foreground/35',
+          )}
+        />
+        <Server className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+        <div className="flex min-w-0 flex-col">
+          <div className="flex min-w-0 items-center gap-2">
             <span
-              style={{
-                fontSize: 14,
-                fontWeight: 600,
-                color: online ? '#262626' : '#8C8C8C',
-                whiteSpace: 'nowrap',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-              }}
+              className="truncate text-[14px] leading-5 font-medium tracking-[-0.01em] text-foreground"
               title={displayName}
             >
               {displayName}
             </span>
-            <Tag
-              color={online ? 'green' : 'default'}
-              style={{ margin: 0, fontSize: 10, lineHeight: '16px', padding: '0 5px', borderRadius: 3, border: 'none' }}
-            >
-              {online ? '在线' : '离线'}
-            </Tag>
+            <span className="shrink-0 text-[12px] leading-5 text-muted-foreground">{statusText}</span>
           </div>
-          <div style={{ fontSize: 11, color: '#8C8C8C', marginTop: 3, display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
-            <span title={agent.source_file || agent.agent_id}>{agent.agent_id}</span>
-            <span style={{ color: '#E0E0E0' }}>·</span>
-            <span>{typeLabel}</span>
-
-          </div>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexShrink: 0, paddingTop: 4 }}>
-          <StatusDot state={syncing ? 'syncing' : online ? 'online' : 'offline'} />
-          <Tooltip title={syncing ? '正在获取实时状态…' : online ? 'Agent 已连接' : 'Agent 未连接'}>
-            {syncing ? <Loader2 size={14} className="animate-spin" color="#F59E0B" />
-              : online ? <Wifi size={14} color="#10b981" /> : <WifiOff size={14} color="#C9CBD3" />}
-          </Tooltip>
-          <NetStatusIcon netStatus={agent.net_status} />
+          <span
+            className="truncate font-mono text-[12px] leading-5 text-muted-foreground"
+            title={agent.source_file || agent.agent_id}
+          >
+            {`${agent.agent_id} · ${typeLabel}`}
+          </span>
         </div>
       </div>
 
-      {/* 信息区：标签 + 值，规整两行 */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', rowGap: 7, columnGap: 12 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-          <Globe size={11} style={{ flexShrink: 0, color: '#8C8C8C' }} />
-          <span style={{ fontFamily: 'JetBrains Mono, monospace', fontSize: 12, color: '#262626', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-            {displayIp}
-          </span>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <Hash size={11} style={{ flexShrink: 0, color: '#8C8C8C' }} />
-          <span style={{ fontFamily: 'JetBrains Mono, monospace', fontSize: 12, color: '#262626' }}>{versionDisplay}</span>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, gridColumn: '1 / -1' }}>
-          <Cpu size={11} style={{ flexShrink: 0, color: '#8C8C8C' }} />
-          <span style={{ fontSize: 12, color: '#262626' }}>{osArchText}</span>
-        </div>
-        {/* v2 (2026-09): 执行环境（shell + env 数量），点击右侧图标按钮可查看/编辑 */}
-        {/* v2 (2026-12): 整行可点击（明确"可编辑"而不只是展示），并展示已配置的排队超时 */}
+      {/* 2) 地址：IP mono + 系统/架构/版本安静次行（完整长值 title 可查） */}
+      <div className="flex min-w-0 flex-col">
+        <span className="text-[12px] leading-4 text-muted-foreground">地址</span>
+        <span
+          className="truncate font-mono text-[12.5px] leading-5 font-medium tabular-nums text-foreground"
+          title={displayIp}
+        >
+          {displayIp}
+        </span>
+        <span
+          className="truncate text-[12px] leading-4 text-muted-foreground"
+          title={[osArchText, versionDisplay].filter((v) => v && v !== '—').join(' · ') || undefined}
+        >
+          {osArchText}{versionDisplay !== '—' ? ` · ${versionDisplay}` : ''}
+        </span>
+      </div>
+
+      {/* 3) 执行环境：安静文本按钮进入客户端设置（保留 shell/ENV/排队文案），
+          下方队列按钮触发 Popover，保留任务执行顺序与 run 跳转；无子卡/背景块 */}
+      <div className="flex min-w-0 flex-col">
+        <span className="text-[12px] leading-4 text-muted-foreground">执行环境</span>
         <button
           type="button"
           aria-label="编辑客户端设置"
           title="编辑客户端设置"
           disabled={!onShowExecEnv}
           onClick={() => onShowExecEnv?.(agent)}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 6,
-            gridColumn: '1 / -1',
-            minWidth: 0,
-            padding: 0,
-            border: 'none',
-            background: 'transparent',
-            textAlign: 'left',
-            font: 'inherit',
-            cursor: onShowExecEnv ? 'pointer' : 'default',
-          }}
+          className={cn(
+            '-mx-1 flex min-w-0 items-center gap-1.5 rounded-md px-1 py-0 text-left outline-none transition-colors hover:bg-accent/60 focus-visible:ring-[3px] focus-visible:ring-ring/30',
+            onShowExecEnv ? 'cursor-pointer' : 'cursor-default',
+          )}
         >
-          <SquareTerminal size={11} style={{ flexShrink: 0, color: '#8C8C8C' }} />
-          {agentShell ? (
-            <span style={{ fontFamily: 'JetBrains Mono, monospace', fontSize: 12, color: '#262626', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-              {agentShell}
+          <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 font-mono text-[12px] leading-5">
+            {agentShell ? (
+              <span className="truncate font-medium text-foreground">{agentShell}</span>
+            ) : (
+              <span className="text-muted-foreground">默认 shell</span>
+            )}
+            <span aria-hidden="true" className="text-muted-foreground/35">·</span>
+            <span className={agentEnvCount > 0 ? 'text-muted-foreground' : 'text-muted-foreground'}>
+              {`ENV ${agentEnvCount}`}
             </span>
-          ) : (
-            <span style={{ fontSize: 12, color: '#8C8C8C' }}>默认 shell</span>
-          )}
-          <span style={{ color: '#E0E0E0' }}>·</span>
-          <span style={{ fontSize: 12, color: agentEnvCount > 0 ? '#262626' : '#8C8C8C' }}>
-            ENV {agentEnvCount}
+            {agentQueueTimeout !== null && (
+              <>
+                <span aria-hidden="true" className="text-muted-foreground/35">·</span>
+                <span
+                  className="whitespace-nowrap text-muted-foreground"
+                  title={agent.queue_timeout_overridden ? '客户端覆盖值' : '全局默认值'}
+                >
+                  {`排队 ${formatDuration(agentQueueTimeout)}`}
+                </span>
+              </>
+            )}
           </span>
-          {agentQueueTimeout !== null && (
-            <>
-              <span style={{ color: '#E0E0E0' }}>·</span>
-              <span
-                style={{ fontSize: 12, color: '#262626', whiteSpace: 'nowrap' }}
-                title={agent.queue_timeout_overridden ? '客户端覆盖值' : '全局默认值'}
-              >
-                排队 {formatDuration(agentQueueTimeout)}
-              </span>
-            </>
-          )}
-          <Pencil size={11} style={{ marginLeft: 'auto', flexShrink: 0, color: '#C9CBD3' }} />
         </button>
-      </div>
-
-      {/* 上次执行时间 */}
-      <LastExecTime timestamp={agent.last_execution_time} />
-
-      {/* 底部分隔线 + 队列/操作 */}
-      <div style={{ borderTop: '1px solid #F0F1F3', paddingTop: 9, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, flex: 1 }}>
-          <Popover
-            open={popoverOpen}
-            onOpenChange={(open) => setPopoverOpen(open && hasQueue)}
-            trigger="click"
-            placement="topLeft"
-            title={
-              <div style={{ padding: '6px 12px', fontSize: 12, fontWeight: 600, color: '#262626', borderBottom: '1px solid #E0E0E0' }}>
-                执行队列（运行中 {agent.running_commands} + 等待中 {agent.queued_commands} / 最大并发 {maxParallel}）
-              </div>
-            }
-            content={<PendingCommandsContent commands={pendingCommands} onRunClick={(runId) => { setPopoverOpen(false); navigate(`/runs/${runId}`); }} />}
-            styles={{ body: { padding: '8px 0', minWidth: 320, maxWidth: 480 } }}
-          >
-            <span
-              role="button"
+        <Popover
+          open={popoverOpen}
+          onOpenChange={(open) => setPopoverOpen(open && hasQueue)}
+        >
+          <PopoverTrigger asChild>
+            <button
+              type="button"
+              disabled={!hasQueue}
               tabIndex={hasQueue ? 0 : -1}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 4,
-                cursor: hasQueue ? 'pointer' : 'default',
-                color: hasQueue ? '#1F1F1F' : '#8C8C8C',
-                fontSize: 11,
-                whiteSpace: 'nowrap',
+              className={cn(
+                '-mx-1 inline-flex min-h-5 w-fit items-center gap-1.5 rounded-md px-1 text-left text-[11px] leading-4 whitespace-nowrap outline-none transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/30',
+                hasQueue ? 'text-foreground/80 hover:text-foreground' : 'cursor-default text-muted-foreground',
+              )}
+            >
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'size-1.5 shrink-0 rounded-full',
+                  hasQueue ? 'bg-success' : 'bg-muted-foreground/35',
+                )}
+              />
+              {`运行中 ${runningCount} / 等待中 ${queuedCount} / 并发 ${maxParallel}`}
+            </button>
+          </PopoverTrigger>
+          <PopoverContent align="start" side="top" className="w-auto min-w-80 max-w-[480px] p-0">
+            <PopoverTitle className="border-b border-border/60 px-3 py-2 text-[12px] font-semibold text-foreground">
+              {`执行队列（运行中 ${agent.running_commands} + 等待中 ${agent.queued_commands} / 最大并发 ${maxParallel}）`}
+            </PopoverTitle>
+            <PendingCommandsContent
+              commands={pendingCommands}
+              onRunClick={(runId) => {
+                setPopoverOpen(false);
+                navigate(`/runs/${runId}`);
               }}
-            >
-              <Activity size={11} />
-              运行中 {hasLive ? live!.running_commands : agent.running_commands} / 等待中 {hasLive ? live!.queued_commands : agent.queued_commands} / 并发 {maxParallel}
-            </span>
-          </Popover>
-          <span style={{ color: '#E0E0E0', fontSize: 11 }}>|</span>
-          <span style={{ fontSize: 11, color: '#8C8C8C', whiteSpace: 'nowrap' }}>
-            {syncing
-              ? '获取中…'
-              : online
-                ? `连接 ${formatTs(connectedAt)}`
-                : '未连接'}
-          </span>
-          {lastUpdatedAt && (
-            <>
-              <span style={{ color: '#E0E0E0', fontSize: 11 }}>|</span>
-              <RelativeTime
-                tsMs={lastUpdatedAt}
-                prefix="更新于"
-                style={{ fontSize: 11, color: '#8C8C8C', whiteSpace: 'nowrap' }}
-              />
-            </>
-          )}
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
-          <IconBtn
-            icon={<SquareTerminal size={15} />}
-            title="客户端设置"
-            onClick={() => onShowExecEnv?.(agent)}
-          />
-          <IconBtn
-            icon={<Terminal size={15} />}
-            title={online ? 'Web REPL — 执行命令（不占用并发）' : 'Agent 离线，无法执行'}
-            disabled={!online}
-            accent
-            onClick={() => onShowRepl?.(agent)}
-          />
-          <IconBtn
-            icon={<Info size={15} />}
-            title="主机详情"
-            onClick={() => onShowDetail?.(agent)}
-          />
-          {isAdmin && (
-            <>
-              <IconBtn
-                icon={<Pencil size={15} />}
-                title="编辑服务器配置"
-                onClick={() => onEdit?.(agent)}
-              />
-              <Popconfirm
-                title={`删除服务器 "${agent.agent_id}"？`}
-                description="将从 agents/ 配置中移除；若仍被流水线引用会被拒绝。"
-                okText="删除"
-                okButtonProps={{ danger: true }}
-                cancelText="取消"
-                onConfirm={(e) => { e?.stopPropagation(); onDelete?.(agent); }}
-                onCancel={(e) => e?.stopPropagation()}
-              >
-                <IconBtn
-                  icon={<Trash2 size={15} />}
-                  title="删除服务器配置"
-                />
-              </Popconfirm>
-            </>
-          )}
-          {online && isSshAgent && (
-            <Popconfirm
-              title={`更新部署 Agent "${agent.agent_id}"？`}
-              description="将重新上传最新二进制并重启 agent 进程，耗时数分钟。"
-              okText="更新部署"
-              cancelText="取消"
-              onConfirm={(e) => { e?.stopPropagation(); updateDeploy.mutate(agent.agent_id); }}
-              onCancel={(e) => e?.stopPropagation()}
-            >
-              <IconBtn
-                icon={isUpdating ? <Loader2 size={15} /> : <RefreshCw size={15} />}
-                title={isUpdating ? '更新部署中...' : '更新部署（重新上传二进制并重启）'}
-                disabled={isUpdating}
-                accent
-                spinIcon={isUpdating}
-              />
-            </Popconfirm>
-          )}
-          {!online && (
-            <Popconfirm
-              title={`部署 Agent "${agent.agent_id}"?`}
-              description={
-                deployDisabled
-                  ? '主机 TCP 不可达，部署可能失败。是否继续？'
-                  : '将在该主机部署并启动 agent，耗时数分钟。'
-              }
-              okText="部署"
-              cancelText="取消"
-              disabled={deployDisabled}
-              onConfirm={(e) => { e?.stopPropagation(); deploy.mutate(agent.agent_id); }}
-              onCancel={(e) => e?.stopPropagation()}
-            >
-              <IconBtn
-                icon={isDeploying ? <Loader2 size={15} /> : <CloudUpload size={15} />}
-                title={deployDisabled ? 'TCP 不可达，无法部署' : '部署 agent'}
-                disabled={deployDisabled || isDeploying}
-                accent
-                spinIcon={isDeploying}
-              />
-            </Popconfirm>
-          )}
-        </div>
+            />
+          </PopoverContent>
+        </Popover>
       </div>
-    </div>
+
+      {/* 4) 最近执行 + 连接/网络安静状态：保留时间切换与「未连接/网络不可达」的文本语义 */}
+      <div className="flex min-w-0 flex-col">
+        <span className="text-[12px] leading-4 text-muted-foreground">最近执行</span>
+        <LastExecTime timestamp={agent.last_execution_time} />
+        <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] leading-4 text-muted-foreground">
+          <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+            <span
+              aria-hidden="true"
+              className={cn(
+                'size-1.5 shrink-0 rounded-full',
+                syncing ? 'animate-pulse bg-warning motion-reduce:animate-none' : online ? 'bg-success' : 'bg-muted-foreground/40',
+              )}
+            />
+            <span>{connectionText}</span>
+          </span>
+          {agent.net_status !== 'unknown' && (
+            <span
+              className={cn(
+                'inline-flex items-center gap-1.5 whitespace-nowrap',
+                networkUnreachable && 'text-destructive',
+              )}
+            >
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'size-1.5 shrink-0 rounded-full',
+                  networkUnreachable ? 'bg-destructive' : 'bg-success/70',
+                )}
+              />
+              <span>{networkText}</span>
+            </span>
+          )}
+        </span>
+      </div>
+
+      {/* 5) 操作：主机详情/客户端设置圆形 ghost 图标按钮（aria/可访问名保留，e2e 直接定位），
+          Web REPL 保留 outline 胶囊与禁用态/说明，低频管理动作收进更多菜单（title 更多操作） */}
+      <div className="flex flex-wrap items-center justify-end gap-0.5 md:flex-nowrap">
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label="主机详情"
+          title="主机详情"
+          onClick={() => onShowDetail?.(agent)}
+          className="text-muted-foreground hover:text-foreground"
+        >
+          <Info aria-hidden="true" />
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label="客户端设置"
+          title="客户端设置"
+          onClick={() => onShowExecEnv?.(agent)}
+          className="text-muted-foreground hover:text-foreground"
+        >
+          <Settings2 aria-hidden="true" />
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={!online}
+          title={online ? 'Web REPL — 执行命令（不占用并发）' : 'Agent 离线，无法执行'}
+          onClick={() => onShowRepl?.(agent)}
+          className="ml-1"
+        >
+          Web REPL
+        </Button>
+        {hasActions && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={`服务器操作 ${displayName}`}
+                title="更多操作"
+                className="ml-0.5 text-muted-foreground hover:text-foreground"
+              >
+                <MoreHorizontal aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-52">
+              {isAdmin && (
+                <DropdownMenuGroup>
+                  <DropdownMenuItem
+                    aria-label="编辑服务器配置"
+                    onSelect={() => onEdit?.(agent)}
+                  >
+                    <Pencil aria-hidden="true" />
+                    编辑服务器配置
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    variant="destructive"
+                    aria-label="删除服务器配置"
+                    onSelect={() => setConfirmAction('delete')}
+                  >
+                    <Trash2 aria-hidden="true" />
+                    删除服务器配置
+                  </DropdownMenuItem>
+                </DropdownMenuGroup>
+              )}
+              {isAdmin && (canUpdateDeploy || canDeploy) && <DropdownMenuSeparator />}
+              {(canUpdateDeploy || canDeploy) && (
+                <DropdownMenuGroup>
+                  {canUpdateDeploy && (
+                    <DropdownMenuItem
+                      disabled={isUpdating}
+                      aria-label={isUpdating ? '更新部署中...' : '更新部署（重新上传二进制并重启）'}
+                      onSelect={() => setConfirmAction('update')}
+                    >
+                      {isUpdating ? (
+                        <Loader2 className="animate-spin" aria-hidden="true" />
+                      ) : (
+                        <RefreshCw aria-hidden="true" />
+                      )}
+                      {isUpdating ? '更新部署中...' : '更新部署'}
+                    </DropdownMenuItem>
+                  )}
+                  {canDeploy && (
+                    <DropdownMenuItem
+                      disabled={deployDisabled || isDeploying}
+                      aria-label={deployDisabled ? 'TCP 不可达，无法部署' : '部署 agent'}
+                      onSelect={() => setConfirmAction('deploy')}
+                    >
+                      {isDeploying ? (
+                        <Loader2 className="animate-spin" aria-hidden="true" />
+                      ) : (
+                        <CloudUpload aria-hidden="true" />
+                      )}
+                      {isDeploying ? '部署中...' : '部署 agent'}
+                    </DropdownMenuItem>
+                  )}
+                </DropdownMenuGroup>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+      </div>
+
+      {/* 确认弹窗统一受控渲染（不随 online/isAdmin 条件卸载），
+          避免确认框打开期间状态变化（如 5s 轮询上下线）造成弹窗意外消失后重新弹出 */}
+      <ConfirmDialog
+        open={confirmAction === 'delete'}
+        onOpenChange={(open) => {
+          if (!open) setConfirmAction(null);
+        }}
+        title={`删除服务器 "${agent.agent_id}"？`}
+        description="将从 agents/ 配置中移除；若仍被流水线引用会被拒绝。"
+        confirmLabel="删除"
+        cancelLabel="取消"
+        destructive
+        onConfirm={() => {
+          onDelete?.(agent);
+        }}
+      />
+
+      <ConfirmDialog
+        open={confirmAction === 'update'}
+        onOpenChange={(open) => {
+          if (!open) setConfirmAction(null);
+        }}
+        title={`更新部署 Agent "${agent.agent_id}"？`}
+        description="将重新上传最新二进制并重启 agent 进程，耗时数分钟。"
+        confirmLabel="更新部署"
+        cancelLabel="取消"
+        onConfirm={handleUpdateConfirm}
+      />
+
+      <ConfirmDialog
+        open={confirmAction === 'deploy'}
+        onOpenChange={(open) => {
+          if (!open) setConfirmAction(null);
+        }}
+        title={`部署 Agent "${agent.agent_id}"?`}
+        description={
+          deployDisabled
+            ? '主机 TCP 不可达，部署可能失败。是否继续？'
+            : '将在该主机部署并启动 agent，耗时数分钟。'
+        }
+        confirmLabel="部署"
+        cancelLabel="取消"
+        confirmDisabled={deployDisabled}
+        onConfirm={handleDeployConfirm}
+      />
+    </li>
   );
 }
 

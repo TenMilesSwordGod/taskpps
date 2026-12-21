@@ -30,15 +30,16 @@ describe('SubPipeline 容器节点', () => {
       <EditorSubPipelineNode data={{ label: 'build', executionStrategy: 'sequential' }} />,
     );
     expect(screen.getByText('build')).toBeInTheDocument();
-    expect(screen.getByText('SEQ')).toBeInTheDocument();
+    // v9 (2026-12): 策略角标中文化（SEQ → 顺序）
+    expect(screen.getByText('顺序')).toBeInTheDocument();
     unmount();
   });
 
-  it('parallel 策略显示 PAR(N) 角标', () => {
+  it('parallel 策略显示「并行 N」角标', () => {
     const { unmount } = renderWithProvider(
       <EditorSubPipelineNode data={{ label: 'par', executionStrategy: 'parallel', maxConcurrentTasks: 3 }} />,
     );
-    expect(screen.getByText('PAR(3)')).toBeInTheDocument();
+    expect(screen.getByText('并行 3')).toBeInTheDocument();
     unmount();
   });
 
@@ -55,15 +56,20 @@ describe('SubPipeline 容器节点', () => {
     unmount();
   });
 
-  it('选中状态时显示蓝色高亮边框和阴影', () => {
+  it('选中状态时显示系统蓝 ring（v10.2 去边框，Apple/Linear focus）', () => {
     const { container, unmount } = renderWithProvider(
       <EditorSubPipelineNode data={{ label: 'build' }} selected={true} />,
     );
-    const root = container.firstChild as HTMLElement;
-    const style = root.getAttribute('style') || '';
-    // React 将 inline style 颜色标准化为 rgb() 格式，对应 #1d4ed8
-    expect(style).toContain('29, 78, 216');
-    expect(style).toContain('box-shadow');
+    const root = container.querySelector('[data-testid="workflow-node"]') as HTMLElement;
+    // v9 (2026-12): 选中态统一 primary 边框 + 2px ring，并由 data-selected 标记
+    // v12 (2026-12-18): v10 主色改为黑白后，画布选中态使用 Apple 系统蓝 ring（ring-ring/25）
+    // v10.2 (2026-12-18，Impeccable nested-cards)：组框不再画卡片边框/底色，选中只用系统蓝 ring 表达；
+    // 避免“卡套卡”同时保留 Apple 蓝焦点环。
+    expect(root).toHaveAttribute('data-selected', 'true');
+    expect(root).toHaveClass('ring-2');
+    expect(root).toHaveClass('ring-ring/25');
+    expect(root).not.toHaveClass('border-ring');
+    expect(root).not.toHaveClass('bg-card');
     unmount();
   });
 });

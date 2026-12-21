@@ -217,6 +217,58 @@ describe('useSSELogs()', () => {
     expect(es.readyState).toBe(2)
   })
 
+  // v2 (2026-12): 完成态与断线重连必须在状态上可区分，避免完成运行显示「重连中…」
+  it('streamState：连接中 → 已连接 → 完成（done 后不再进入重连）', () => {
+    const { result } = renderHook(() => useSSELogs('run-1'))
+    expect(result.current.streamState).toBe('connecting')
+
+    const es = MockEventSource.instances[0]
+    act(() => es.open())
+    expect(result.current.streamState).toBe('connected')
+
+    act(() => es.done())
+    expect(result.current.streamState).toBe('done')
+    expect(result.current.connected).toBe(false)
+    expect(MockEventSource.instances).toHaveLength(1)
+  })
+
+  it('streamState：异常断开进入 reconnecting，重连后回到 connected', () => {
+    vi.useFakeTimers()
+    const { result } = renderHook(() => useSSELogs('run-1'))
+    const es = MockEventSource.instances[0]
+    act(() => es.open())
+    expect(result.current.streamState).toBe('connected')
+
+    act(() => es.fail())
+    expect(result.current.streamState).toBe('reconnecting')
+    expect(result.current.connected).toBe(false)
+
+    act(() => {
+      vi.advanceTimersByTime(1000)
+    })
+    expect(MockEventSource.instances).toHaveLength(2)
+    // 退避等待结束发起新连接：进入 connecting，新连接打开后回到 connected
+    expect(result.current.streamState).toBe('connecting')
+    act(() => MockEventSource.instances[1].open())
+    expect(result.current.streamState).toBe('connected')
+  })
+
+  it('streamState：完成态调用 reconnect 可重新进入连接中（切换版本场景）', () => {
+    const { result } = renderHook(() => useSSELogs('run-1'))
+    act(() => MockEventSource.instances[0].done())
+    expect(result.current.streamState).toBe('done')
+
+    act(() => result.current.reconnect())
+    expect(result.current.streamState).toBe('connecting')
+    expect(MockEventSource.instances).toHaveLength(2)
+  })
+
+  it('streamState：无 runId 时为 idle', () => {
+    const { result } = renderHook(() => useSSELogs(undefined))
+    expect(result.current.streamState).toBe('idle')
+    expect(result.current.connected).toBe(false)
+  })
+
   it('网络错误：同样关闭并断开', () => {
     const { result } = renderHook(() => useSSELogs('run-1'))
     const es = MockEventSource.instances[0]

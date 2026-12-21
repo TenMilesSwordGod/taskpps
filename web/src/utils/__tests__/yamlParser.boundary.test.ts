@@ -40,7 +40,7 @@ pipelines:
 
   it('特殊字符在名称和命令中', () => {
     const yaml = `
-name: "special-chars!@#\$%^&*()"
+name: "special-chars!@#$%^&*()"
 pipelines:
   - name: "stage with spaces & symbols"
     tasks:

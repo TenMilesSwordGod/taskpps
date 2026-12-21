@@ -1,57 +1,45 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor, act } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router-dom'
-import { App as AntdApp } from 'antd'
+import { renderWithProviders, screen, waitFor, fireEvent } from '@/test/render'
 import type { RunResponse } from '@/types'
-
-/*
- * 捕获 Table 的 pagination.onChange / onShowSizeChange 回调，
- * 以便在测试中直接验证 pageSize 状态管理是否正确更新，
- * 绕过 JSDOM 中 rc-virtual-list 无法渲染 Select 下拉选项的局限。
- */
-let capturedOnChange: ((page: number, pageSize: number) => void) | null = null
-let capturedOnShowSizeChange: ((current: number, size: number) => void) | null = null
-
-vi.mock('antd', async () => {
-  const actual = await vi.importActual<typeof import('antd')>('antd')
-  const ActualTable = actual.Table
-  const MockTable = ((props: Record<string, unknown>) => {
-    const pagination = props.pagination as Record<string, unknown> | undefined
-    if (pagination) {
-      if (!capturedOnChange) capturedOnChange = pagination.onChange as (p: number, ps: number) => void
-      if (!capturedOnShowSizeChange) capturedOnShowSizeChange = pagination.onShowSizeChange as (c: number, s: number) => void
-    }
-    return <ActualTable {...props} />
-  }) as typeof ActualTable
-  MockTable.displayName = 'MockTable'
-  return { ...actual, Table: MockTable }
-})
-
 import RunListPage from './RunListPage'
 
+/*
+ * Bug #49：切换每页条数后被重置回 12。
+ *
+ * 迁移说明（v2, 2026-12）：
+ * - 旧用例 mock 旧表格组件的 pagination.onShowSizeChange 回调来绕过虚拟下拉限制；
+ * - 迁移后分页大小由 foundation Select 渲染，行为验证改为真实打开 Select 并选择「20 条/页」，
+ *   断言渲染行数与请求参数（limit/offset）都切到 20，且 Select 显示值没有被重置回 12。
+ */
 function makeRun(i: number): RunResponse {
   return {
     id: `run-${i}`,
     display_name: `run-${i}`,
+    pipeline_id: 'pipe-1',
+    pipeline_version: '1',
     pipeline_name: 'demo',
     pipeline_file: 'demo.yaml',
     definition_id: 'abc123def456',
     project_id: null,
     project_name: null,
+    operator: null,
+    operator_nickname: null,
+    version_changed: false,
     status: 'success',
     error: null,
     started_at: '2026-01-01T00:00:00Z',
     finished_at: '2026-01-01T00:01:00Z',
     created_at: '2026-01-01T00:00:00Z',
+    duration_ms: 60000,
     params: {},
     env: {},
     tasks: [],
+    task_summary: {},
   }
 }
 
 const mockUseRuns = vi.fn()
-const mockMutateAsync = vi.fn()
+const mockRefetch = vi.fn()
 const mockUseDeleteRun = vi.fn()
 const mockUseCleanRuns = vi.fn()
 const mockUseRunStats = vi.fn()
@@ -65,72 +53,65 @@ vi.mock('@/api/runs', () => ({
   useRunStats: () => mockUseRunStats(),
 }))
 
-vi.mock('@/components/StatusTag', () => ({
-  default: ({ status }: { status: string }) => <span>{status}</span>,
+vi.mock('@/components/PipelineProgressPopover', () => ({
+  default: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }))
 
 vi.mock('@/components/TriggerRunModal', () => ({
   default: () => null,
 }))
 
-function Wrapper({ children }: { children: React.ReactNode }) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
-  return (
-    <QueryClientProvider client={qc}>
-      <AntdApp>
-        <MemoryRouter>{children}</MemoryRouter>
-      </AntdApp>
-    </QueryClientProvider>
-  )
-}
+beforeEach(() => {
+  mockUseRuns.mockReset()
+  mockRefetch.mockReset()
+  mockUseDeleteRun.mockReset()
+  mockUseCleanRuns.mockReset()
+  mockUseRunStats.mockReset()
+  mockUseRunFilterOptions.mockReset()
+  mockUseRunFilterOptions.mockReturnValue({ data: { projects: [] } })
+  mockUseDeleteRun.mockReturnValue({ mutateAsync: vi.fn(), isPending: false })
+  mockUseCleanRuns.mockReturnValue({ mutateAsync: vi.fn(), isPending: false })
+  mockUseRunStats.mockReturnValue({ data: { total: 0, pending: 0, running: 0, success: 0, failed: 0, cancelled: 0, partial: 0 } })
+})
 
 describe('Bug #49', () => {
-  beforeEach(() => {
-    mockUseRuns.mockReset()
-    mockUseDeleteRun.mockReset()
-    mockUseCleanRuns.mockReset()
-    mockUseRunStats.mockReset()
-    mockUseRunFilterOptions.mockReset()
-    mockUseRunFilterOptions.mockReturnValue({ data: { projects: [] } })
-    mockUseDeleteRun.mockReturnValue({ mutateAsync: vi.fn(), isPending: false })
-    mockUseCleanRuns.mockReturnValue({ mutateAsync: vi.fn(), isPending: false })
-    mockUseRunStats.mockReturnValue({ data: { total: 0, pending: 0, running: 0, success: 0, failed: 0, cancelled: 0, partial: 0 } })
-    capturedOnChange = null
-    capturedOnShowSizeChange = null
-  })
-
   it('切换每页条数应生效，不应跳回 12', async () => {
     const items = Array.from({ length: 50 }, (_, i) => makeRun(i + 1))
-    mockUseRuns.mockReturnValue({ data: { items, total: 50 } })
+    mockUseRuns.mockImplementation((params?: { offset?: number; limit?: number }) => {
+      const offset = params?.offset ?? 0
+      const limit = params?.limit ?? 12
+      return {
+        data: { items: items.slice(offset, offset + limit), total: items.length },
+        isLoading: false,
+        isFetching: false,
+        error: null,
+        refetch: mockRefetch,
+      }
+    })
 
-    render(<RunListPage />, { wrapper: Wrapper })
+    renderWithProviders(<RunListPage />)
     await waitFor(() => expect(screen.getByText('run-1')).toBeTruthy())
 
     // 默认 pageSize=12，第 1 页显示 run-1 ~ run-12
     expect(screen.getByText('run-12')).toBeTruthy()
     expect(screen.queryByText('run-13')).toBeNull()
 
-    // 验证 pagination 回调已被组件传入
-    expect(capturedOnChange).toBeTruthy()
-    expect(capturedOnShowSizeChange).toBeTruthy()
+    // 通过 keyboard 打开每页条数 Select（jsdom 下合成 pointerDown 不触发 Radix Select 打开）
+    fireEvent.keyDown(screen.getByRole('combobox', { name: '每页条数' }), { key: 'Enter' })
+    const option = await screen.findByRole('option', { name: '20 条/页' })
+    fireEvent.click(option)
 
-    /*
-     * 通过 pagination.onShowSizeChange 模拟用户切换每页条数为 24。
-     * 组件用 useState 管理 pageSize，该回调调用 setPageSize(24)，
-     * 触发 re-render 后 Table 的 pageSize 应为 24。
-     */
-    await act(async () => {
-      capturedOnShowSizeChange!(1, 24)
-    })
+    // pageSize=20 后，第 1 页应显示 run-1 ~ run-20，而不是被重置回 12
+    await waitFor(() => expect(screen.getByText('run-20')).toBeTruthy())
+    expect(screen.queryByText('run-21')).toBeNull()
+    expect(mockUseRuns).toHaveBeenLastCalledWith(
+      expect.objectContaining({ limit: 20, offset: 0 }),
+    )
+    expect(screen.getByRole('combobox', { name: '每页条数' })).toHaveTextContent('20 条/页')
 
-    // pageSize=24 后，第 1 页应显示 run-1 ~ run-24，而非被重置回 12
-    await waitFor(() => expect(screen.getByText('run-24')).toBeTruthy())
-    expect(screen.queryByText('run-25')).toBeNull()
-
-    // 分页总数从 ceil(50/12)=5 减为 ceil(50/24)=3
-    const pageItems = document.querySelectorAll('.ant-pagination-item')
-    expect(pageItems.length).toBeLessThanOrEqual(3)
+    // 总页数从 ceil(50/12)=5 减为 ceil(50/20)=3
+    const pageButtons = screen.getAllByRole('button', { name: /^第 \d+ 页$/ })
+    expect(pageButtons.length).toBeLessThanOrEqual(3)
+    expect(pageButtons.length).toBe(3)
   })
-
-
 })

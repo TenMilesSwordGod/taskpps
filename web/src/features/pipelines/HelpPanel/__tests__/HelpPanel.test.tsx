@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { renderWithProviders, screen, fireEvent, waitFor, userEvent } from '@/test/render'
 import HelpPanel from '../HelpPanel'
 
 vi.mock('../examplePipeline.yaml?raw', () => ({
@@ -56,7 +56,7 @@ describe('HelpPanel', () => {
   })
 
   it('展开状态下渲染面板', () => {
-    render(
+    renderWithProviders(
       <HelpPanel
         minimized={false}
         onToggleMinimized={vi.fn()}
@@ -68,7 +68,7 @@ describe('HelpPanel', () => {
   })
 
   it('最小化状态显示图标条', () => {
-    render(
+    renderWithProviders(
       <HelpPanel
         minimized={true}
         onToggleMinimized={vi.fn()}
@@ -79,7 +79,7 @@ describe('HelpPanel', () => {
 
   it('点击展开按钮触发 onToggleMinimized', async () => {
     const toggle = vi.fn()
-    render(
+    renderWithProviders(
       <HelpPanel
         minimized={true}
         onToggleMinimized={toggle}
@@ -92,7 +92,7 @@ describe('HelpPanel', () => {
 
   it('点击最小化按钮触发 onToggleMinimized', async () => {
     const toggle = vi.fn()
-    render(
+    renderWithProviders(
       <HelpPanel
         minimized={false}
         onToggleMinimized={toggle}
@@ -104,7 +104,7 @@ describe('HelpPanel', () => {
   })
 
   it('默认显示示例 Pipeline tab', () => {
-    render(
+    renderWithProviders(
       <HelpPanel
         minimized={false}
         onToggleMinimized={vi.fn()}
@@ -114,21 +114,22 @@ describe('HelpPanel', () => {
   })
 
   it('切换到变量参考 tab 显示变量表格', async () => {
-    render(
+    renderWithProviders(
       <HelpPanel
         minimized={false}
         onToggleMinimized={vi.fn()}
       />,
     )
     const varTab = screen.getByText('变量参考')
-    fireEvent.click(varTab)
+    // v3 (2026-12): Radix Tabs 在 mousedown/pointer 序列切换，用 userEvent 模拟真实点击
+    await userEvent.click(varTab)
     await waitFor(() => {
       expect(screen.getByTestId('variable-reference-content')).toBeInTheDocument()
     })
   })
 
   it('示例 Pipeline 内容区域不可编辑', () => {
-    render(
+    renderWithProviders(
       <HelpPanel
         minimized={false}
         onToggleMinimized={vi.fn()}
@@ -142,7 +143,7 @@ describe('HelpPanel', () => {
 
 describe('ExamplePipelineView', () => {
   it('渲染 YAML 内容', () => {
-    render(
+    renderWithProviders(
       <HelpPanel
         minimized={false}
         onToggleMinimized={vi.fn()}
@@ -153,7 +154,7 @@ describe('ExamplePipelineView', () => {
   })
 
   it('渲染关键字 high-level 结构（name, version, pipelines）', async () => {
-    render(
+    renderWithProviders(
       <HelpPanel
         minimized={false}
         onToggleMinimized={vi.fn()}
@@ -167,7 +168,7 @@ describe('ExamplePipelineView', () => {
   })
 
   it('${...} 变量被包裹在 span.var-ref 中', () => {
-    render(
+    renderWithProviders(
       <HelpPanel
         minimized={false}
         onToggleMinimized={vi.fn()}
@@ -180,13 +181,13 @@ describe('ExamplePipelineView', () => {
 
 describe('VariableReference', () => {
   it('列出常见内置变量', async () => {
-    render(
+    renderWithProviders(
       <HelpPanel
         minimized={false}
         onToggleMinimized={vi.fn()}
       />,
     )
-    fireEvent.click(screen.getByText('变量参考'))
+    await userEvent.click(screen.getByText('变量参考'))
     await waitFor(() => {
       expect(screen.getByText('${PIPELINE_ID}')).toBeInTheDocument()
       expect(screen.getByText('${JOB_ID}')).toBeInTheDocument()
@@ -195,18 +196,20 @@ describe('VariableReference', () => {
     })
   })
 
+  // v8 (2026-12): 320px 帮助侧栏内不再使用 4 列表格，改为「变量名 + 类型 Badge + 说明 + 示例」
+  // 的纵向条目；断言改为校验真实条目的名称、类型与说明文本。
   it('每个变量显示名称、类型、说明', async () => {
-    render(
+    renderWithProviders(
       <HelpPanel
         minimized={false}
         onToggleMinimized={vi.fn()}
       />,
     )
-    fireEvent.click(screen.getByText('变量参考'))
+    await userEvent.click(screen.getByText('变量参考'))
     await waitFor(() => {
-      expect(screen.getAllByText('名称').length).toBeGreaterThan(0)
-      expect(screen.getAllByText('类型').length).toBeGreaterThan(0)
-      expect(screen.getAllByText('说明').length).toBeGreaterThan(0)
+      expect(screen.getByText('${env.XXX}')).toBeInTheDocument()
+      expect(screen.getByText('环境变量')).toBeInTheDocument()
+      expect(screen.getByText('引用环境变量，XXX 为变量名')).toBeInTheDocument()
     })
   })
 })

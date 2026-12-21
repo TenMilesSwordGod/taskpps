@@ -1,16 +1,49 @@
-import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest'
-import { render, screen, waitFor, fireEvent } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { App as AntdApp } from 'antd'
-import { MemoryRouter, Routes, Route } from 'react-router-dom'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { renderWithProviders, screen, waitFor, fireEvent } from '@/test/render'
+import { Routes, Route } from 'react-router-dom'
 
 // ---- Mocks for api/runs ----
+// v2 (2026-12): 本文件同时覆盖 ArtifactsDrawer 与 RunDetailPage 的 artifacts 入口，
+// 统一在顶层声明 mock 工厂（原测试用 vi.doMock 动态切换，迁移后 provider 由 renderWithProviders 提供，
+// 顶层声明更稳定且避免动态 mock 泄漏）。
 const mockUseArtifacts = vi.fn()
+const mockUseRun = vi.fn()
+const mockUseCancelRun = vi.fn()
+const mockUseRunConsole = vi.fn()
+const mockUsePipelineSnapshot = vi.fn()
+const mockUseRetryVersions = vi.fn()
+const mockUseResultPage = vi.fn()
 
-vi.mock('@/api/runs', async () => {
-  const actual = await vi.importActual<typeof import('@/api/runs')>('@/api/runs')
-  return { ...actual, useArtifacts: (id?: string) => mockUseArtifacts(id) }
-})
+vi.mock('@/api/runs', () => ({
+  useArtifacts: (id?: string) => mockUseArtifacts(id),
+  useRun: (id?: string) => mockUseRun(id),
+  useCancelRun: () => mockUseCancelRun(),
+  useRunConsole: () => mockUseRunConsole(),
+  usePipelineSnapshot: (id?: string) => mockUsePipelineSnapshot(id),
+  useRetryVersions: (id?: string) => mockUseRetryVersions(id),
+  useResultPage: (id?: string) => mockUseResultPage(id),
+  useDependencyTree: () => ({ data: undefined, isLoading: false }),
+  useRetryRun: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useSelectRetryReport: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useRetryLogs: () => ({ data: undefined, isLoading: false }),
+  useCancelRetryRun: () => ({ mutateAsync: vi.fn(), isPending: false }),
+}))
+
+vi.mock('./hooks/useSSELogs', () => ({
+  useSSELogs: () => ({
+    logs: [],
+    connected: false,
+    clearLogs: vi.fn(),
+    reconnect: vi.fn(),
+    taskStatusMap: {},
+  }),
+}))
+
+// RunDetailPage 的其它子面板不参与 artifacts 入口测试，避免引入日志/结果面板的额外耦合
+vi.mock('./TaskTree', () => ({ default: () => <div data-testid="task-tree" /> }))
+vi.mock('./LogViewer', () => ({ default: () => <div data-testid="log-viewer" /> }))
+vi.mock('./ResultViewer', () => ({ default: () => <div data-testid="result-viewer" /> }))
+vi.mock('./RunStagePanel', () => ({ default: () => <div data-testid="run-stage-panel" /> }))
 
 // ---- Artifact type helpers ----
 interface ArtifactItem {
@@ -42,35 +75,27 @@ function makeResponse(overrides: Partial<ArtifactListResponse> = {}): ArtifactLi
   return { run_id: 'test-run-1', default: [], artifacts: [], ...overrides }
 }
 
-// ---- Wrappers ----
-function Wrapper({ children }: { children: React.ReactNode }) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
-  return (
-    <QueryClientProvider client={qc}>
-      <AntdApp>{children}</AntdApp>
-    </QueryClientProvider>
-  )
-}
-
 // ====================================================================
 //  ArtifactsDrawer 组件测试
 // ====================================================================
 
 import ArtifactsDrawer from './ArtifactsDrawer'
+import RunDetailPage from './RunDetailPage'
 
 describe('<ArtifactsDrawer /> — Issue #134 artifacts 下载弹窗', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockUseArtifacts.mockReset()
+    mockUseArtifacts.mockReturnValue({ data: undefined, isLoading: false })
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
   })
 
   it('open=false 时不渲染 Drawer', () => {
     mockUseArtifacts.mockReturnValue({ data: undefined, isLoading: false })
-    render(
-      <Wrapper>
-        <ArtifactsDrawer runId="run-1" open={false} onClose={vi.fn()} />
-      </Wrapper>,
-    )
+    renderWithProviders(<ArtifactsDrawer runId="run-1" open={false} onClose={vi.fn()} />)
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
@@ -79,13 +104,9 @@ describe('<ArtifactsDrawer /> — Issue #134 artifacts 下载弹窗', () => {
       data: makeResponse({ artifacts: [makeArtifact()] }),
       isLoading: false,
     })
-    render(
-      <Wrapper>
-        <ArtifactsDrawer runId="run-1" open={true} onClose={vi.fn()} />
-      </Wrapper>,
-    )
+    renderWithProviders(<ArtifactsDrawer runId="run-1" open={true} onClose={vi.fn()} />)
     await waitFor(() => {
-      expect(document.querySelector('.ant-drawer')).toBeTruthy()
+      expect(screen.getByRole('dialog', { name: '构建产物' })).toBeInTheDocument()
     })
   })
 
@@ -94,11 +115,7 @@ describe('<ArtifactsDrawer /> — Issue #134 artifacts 下载弹窗', () => {
       data: makeResponse(),
       isLoading: false,
     })
-    render(
-      <Wrapper>
-        <ArtifactsDrawer runId="expected-run-id" open={true} onClose={vi.fn()} />
-      </Wrapper>,
-    )
+    renderWithProviders(<ArtifactsDrawer runId="expected-run-id" open={true} onClose={vi.fn()} />)
     await waitFor(() => {
       expect(mockUseArtifacts).toHaveBeenCalledWith('expected-run-id')
     })
@@ -110,28 +127,20 @@ describe('<ArtifactsDrawer /> — Issue #134 artifacts 下载弹窗', () => {
       data: makeResponse(),
       isLoading: false,
     })
-    render(
-      <Wrapper>
-        <ArtifactsDrawer runId="run-1" open={true} onClose={onClose} />
-      </Wrapper>,
-    )
-    await waitFor(() => document.querySelector('.ant-drawer'))
-    const closeBtn = document.querySelector('.ant-drawer-close') as HTMLElement
-    if (closeBtn) {
-      fireEvent.click(closeBtn)
+    renderWithProviders(<ArtifactsDrawer runId="run-1" open={true} onClose={onClose} />)
+    // v2 (2026-12): SheetContent 内置关闭按钮（sr-only "Close"）替代 AntD .ant-drawer-close
+    const closeBtn = await screen.findByRole('button', { name: 'Close' })
+    fireEvent.click(closeBtn)
+    await waitFor(() => {
       expect(onClose).toHaveBeenCalled()
-    }
+    })
   })
 
-  it('加载中显示 Spin', async () => {
+  it('加载中显示 PageLoader 状态', async () => {
     mockUseArtifacts.mockReturnValue({ data: undefined, isLoading: true })
-    render(
-      <Wrapper>
-        <ArtifactsDrawer runId="run-1" open={true} onClose={vi.fn()} />
-      </Wrapper>,
-    )
+    renderWithProviders(<ArtifactsDrawer runId="run-1" open={true} onClose={vi.fn()} />)
     await waitFor(() => {
-      expect(document.querySelector('.ant-spin')).toBeTruthy()
+      expect(screen.getByRole('status')).toHaveTextContent('加载产物')
     })
   })
 
@@ -140,14 +149,11 @@ describe('<ArtifactsDrawer /> — Issue #134 artifacts 下载弹窗', () => {
       data: makeResponse({ artifacts: [], default: [] }),
       isLoading: false,
     })
-    render(
-      <Wrapper>
-        <ArtifactsDrawer runId="run-1" open={true} onClose={vi.fn()} />
-      </Wrapper>,
-    )
+    renderWithProviders(<ArtifactsDrawer runId="run-1" open={true} onClose={vi.fn()} />)
     await waitFor(() => {
-      expect(document.querySelector('.ant-empty')).toBeTruthy()
+      expect(screen.getByText('无构建产物')).toBeInTheDocument()
     })
+    expect(screen.queryByRole('tree')).not.toBeInTheDocument()
   })
 
   it('仅 data.default 有值时显示 default 分组', async () => {
@@ -161,11 +167,7 @@ describe('<ArtifactsDrawer /> — Issue #134 artifacts 下载弹窗', () => {
       }),
       isLoading: false,
     })
-    render(
-      <Wrapper>
-        <ArtifactsDrawer runId="run-1" open={true} onClose={vi.fn()} />
-      </Wrapper>,
-    )
+    renderWithProviders(<ArtifactsDrawer runId="run-1" open={true} onClose={vi.fn()} />)
     await waitFor(() => {
       expect(screen.getByText('default')).toBeInTheDocument()
       expect(screen.getByText('log.txt')).toBeInTheDocument()
@@ -185,11 +187,7 @@ describe('<ArtifactsDrawer /> — Issue #134 artifacts 下载弹窗', () => {
       }),
       isLoading: false,
     })
-    render(
-      <Wrapper>
-        <ArtifactsDrawer runId="run-1" open={true} onClose={vi.fn()} />
-      </Wrapper>,
-    )
+    renderWithProviders(<ArtifactsDrawer runId="run-1" open={true} onClose={vi.fn()} />)
     await waitFor(() => {
       expect(screen.getByText('default')).toBeInTheDocument()
       expect(screen.getByText('task1')).toBeInTheDocument()
@@ -209,11 +207,7 @@ describe('<ArtifactsDrawer /> — Issue #134 artifacts 下载弹窗', () => {
       }),
       isLoading: false,
     })
-    render(
-      <Wrapper>
-        <ArtifactsDrawer runId="run-1" open={true} onClose={vi.fn()} />
-      </Wrapper>,
-    )
+    renderWithProviders(<ArtifactsDrawer runId="run-1" open={true} onClose={vi.fn()} />)
     // 树节点按 task_name 分组：task1 下有 result.json 和 log.txt
     await waitFor(() => {
       expect(screen.getByText('task1')).toBeInTheDocument()
@@ -222,6 +216,7 @@ describe('<ArtifactsDrawer /> — Issue #134 artifacts 下载弹窗', () => {
       expect(screen.getByText('log.txt')).toBeInTheDocument()
       expect(screen.getByText('data.csv')).toBeInTheDocument()
     })
+    expect(screen.getByRole('tree', { name: '构建产物列表' })).toBeInTheDocument()
   })
 
   it('API 返回错误时显示错误提示', async () => {
@@ -230,15 +225,97 @@ describe('<ArtifactsDrawer /> — Issue #134 artifacts 下载弹窗', () => {
       isLoading: false,
       error: new Error('Failed to fetch artifacts'),
     })
-    render(
-      <Wrapper>
-        <ArtifactsDrawer runId="run-1" open={true} onClose={vi.fn()} />
-      </Wrapper>,
-    )
+    renderWithProviders(<ArtifactsDrawer runId="run-1" open={true} onClose={vi.fn()} />)
     await waitFor(() => {
-      const alert = document.querySelector('.ant-alert-error')
-      expect(alert).toBeTruthy()
+      const alert = screen.getByRole('alert')
+      expect(alert).toHaveTextContent('加载产物失败')
     })
+  })
+
+  // v2 (2026-12): 新增交互测试 — 勾选叶子后下载 URL 契约（单选直链 / 多选 zip）
+  it('勾选单个文件后下载按钮启用，点击以单文件 URL 打开新窗口', async () => {
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null)
+    mockUseArtifacts.mockReturnValue({
+      data: makeResponse({
+        artifacts: [makeArtifact({ task_name: 'task1', path: 'result.json' })],
+      }),
+      isLoading: false,
+    })
+    renderWithProviders(<ArtifactsDrawer runId="run-1" open={true} onClose={vi.fn()} />)
+
+    const downloadBtn = await screen.findByRole('button', { name: /下载/ })
+    expect(downloadBtn).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('checkbox', { name: '选择 result.json' }))
+    expect(downloadBtn).toBeEnabled()
+    expect(downloadBtn).toHaveTextContent('下载')
+
+    fireEvent.click(downloadBtn)
+    expect(openSpy).toHaveBeenCalledWith('/api/runs/run-1/artifacts/task1/result.json', '_blank')
+  })
+
+  it('勾选多个文件后按钮变为"下载 zip"，点击以 zip 端点打开新窗口', async () => {
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null)
+    mockUseArtifacts.mockReturnValue({
+      data: makeResponse({
+        artifacts: [
+          makeArtifact({ task_name: 'task1', path: 'a.txt' }),
+          makeArtifact({ task_name: 'task1', path: 'b.txt' }),
+        ],
+      }),
+      isLoading: false,
+    })
+    renderWithProviders(<ArtifactsDrawer runId="run-1" open={true} onClose={vi.fn()} />)
+
+    fireEvent.click(await screen.findByRole('checkbox', { name: '选择 a.txt' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: '选择 b.txt' }))
+
+    const zipBtn = screen.getByRole('button', { name: /下载 zip/ })
+    fireEvent.click(zipBtn)
+    expect(openSpy).toHaveBeenCalledWith('/api/runs/run-1/artifacts/zip', '_blank')
+  })
+
+  it('折叠/展开分组与键盘操作可达（箭头键导航、Space 勾选）', async () => {
+    mockUseArtifacts.mockReturnValue({
+      data: makeResponse({
+        artifacts: [
+          makeArtifact({ task_name: 'task1', path: 'result.json' }),
+          makeArtifact({ task_name: 'task1', path: 'log.txt' }),
+        ],
+      }),
+      isLoading: false,
+    })
+    renderWithProviders(<ArtifactsDrawer runId="run-1" open={true} onClose={vi.fn()} />)
+
+    const tree = await screen.findByRole('tree', { name: '构建产物列表' })
+    const groupItem = tree.querySelector<HTMLElement>('[role="treeitem"][data-key="task1"]')!
+    expect(groupItem).toHaveAttribute('aria-expanded', 'true')
+
+    // 左键折叠
+    groupItem.focus()
+    fireEvent.keyDown(groupItem, { key: 'ArrowLeft' })
+    expect(groupItem).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText('result.json')).not.toBeInTheDocument()
+
+    // 右键展开，再按下键进入第一个叶子
+    fireEvent.keyDown(groupItem, { key: 'ArrowRight' })
+    expect(groupItem).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.keyDown(groupItem, { key: 'ArrowDown' })
+    const leafItem = tree.querySelector<HTMLElement>(
+      '[role="treeitem"][data-key="task1/result.json"]',
+    )!
+    expect(document.activeElement).toBe(leafItem)
+
+    // Space 勾选叶子
+    fireEvent.keyDown(leafItem, { key: ' ' })
+    expect(leafItem).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('button', { name: /下载/ })).toBeEnabled()
+
+    // 点击分组行也可折叠/展开（鼠标路径）
+    fireEvent.click(screen.getByText('task1'))
+    expect(screen.queryByText('log.txt')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByText('task1'))
+    expect(screen.getByText('log.txt')).toBeInTheDocument()
   })
 })
 
@@ -321,41 +398,13 @@ describe('Artifacts 树形结构与下载逻辑契约', () => {
 // ====================================================================
 
 describe('<RunDetailPage /> — Issue #134 artifacts 按钮', () => {
-  const mockUseRun = vi.fn()
-  const mockUseCancelRun = vi.fn()
-  const mockUseRunConsole = vi.fn()
-  const mockUsePipelineSnapshot = vi.fn()
-  const mockUseRetryVersions = vi.fn()
-
   beforeEach(() => {
     vi.clearAllMocks()
     mockUseCancelRun.mockReturnValue({ mutateAsync: vi.fn(), isPending: false })
     mockUseRunConsole.mockReturnValue({ data: null })
     mockUseRetryVersions.mockReturnValue({ data: undefined })
-    mockUseArtifacts.mockReturnValue({ data: undefined, isLoading: false })
-  })
-
-  it('TDD: RunDetailPage 操作栏包含 artifacts 按钮', async () => {
-    // Re-mock api/runs for RunDetailPage context
-    const mockUseResultPage = vi.fn().mockReturnValue({ data: undefined });
-
-    vi.doMock('@/api/runs', () => ({
-      useRun: (id?: string) => mockUseRun(id),
-      useCancelRun: () => mockUseCancelRun(),
-      useRunConsole: () => mockUseRunConsole(),
-      usePipelineSnapshot: (id?: string) => mockUsePipelineSnapshot(id),
-      useRetryVersions: (id?: string) => mockUseRetryVersions(id),
-      useArtifacts: (id?: string) => mockUseArtifacts(id),
-      useResultPage: (id?: string) => mockUseResultPage(id),
-    }))
-
-    vi.doMock('./hooks/useSSELogs', () => ({
-      useSSELogs: () => ({
-        logs: [], connected: false,
-        clearLogs: vi.fn(), reconnect: vi.fn(),
-      }),
-    }))
-
+    mockUseResultPage.mockReturnValue({ data: undefined })
+    mockUseArtifacts.mockReturnValue({ data: undefined, isLoading: false, error: null })
     mockUseRun.mockReturnValue({
       data: {
         id: 'run-1', pipeline_name: 'demo', pipeline_file: 'demo.yaml', definition_id: 'abc123def456',
@@ -367,31 +416,25 @@ describe('<RunDetailPage /> — Issue #134 artifacts 按钮', () => {
     })
     mockUsePipelineSnapshot.mockReturnValue({
       data: { name: 'demo', pipelines: [] },
-      isLoading: true,
+      isLoading: false,
       error: null,
     })
+  })
 
-    const RunDetailPageMod = await import('./RunDetailPage')
-    const RunDetailPage = RunDetailPageMod.default
-
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
-    render(
-      <QueryClientProvider client={qc}>
-        <AntdApp>
-          <MemoryRouter initialEntries={['/runs/run-1']}>
-            <Routes>
-              <Route path="/runs/:id" element={<RunDetailPage />} />
-            </Routes>
-          </MemoryRouter>
-        </AntdApp>
-      </QueryClientProvider>,
+  it('TDD: RunDetailPage 操作栏包含 artifacts 按钮，点击后打开产物抽屉', async () => {
+    renderWithProviders(
+      <Routes>
+        <Route path="/runs/:id" element={<RunDetailPage />} />
+      </Routes>,
+      { route: '/runs/run-1' },
     )
 
-    // TDD: Dev 需在 RunDetailPage 操作栏添加 artifacts 按钮
-    // 当前 RunDetailPage 无此按钮，测试预期失败 — Dev 实现后应通过
-    await waitFor(() => {
-      const btn = screen.queryByRole('button', { name: /artifact/i })
-      expect(btn).toBeTruthy()
-    }, { timeout: 2000 })
+    const btn = await screen.findByRole('button', { name: /artifact/i })
+    expect(btn).toBeTruthy()
+
+    fireEvent.click(btn)
+    // 打开后抽屉标题可见（产物列表 mock 为空 → 显示空状态）
+    expect(await screen.findByRole('dialog', { name: '构建产物' })).toBeInTheDocument()
+    expect(await screen.findByText('无构建产物')).toBeInTheDocument()
   })
 })

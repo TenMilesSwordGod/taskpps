@@ -1,6 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, fireEvent, waitFor } from '@testing-library/react';
+import { fireEvent, waitFor } from '@testing-library/react';
+import { renderWithProviders } from '@/test/render';
 import WorkflowEditor from '../WorkflowEditor';
+import { findContextMenuItem } from './test-utils';
 import type { PipelineDetail } from '@/types';
 
 /**
@@ -32,24 +34,11 @@ function makeSubPipelineData(): PipelineDetail {
 
 const SUB_PIPELINE_ID = '__pipeline__build';
 
-function findMenuItem(container: HTMLElement, text: string): HTMLElement | null {
-  const fixedContainers = container.querySelectorAll('div[style*="position: fixed"]');
-  for (const fixedDiv of fixedContainers) {
-    if (fixedDiv.getAttribute('style')?.includes('width: 0') ||
-        fixedDiv.getAttribute('style')?.includes('height: 0')) continue;
-    for (const child of fixedDiv.children) {
-      if (child instanceof HTMLElement && child.textContent?.trim() === text) {
-        return child;
-      }
-    }
-  }
-  return null;
-}
 
 describe('Bug #41 — 右键 SubPipeline 添加 Task 应进入容器', () => {
   it('右击 SubPipeline 节点 → 菜单点击"添加 Task" → 新 Task 节点 parentId 应为该 SubPipeline', async () => {
     const onGraphChange = vi.fn();
-    const { container, unmount } = render(
+    const { container, unmount } = renderWithProviders(
       <WorkflowEditor
         pipeline={makeSubPipelineData()}
         selectedNodeId={null}
@@ -70,7 +59,7 @@ describe('Bug #41 — 右键 SubPipeline 添加 Task 应进入容器', () => {
     // 2. 等待菜单出现并定位"添加 Task"项（来自 SubPipeline 分支）
     let addTaskItem: HTMLElement | null = null;
     await waitFor(() => {
-      addTaskItem = findMenuItem(container, '添加 Task');
+      addTaskItem = findContextMenuItem('添加 Task');
       expect(addTaskItem).not.toBeNull();
     });
 
@@ -98,7 +87,7 @@ describe('Bug #41 — 右键 SubPipeline 添加 Task 应进入容器', () => {
 
   it('右击 SubPipeline 节点 → 新 Task 节点 position 应为相对父容器的坐标（非固定 200,200）', async () => {
     const onGraphChange = vi.fn();
-    const { container, unmount } = render(
+    const { container, unmount } = renderWithProviders(
       <WorkflowEditor
         pipeline={makeSubPipelineData()}
         selectedNodeId={null}
@@ -116,7 +105,7 @@ describe('Bug #41 — 右键 SubPipeline 添加 Task 应进入容器', () => {
 
     let addTaskItem: HTMLElement | null = null;
     await waitFor(() => {
-      addTaskItem = findMenuItem(container, '添加 Task');
+      addTaskItem = findContextMenuItem('添加 Task');
       expect(addTaskItem).not.toBeNull();
     });
 

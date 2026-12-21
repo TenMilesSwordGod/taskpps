@@ -1,6 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, fireEvent, waitFor } from '@testing-library/react';
+import { fireEvent, waitFor } from '@testing-library/react';
+import { renderWithProviders } from '@/test/render';
 import WorkflowEditor from '../WorkflowEditor';
+import { findAllContextMenuItems, findContextMenuItem } from './test-utils';
 import type { PipelineDetail } from '@/types';
 
 /**
@@ -35,23 +37,10 @@ function makePipelineWithSubPipelineAndTask(): PipelineDetail {
 const TASK_NODE_ID = '__task__build.compile';
 
 /** 查找自定义 div 右键菜单中指定文本的项 */
-function findMenuItem(container: HTMLElement, text: string): HTMLElement | null {
-  const fixedContainers = container.querySelectorAll('div[style*="position: fixed"]');
-  for (const fixedDiv of fixedContainers) {
-    if (fixedDiv.getAttribute('style')?.includes('width: 0') ||
-        fixedDiv.getAttribute('style')?.includes('height: 0')) continue;
-    for (const child of fixedDiv.children) {
-      if (child instanceof HTMLElement && child.textContent?.trim() === text) {
-        return child;
-      }
-    }
-  }
-  return null;
-}
 
 describe('Bug #43 — SubPipeline 存在时 Task 节点右键菜单', () => {
   it('右击 SubPipeline 内的 Task 节点 → 右键菜单弹出（含"属性"和"删除"）', async () => {
-    const { container, unmount } = render(
+    const { container, unmount } = renderWithProviders(
       <WorkflowEditor
         pipeline={makePipelineWithSubPipelineAndTask()}
         selectedNodeId={null}
@@ -72,8 +61,8 @@ describe('Bug #43 — SubPipeline 存在时 Task 节点右键菜单', () => {
 
     // 断言：菜单中出现"属性"和"删除"（表明菜单弹出）
     await waitFor(() => {
-      const propertiesItem = findMenuItem(container, '属性');
-      const deleteItem = findMenuItem(container, '删除');
+      const propertiesItem = findContextMenuItem('属性');
+      const deleteItem = findContextMenuItem('删除');
       expect(propertiesItem, '右键菜单应包含"属性"').not.toBeNull();
       expect(deleteItem, '右键菜单应包含"删除"').not.toBeNull();
     });
@@ -83,7 +72,7 @@ describe('Bug #43 — SubPipeline 存在时 Task 节点右键菜单', () => {
 
   it('右键 Task 节点 → 点击"属性" → onNodeSelect 被调用且传入正确 nodeId', async () => {
     const onNodeSelect = vi.fn();
-    const { container, unmount } = render(
+    const { container, unmount } = renderWithProviders(
       <WorkflowEditor
         pipeline={makePipelineWithSubPipelineAndTask()}
         selectedNodeId={null}
@@ -101,7 +90,7 @@ describe('Bug #43 — SubPipeline 存在时 Task 节点右键菜单', () => {
 
     let propertiesItem: HTMLElement | null = null;
     await waitFor(() => {
-      propertiesItem = findMenuItem(container, '属性');
+      propertiesItem = findContextMenuItem('属性');
       expect(propertiesItem).not.toBeNull();
     });
 
@@ -116,7 +105,7 @@ describe('Bug #43 — SubPipeline 存在时 Task 节点右键菜单', () => {
   });
 
   it('右键 Task 节点 → 菜单也包含"折叠"（因 Task 是容器类型）', async () => {
-    const { container, unmount } = render(
+    const { container, unmount } = renderWithProviders(
       <WorkflowEditor
         pipeline={makePipelineWithSubPipelineAndTask()}
         selectedNodeId={null}
@@ -135,7 +124,7 @@ describe('Bug #43 — SubPipeline 存在时 Task 节点右键菜单', () => {
     await waitFor(() => {
       // 注意(2026-07): 当前 isContainer 包括 editorTask，所以 Task 节点会显示"折叠"
       // 即使"折叠"对 Task 不实用，仍作为上下文的一部分验证
-      const foldItem = findMenuItem(container, '折叠');
+      const foldItem = findContextMenuItem('折叠');
       expect(foldItem, '菜单应包含"折叠"（isContainer 包括 editorTask）').not.toBeNull();
     });
 
@@ -143,7 +132,7 @@ describe('Bug #43 — SubPipeline 存在时 Task 节点右键菜单', () => {
   });
 
   it('SubPipeline 数据中右键 Task 节点 → 菜单项不多于 1 份（无双重渲染）', async () => {
-    const { container, unmount } = render(
+    const { container, unmount } = renderWithProviders(
       <WorkflowEditor
         pipeline={makePipelineWithSubPipelineAndTask()}
         selectedNodeId={null}
@@ -160,24 +149,14 @@ describe('Bug #43 — SubPipeline 存在时 Task 节点右键菜单', () => {
     fireEvent.contextMenu(taskNode!, { clientX: 350, clientY: 250 });
 
     await waitFor(() => {
-      // 确认无 antd Dropdown（#40 已修复）
-      expect(document.querySelector('.ant-dropdown')).toBeNull();
+      // Radix 菜单渲染到 body portal；同一菜单项只应出现一次（#40/#43 无双重渲染）
+      expect(findAllContextMenuItems('属性').length).toBe(1);
     });
 
     // 计数"属性"菜单项出现次数（应为 1）
     await waitFor(() => {
-      // 通过自定义 div 查找匹配项
-      const fixedMenus = container.querySelectorAll('div[style*="position: fixed"]');
-      let propertiesCount = 0;
-      for (const menu of fixedMenus) {
-        for (const child of menu.children) {
-          if (child instanceof HTMLElement && child.textContent?.trim() === '属性') {
-            propertiesCount++;
-          }
-        }
-      }
-      // 双重渲染会出现 2 次，正常应为 1 次
-      expect(propertiesCount).toBeLessThanOrEqual(1);
+      expect(document.querySelectorAll('[role="menu"]').length).toBe(1);
+      expect(findAllContextMenuItems('属性').length).toBe(1);
     });
 
     unmount();

@@ -5,7 +5,7 @@
  * 用 axios 自定义 adapter 捕获请求/控制响应，验证拦截器行为。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import axios, { type InternalAxiosRequestConfig } from 'axios'
+import type { InternalAxiosRequestConfig } from 'axios'
 
 // 测试目标: web/src/api/client.ts 的拦截器
 // 由于 client.ts 在 import 时就创建 axios 实例并注册拦截器，

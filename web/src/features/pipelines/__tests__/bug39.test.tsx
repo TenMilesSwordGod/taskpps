@@ -1,9 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, cleanup } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Routes, Route } from 'react-router-dom'
-import { App as AntdApp } from 'antd'
-import type { ReactNode } from 'react'
+import { renderWithProviders, screen, fireEvent, cleanup } from '@/test/render'
+import { Routes, Route } from 'react-router-dom'
 import type { PipelineDetail } from '@/types'
 import { parseYamlToPipeline } from '@/utils/yamlParser'
 
@@ -56,6 +53,8 @@ const mockSaveByIdMutate = vi.fn((content: string) => {
 vi.mock('@/api/pipelines', () => ({
   usePipelineById: () => ({ data: mockPipeline, isLoading: false }),
   usePipelineByFile: () => ({ data: undefined, isLoading: false }),
+  // v12 (2026-12): 详情页标题元信息会读取列表缓存（匹配文件路径/最近运行）；测试里返回空列表
+  usePipelines: () => ({ data: { items: [], folders: [] } }),
   useSavePipelineById: () => ({ mutate: mockSaveByIdMutate, isPending: false }),
   useSavePipelineByFile: () => ({ mutate: vi.fn(), isPending: false }),
 }))
@@ -113,18 +112,13 @@ vi.mock('@/components/HelpPanel', () => ({
 // 页面模块必须在所有 vi.mock 之后导入
 const PipelineDetailPage = (await import('@/features/pipelines/PipelineDetailPage')).default
 
-function Wrapper({ children }: { children: ReactNode }) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
-  return (
-    <QueryClientProvider client={qc}>
-      <AntdApp>
-        <MemoryRouter initialEntries={['/pipelines/proj-1/def-123']}>
-          <Routes>
-            <Route path="/pipelines/:projectId/:definitionId" element={children} />
-          </Routes>
-        </MemoryRouter>
-      </AntdApp>
-    </QueryClientProvider>
+/** v8 (2026-12): 迁移后统一用 renderWithProviders（Query/Theme/TooltipProvider/Router） */
+function renderPage() {
+  return renderWithProviders(
+    <Routes>
+      <Route path="/pipelines/:projectId/:definitionId" element={<PipelineDetailPage />} />
+    </Routes>,
+    { route: '/pipelines/proj-1/def-123' },
   )
 }
 
@@ -136,11 +130,7 @@ describe('Bug#39 — PDP 编辑模式保存 YAML name 应为真实流水线名�
   afterEach(() => cleanup())
 
   it('RED: 进入编辑模式并保存，输出 YAML 的 name 应等于真实流水线名', async () => {
-    render(
-      <Wrapper>
-        <PipelineDetailPage />
-      </Wrapper>,
-    )
+    renderPage()
 
     // 1) 进入编辑模式
     const editBtn = screen.getByText('编辑模式')
@@ -156,14 +146,12 @@ describe('Bug#39 — PDP 编辑模式保存 YAML name 应为真实流水线名�
     expect(parsed.success).toBe(true)
     expect(parsed.pipeline?.name).toBe(REAL_NAME)
     expect(parsed.pipeline?.name).not.toBe('unnamed')
+    // v8 (2026-12): 迁移后保存按钮由 foundation 的 shadcn Button 渲染（role=button 可访问）
+    expect(screen.getByRole('button', { name: /保存/ })).toBeInTheDocument()
   })
 
   it('RED: 保存输出应含 SubPipeline(build) 与 Task(compile)，而非空', async () => {
-    render(
-      <Wrapper>
-        <PipelineDetailPage />
-      </Wrapper>,
-    )
+    renderPage()
 
     fireEvent.click(screen.getByText('编辑模式'))
     const saveBtn = await screen.findByText('保存')

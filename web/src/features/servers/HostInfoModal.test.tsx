@@ -1,6 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { renderWithProviders, screen, fireEvent, waitFor } from '@/test/render'
 import HostInfoModal from './HostInfoModal'
 import type { AgentWithConfig, AgentHostInfo, DiskInfo } from '@/types'
 
@@ -63,11 +62,6 @@ function makeHostInfo(overrides: Partial<AgentHostInfo> = {}): AgentHostInfo {
   }
 }
 
-function Wrapper({ children }: { children: React.ReactNode }) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
-  return <QueryClientProvider client={qc}>{children}</QueryClientProvider>
-}
-
 describe('<HostInfoModal />', () => {
   beforeEach(() => {
     mockUseAgentHostInfo.mockReset()
@@ -78,7 +72,9 @@ describe('<HostInfoModal />', () => {
       data: makeHostInfo({ disks: [makeDisk({ mount: '/' }), makeDisk({ mount: '/var', filesystem: '/dev/sda2' })] }),
       isLoading: false, isError: false, refetch: vi.fn(), isRefetching: false,
     })
-    render(<HostInfoModal open={true} agent={makeAgent()} onClose={vi.fn()} />, { wrapper: Wrapper })
+    renderWithProviders(<HostInfoModal open={true} agent={makeAgent()} onClose={vi.fn()} />)
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    expect(screen.getByText('主机详情')).toBeInTheDocument()
     await waitFor(() => {
       expect(screen.getByText('/')).toBeInTheDocument()
       expect(screen.getByText('/var')).toBeInTheDocument()
@@ -94,7 +90,7 @@ describe('<HostInfoModal />', () => {
       data: makeHostInfo({ disks }),
       isLoading: false, isError: false, refetch: vi.fn(), isRefetching: false,
     })
-    render(<HostInfoModal open={true} agent={makeAgent()} onClose={vi.fn()} />, { wrapper: Wrapper })
+    renderWithProviders(<HostInfoModal open={true} agent={makeAgent()} onClose={vi.fn()} />)
 
     await waitFor(() => {
       // 前 5 个可见
@@ -120,11 +116,61 @@ describe('<HostInfoModal />', () => {
       data: makeHostInfo({ disks: [makeDisk({ mount: '/' }), makeDisk({ mount: '/var', filesystem: '/dev/sda2' })] }),
       isLoading: false, isError: false, refetch: vi.fn(), isRefetching: false,
     })
-    render(<HostInfoModal open={true} agent={makeAgent()} onClose={vi.fn()} />, { wrapper: Wrapper })
+    renderWithProviders(<HostInfoModal open={true} agent={makeAgent()} onClose={vi.fn()} />)
     await waitFor(() => {
       expect(screen.getByText('/')).toBeInTheDocument()
     })
     expect(screen.queryByText(/展开剩余/)).not.toBeInTheDocument()
     expect(screen.queryByText('收起')).not.toBeInTheDocument()
+  })
+
+  it('探测中展示加载态；关闭按钮触发 onClose', async () => {
+    const onClose = vi.fn()
+    mockUseAgentHostInfo.mockReturnValue({
+      data: undefined,
+      isLoading: true,
+      isError: false,
+      refetch: vi.fn(),
+      isRefetching: false,
+    })
+    renderWithProviders(<HostInfoModal open={true} agent={makeAgent()} onClose={onClose} />)
+    expect(screen.getByText('探测中…')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /close/i }))
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('探测失败展示错误态与重试入口', async () => {
+    const refetch = vi.fn()
+    mockUseAgentHostInfo.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+      refetch,
+      isRefetching: false,
+    })
+    renderWithProviders(<HostInfoModal open={true} agent={makeAgent()} onClose={vi.fn()} />)
+    expect(screen.getByText('主机信息暂不可用')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /重试/ }))
+    expect(refetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('使用率进度条按阈值映射语义色并展示挂载点信息', async () => {
+    mockUseAgentHostInfo.mockReturnValue({
+      data: makeHostInfo({
+        disks: [
+          makeDisk({ mount: '/', percent: 20 }),
+          makeDisk({ mount: '/data', percent: 90, used: '90G', size: '100G' }),
+        ],
+      }),
+      isLoading: false, isError: false, refetch: vi.fn(), isRefetching: false,
+    })
+    renderWithProviders(<HostInfoModal open={true} agent={makeAgent()} onClose={vi.fn()} />)
+    const progressbars = await screen.findAllByRole('progressbar')
+    // 内存 1 条 + 磁盘 2 条
+    expect(progressbars.length).toBe(3)
+    expect(screen.getByRole('progressbar', { name: '内存使用率' })).toHaveAttribute('aria-valuenow', '25')
+    expect(screen.getByRole('progressbar', { name: '/ 使用率' })).toHaveAttribute('aria-valuenow', '20')
+    expect(screen.getByRole('progressbar', { name: '/data 使用率' })).toHaveAttribute('aria-valuenow', '90')
+    expect(screen.getByText('90G / 100G')).toBeInTheDocument()
   })
 })

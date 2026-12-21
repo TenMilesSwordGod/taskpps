@@ -1,7 +1,13 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { message } from 'antd';
 import apiClient from './client';
 import type { AgentCheckResult, AgentStatus, AgentWithConfig, AgentHostInfo, PendingCommandItem } from '@/types';
+
+/** 部署/更新部署结果（2026-12 迁移新增：API 层返回结构化结果，由调用方决定 UI 提示） */
+export interface AgentDeployResult {
+  success: boolean;
+  agent_id: string;
+  message?: string;
+}
 
 /** 新增服务器请求体（字段与后端 AgentConfigCreateRequest 对齐） */
 export interface AgentCreatePayload {
@@ -106,12 +112,18 @@ export function useTryConnectAgent() {
   });
 }
 
-/** 部署/引导 agent（未连接时） */
+/**
+ * 部署/引导 agent（未连接时）
+ *
+ * v2 (2026-12): 移除 AntD message 直接调用——API 层不依赖 UI 通知，
+ * 成功/未完成/失败提示改由调用方（ServerCard）依据返回值或错误自行 toast；
+ * 这样 hooks 可在测试与其它 UI 中复用，也避免组件卸载后 toast 仍被触发。
+ */
 export function useDeployAgent() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (agentId: string) => {
-      const res = await apiClient.post<{ success: boolean; agent_id: string; message?: string }>(
+      const res = await apiClient.post<AgentDeployResult>(
         '/api/agents/deploy',
         { agent_id: agentId, timeout: 30 },
         // v2 (2026-09): 后端握手等待固定 60s（BOOTSTRAP_TIMEOUT），默认 30s 的全局超时
@@ -120,46 +132,32 @@ export function useDeployAgent() {
       );
       return res.data;
     },
-    onSuccess: (data, agentId) => {
-      if (data?.success) {
-        message.success(`Agent ${agentId} 部署成功`);
-      } else {
-        message.warning(`Agent ${agentId} 部署未完成：${data?.message ?? '请检查 agent 端日志'}`);
-      }
+    onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['agents', 'all'] });
       qc.invalidateQueries({ queryKey: ['agents', 'list'] });
-    },
-    onError: (err: Error & { response?: { data?: { detail?: string } } }, agentId) => {
-      const detail = err?.response?.data?.detail ?? err?.message ?? '未知错误';
-      message.error(`Agent ${agentId} 部署失败：${detail}`);
     },
   });
 }
 
-/** 强制更新已部署 agent（重新上传二进制并重启） */
+/**
+ * 强制更新已部署 agent（重新上传二进制并重启）
+ *
+ * v2 (2026-12): 同 useDeployAgent，通知逻辑上移到调用方，这里只负责请求与缓存失效。
+ */
 export function useUpdateDeployAgent() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (agentId: string) => {
-      const res = await apiClient.post<{ success: boolean; agent_id: string; message?: string }>(
+      const res = await apiClient.post<AgentDeployResult>(
         '/api/agents/update-deploy',
         { agent_id: agentId, timeout: 60 },
         { timeout: 90000 },
       );
       return res.data;
     },
-    onSuccess: (data, agentId) => {
-      if (data?.success) {
-        message.success(`Agent ${agentId} 更新部署成功`);
-      } else {
-        message.warning(`Agent ${agentId} 更新部署未完成：${data?.message ?? '请检查 agent 端日志'}`);
-      }
+    onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['agents', 'all'] });
       qc.invalidateQueries({ queryKey: ['agents', 'list'] });
-    },
-    onError: (err: Error & { response?: { data?: { detail?: string } } }, agentId) => {
-      const detail = err?.response?.data?.detail ?? err?.message ?? '未知错误';
-      message.error(`Agent ${agentId} 更新部署失败：${detail}`);
     },
   });
 }

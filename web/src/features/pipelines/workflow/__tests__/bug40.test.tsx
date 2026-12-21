@@ -1,22 +1,18 @@
 import { describe, it, expect } from 'vitest';
-import { render, fireEvent, waitFor } from '@testing-library/react';
+import { fireEvent, waitFor } from '@testing-library/react';
+import { renderWithProviders } from '@/test/render';
 import WorkflowEditor from '../WorkflowEditor';
 import type { PipelineDetail } from '@/types';
 
 /**
- * Bug #40 RED 测试：右键上下文菜单双重渲染。
+ * Bug #40 回归测试：右键上下文菜单双重渲染。
  *
- * 预期行为：右键唤起的上下文菜单只应渲染一份（保留自定义绝对定位 div 菜单），
- * 不应同时存在 antd <Dropdown>（会 portal 到 document.body 生成 .ant-dropdown）
- * 与自定义 div 两套菜单——两者 zIndex 冲突（1000 vs 1001）会造成闪烁/双重菜单项。
- *
- * 当前（bug）表现：WorkflowEditor 内有两段相同条件 `{contextMenu && contextMenu.open && ...}`：
- *   1) antd <Dropdown menu={{ items: contextMenuItems }} open .../>（约 796-816 行）
- *   2) 自定义绝对定位 div 菜单，contextMenuItems.map(...)（约 819-862 行）
- * 二者同时渲染，导致同一菜单项（如"添加 SubPipeline"）在文档中出现两次。
+ * 预期行为：右键唤起的上下文菜单只应渲染一份（v8 2026-12 迁移为 Radix DropdownMenu，
+ * portal 到 document.body，role=menu/menuitem）。
+ * 历史问题：旧实现同时渲染两套菜单导致同一菜单项出现两次（zIndex 冲突/闪烁）。
  *
  * 断言：右键画布空白后，菜单项"添加 SubPipeline"在整个文档中只出现 1 次，
- * 且不存在 antd Dropdown 容器（.ant-dropdown）。修复前必然确定性失败（RED）。
+ * 且页面只存在一个 role=menu 容器。
  */
 
 function makeSimplePipeline(): PipelineDetail {
@@ -32,7 +28,7 @@ function makeSimplePipeline(): PipelineDetail {
   };
 }
 
-// 统计整个文档（含 portal 到 document.body 的 antd 菜单）中匹配文本的元素数量
+// 统计整个文档（含 portal 到 document.body 的菜单）中匹配文本的元素数量
 function countByText(text: string): number {
   const all = document.body.querySelectorAll('*');
   let count = 0;
@@ -48,8 +44,8 @@ function countByText(text: string): number {
 }
 
 describe('Bug#40 — 右键上下文菜单双重渲染', () => {
-  it('右键画布空白后，同一菜单项只应渲染一份（且无 antd Dropdown 容器）', async () => {
-    const { container, unmount } = render(
+  it('右键画布空白后，同一菜单项只应渲染一份', async () => {
+    const { container, unmount } = renderWithProviders(
       <WorkflowEditor
         pipeline={makeSimplePipeline()}
         selectedNodeId={null}
@@ -72,8 +68,8 @@ describe('Bug#40 — 右键上下文菜单双重渲染', () => {
       expect(countByText('添加 SubPipeline')).toBeGreaterThan(0);
     });
 
-    // 不应存在 antd Dropdown 容器（应移除冗余的 antd Dropdown，仅保留自定义 div）
-    expect(document.querySelector('.ant-dropdown')).toBeNull();
+    // 页面中只应存在一个菜单容器（Radix DropdownMenu portal）
+    expect(document.querySelectorAll('[role="menu"]').length).toBe(1);
 
     // 菜单项"添加 SubPipeline"在文档中只应出现 1 次（双重渲染会出现 2 次）
     expect(countByText('添加 SubPipeline')).toBe(1);

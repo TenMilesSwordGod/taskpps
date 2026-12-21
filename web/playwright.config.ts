@@ -1,44 +1,45 @@
-import { defineConfig } from '@playwright/test';
+import { defineConfig, devices } from '@playwright/test'
 
 /**
- * Playwright e2e 测试配置（issue #206）。
+ * Playwright e2e 配置（v2 2026-12，全新套件）
  *
- * 设计决策（为什么这么写）：
- * - 使用 Vite dev server 作为 webServer，无需预构建，与开发体验一致。
- * - reuseExistingServer 在 CI 环境下为 false（启动独立 server），
- *   本地开发时复用已有 dev server 避免端口冲突。
- * - baseURL 指向 /e2e/workflow-editor 测试专页，绕过认证和 API 依赖。
- * - 仅配置 chromium 浏览器，减少环境依赖和安装时间。
+ * 为什么这么写：
+ * - 旧 12 个 e2e 与 AntD DOM 强耦合且依赖 /e2e 测试专用页面，已整套删除；
+ * - 新套件直接对「真实部署环境」跑端到端旅程：默认指向 Docker 审阅实例（26522），
+ *   不再使用 webServer/mock 路由，验证的是真实后端 + 真实种子数据 + 新前端；
+ * - 可用 PLAYWRIGHT_BASE_URL 指向其他环境（如临时容器/预发）；凭据可用
+ *   E2E_REVIEW_USERNAME / E2E_REVIEW_PASSWORD 覆盖；
+ * - 串行（workers=1）避免多个用例同时修改真实数据互相干扰；每个测试用独立 context，
+ *   登录态与 localStorage 天然隔离；测试内产生的临时数据（文件夹等）会清理。
  */
+const baseURL = process.env.PLAYWRIGHT_BASE_URL || 'http://127.0.0.1:26522'
+
 export default defineConfig({
   testDir: './e2e',
-  timeout: 30000,
-  expect: { timeout: 10000 },
+  timeout: 60_000,
+  expect: { timeout: 12_000 },
+  fullyParallel: false,
+  workers: 1,
+  retries: 0,
+  reporter: [
+    ['list'],
+    ['html', { outputFolder: 'playwright-report', open: 'never' }],
+  ],
   use: {
-    baseURL: 'http://localhost:5173',
+    baseURL,
     headless: true,
     viewport: { width: 1440, height: 900 },
-  },
-  webServer: {
-    command: 'npm run dev',
-    url: 'http://localhost:5173',
-    reuseExistingServer: !process.env.CI,
-    timeout: 30000,
-    // 绕过环境代理（curl 经 http_proxy 访问 localhost 会 502）
-    env: {
-      ...process.env,
-      http_proxy: '',
-      https_proxy: '',
-      HTTP_PROXY: '',
-      HTTPS_PROXY: '',
-      no_proxy: 'localhost,127.0.0.1',
-      NO_PROXY: 'localhost,127.0.0.1',
-    },
+    locale: 'zh-CN',
+    actionTimeout: 12_000,
+    navigationTimeout: 25_000,
+    trace: 'retain-on-failure',
+    screenshot: 'only-on-failure',
+    video: 'off',
   },
   projects: [
     {
       name: 'chromium',
-      use: { browserName: 'chromium' },
+      use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 } },
     },
   ],
-});
+})

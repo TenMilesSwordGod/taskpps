@@ -9,11 +9,9 @@
  * v2 (2026-09, issue #216): 未保存标记/离开守卫已实现，用例已转为常规断言。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, cleanup } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Routes, Route } from 'react-router-dom'
-import { App as AntdApp, message } from 'antd'
-import type { ReactNode } from 'react'
+import { renderWithProviders, screen, fireEvent, cleanup } from '@/test/render'
+import { Routes, Route } from 'react-router-dom'
+import { toast } from 'sonner'
 import type { PipelineDetail } from '@/types'
 
 const RAW_YAML = `name: raw-fidelity
@@ -42,6 +40,8 @@ const mockMutateByFile = vi.fn()
 vi.mock('@/api/pipelines', () => ({
   usePipelineById: () => ({ data: mockPipeline, isLoading: false }),
   usePipelineByFile: () => ({ data: undefined, isLoading: false }),
+  // v12 (2026-12): 详情页标题元信息会读取列表缓存（匹配文件路径/最近运行）；测试里返回空列表
+  usePipelines: () => ({ data: { items: [], folders: [] } }),
   useSavePipelineById: () => ({ mutate: mockMutateById, isPending: false }),
   useSavePipelineByFile: () => ({ mutate: mockMutateByFile, isPending: false }),
 }))
@@ -82,28 +82,19 @@ vi.mock('@/features/pipelines/YamlEditor', async () => {
 
 const PipelineDetailPage = (await import('@/features/pipelines/PipelineDetailPage')).default
 
-function Wrapper({ children }: { children: ReactNode }) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
-  return (
-    <QueryClientProvider client={qc}>
-      <AntdApp>
-        <MemoryRouter initialEntries={['/pipelines/proj-1/def-12345678']}>
-          <Routes>
-            <Route path="/pipelines/:projectId/:definitionId" element={children} />
-          </Routes>
-        </MemoryRouter>
-      </AntdApp>
-    </QueryClientProvider>
+/** v8 (2026-12): 迁移后统一走 renderWithProviders；保存反馈改由 sonner Toaster 承载 */
+function renderPage() {
+  return renderWithProviders(
+    <Routes>
+      <Route path="/pipelines/:projectId/:definitionId" element={<PipelineDetailPage />} />
+    </Routes>,
+    { route: '/pipelines/proj-1/def-12345678' },
   )
 }
 
 /** 打开 YAML 编辑器并返回输入框 */
 function openEditor() {
-  render(
-    <Wrapper>
-      <PipelineDetailPage />
-    </Wrapper>,
-  )
+  renderPage()
   fireEvent.click(screen.getByText('YAML 编辑器'))
   return screen.getByLabelText('yaml-input') as HTMLInputElement
 }
@@ -113,14 +104,22 @@ beforeEach(() => {
   mockMutateByFile.mockReset()
 })
 
-afterEach(() => cleanup())
+afterEach(() => {
+  // v8 (2026-12): 清理 sonner 全局队列，避免跨用例残留 toast DOM
+  toast.dismiss()
+  cleanup()
+})
 
 describe('<PipelineDetailPage /> 查看模式 YAML UX-未保存状态', () => {
   it('UX-修改 YAML 后展示「未保存」标记，提示用户改动未落盘', () => {
     const input = openEditor()
     fireEvent.change(input, { target: { value: RAW_YAML + '\n# changed' } })
 
-    expect(screen.getByText(/未保存/)).toBeInTheDocument()
+    const mark = screen.getByText('未保存')
+    expect(mark).toBeInTheDocument()
+    // v12 (2026-12-18): v10 去 AI 感后未保存提示改为红点 + 文本，不再使用描边胶囊 Badge
+    expect(mark).toHaveClass('text-destructive')
+    expect(mark.querySelector('span')).toHaveClass('bg-destructive')
   })
 
   it('UX-查看模式存在未保存修改时注册 beforeunload 守卫，防止关闭标签页丢失', () => {
@@ -140,28 +139,38 @@ describe('<PipelineDetailPage /> 查看模式 YAML UX-保存反馈', () => {
     fireEvent.click(screen.getByText('mock-save'))
 
     expect(mockMutateById).toHaveBeenCalledWith('name: changed\npipelines: []\n', expect.any(Object))
+    // v8 (2026-12): 打开编辑器后工具栏入口切换为“关闭编辑器”
+    expect(screen.getByRole('button', { name: /关闭编辑器/ })).toBeInTheDocument()
   })
 
   it('UX-保存成功后提示「已保存」', () => {
-    const successSpy = vi.spyOn(message, 'success')
     mockMutateById.mockImplementation((_content: string, opts?: { onSuccess?: () => void }) => opts?.onSuccess?.())
     const input = openEditor()
     fireEvent.change(input, { target: { value: 'name: changed\npipelines: []\n' } })
     fireEvent.click(screen.getByText('mock-save'))
 
-    expect(successSpy).toHaveBeenCalledWith('已保存')
-    successSpy.mockRestore()
+    // v8 (2026-12): AntD message → sonner toast，通过 renderWithProviders 内置 Toaster 断言可见反馈
+    return expect(screen.findByText('已保存')).resolves.toBeInTheDocument()
   })
 
   it('UX-保存失败时提示失败原因且编辑器内容保留（不丢用户输入）', () => {
-    const errorSpy = vi.spyOn(message, 'error')
     mockMutateById.mockImplementation((_content: string, opts?: { onError?: (e: Error) => void }) => opts?.onError?.(new Error('409 冲突')))
     const input = openEditor()
     fireEvent.change(input, { target: { value: 'name: changed\npipelines: []\n' } })
     fireEvent.click(screen.getByText('mock-save'))
 
-    expect(errorSpy).toHaveBeenCalledWith('保存失败: 409 冲突')
-    expect((screen.getByLabelText('yaml-input') as HTMLInputElement).value).toBe('name: changed\npipelines: []\n')
-    errorSpy.mockRestore()
+    return screen.findByText('保存失败: 409 冲突').then(() => {
+      expect((screen.getByLabelText('yaml-input') as HTMLInputElement).value).toBe('name: changed\npipelines: []\n')
+    })
+  })
+
+  it('UX-空内容保存给出明确错误反馈且不发请求（不静默失败）', () => {
+    const input = openEditor()
+    fireEvent.change(input, { target: { value: '' } })
+    fireEvent.click(screen.getByText('mock-save'))
+
+    return screen.findByText('YAML 内容为空，无法保存').then(() => {
+      expect(mockMutateById).not.toHaveBeenCalled()
+    })
   })
 })

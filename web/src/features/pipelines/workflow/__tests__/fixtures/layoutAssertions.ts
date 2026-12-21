@@ -20,14 +20,15 @@ export interface NodeRect {
 }
 
 const DEFAULT_SIZES: Record<string, { width: number; height: number }> = {
-  editorTask: { width: 180, height: 56 },
-  editorPostChild: { width: 180, height: 56 },
-  editorStartEnd: { width: 64, height: 28 },
-  editorPostParent: { width: 220, height: 100 },
-  editorSubPipeline: { width: 220, height: 120 },
-  editorPipeline: { width: 400, height: 200 },
+  // v10 (2026-12): 与 nodeMetrics 对齐（Railway 式紧凑卡片 280×50）
+  editorTask: { width: 280, height: 50 },
+  editorPostChild: { width: 280, height: 50 },
+  editorStartEnd: { width: 72, height: 24 },
+  editorPostParent: { width: 280, height: 140 },
+  editorSubPipeline: { width: 320, height: 140 },
+  editorPipeline: { width: 640, height: 360 },
 };
-const FALLBACK = { width: 180, height: 56 };
+const FALLBACK = { width: 280, height: 50 };
 
 /** 与实现一致的尺寸读取 */
 export function nodeSizeOf(n: Node): { width: number; height: number } {

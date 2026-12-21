@@ -1,82 +1,112 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
-import { App as AntdApp } from 'antd'
+import { screen, waitFor, renderWithProviders, userEvent } from '@/test/render'
 import CreatePipelineModal from '../CreatePipelineModal'
 
-const mockNavigate = vi.fn()
+const mocks = vi.hoisted(() => ({
+  navigate: vi.fn(),
+  useProjects: vi.fn(),
+  usePipelines: vi.fn(),
+  createPipeline: vi.fn(),
+}))
+
 vi.mock('react-router-dom', async () => {
   const actual = await vi.importActual<typeof import('react-router-dom')>('react-router-dom')
-  return { ...actual, useNavigate: () => mockNavigate }
+  return { ...actual, useNavigate: () => mocks.navigate }
+})
+vi.mock('@/api/projects', () => ({
+  useProjects: () => mocks.useProjects(),
+}))
+vi.mock('@/api/pipelines', () => ({
+  usePipelines: () => mocks.usePipelines(),
+  useCreatePipeline: () => ({ mutateAsync: mocks.createPipeline, isPending: false }),
+}))
+
+const project = { id: 'p1', name: 'Proj1', workdir: '/x', created_at: '', updated_at: '' }
+
+beforeEach(() => {
+  mocks.navigate.mockReset()
+  mocks.useProjects.mockReset().mockReturnValue({ data: [project] })
+  mocks.usePipelines.mockReset().mockReturnValue({ data: { items: [], folders: [] } })
+  mocks.createPipeline.mockReset()
 })
 
-const mockUseProjects = vi.fn()
-vi.mock('@/api/projects', () => ({
-  useProjects: () => mockUseProjects(),
-}))
-
-const mockUsePipelines = vi.fn()
-const mockCreatePipeline = vi.fn()
-vi.mock('@/api/pipelines', () => ({
-  usePipelines: () => mockUsePipelines(),
-  useCreatePipeline: () => ({ mutateAsync: mockCreatePipeline, isPending: false }),
-}))
-
-function Wrapper({ children }: { children: React.ReactNode }) {
-  return <AntdApp>{children}</AntdApp>
-}
-
 describe('<CreatePipelineModal /> v3', () => {
-  beforeEach(() => {
-    mockNavigate.mockReset()
-    mockUseProjects.mockReset()
-    mockUsePipelines.mockReset()
-    mockCreatePipeline.mockReset()
-    mockUseProjects.mockReturnValue({ data: [{ id: 'p1', name: 'Proj1', workdir: '/x' }] })
-    mockUsePipelines.mockReturnValue({ data: { items: [], folders: [] } })
-  })
-
   it('单一项目默认选中：创建空白模板并跳转编辑页', async () => {
-    mockCreatePipeline.mockResolvedValue({ status: 'ok', file: 'demo.yaml', definition_id: 'def-1' })
+    mocks.createPipeline.mockResolvedValue({ status: 'ok', file: 'demo.yaml', definition_id: 'def-1' })
     const onClose = vi.fn()
     const user = userEvent.setup()
-    render(<CreatePipelineModal open onClose={onClose} />, { wrapper: Wrapper })
+    renderWithProviders(<CreatePipelineModal open onClose={onClose} />)
 
+    const projectSelect = () => screen.getByRole('combobox', { name: /所属项目/ })
+    await waitFor(() => expect(projectSelect()).toHaveTextContent('Proj1'))
     await user.type(screen.getByPlaceholderText(/deploy\.yaml/), 'demo')
     await user.click(screen.getByRole('button', { name: '创建并编辑' }))
 
-    await waitFor(() => expect(mockCreatePipeline).toHaveBeenCalledTimes(1))
-    const arg = mockCreatePipeline.mock.calls[0][0]
+    await waitFor(() => expect(mocks.createPipeline).toHaveBeenCalledTimes(1))
+    const arg = mocks.createPipeline.mock.calls[0][0]
     expect(arg.projectId).toBe('p1')
     expect(arg.file).toBe('demo.yaml')
     expect(arg.content).toContain('name: demo')
     expect(arg.content).toContain('tasks: []')
     expect(onClose).toHaveBeenCalled()
-    expect(mockNavigate).toHaveBeenCalledWith('/pipelines/p1/def-1')
+    expect(mocks.navigate).toHaveBeenCalledWith('/pipelines/p1/def-1')
   })
 
   it('文件夹 + 示例模板：生成嵌套路径与 shell 示例内容', async () => {
-    mockCreatePipeline.mockResolvedValue({ status: 'ok', file: 'debug/deploy.yaml', definition_id: 'def-2' })
+    mocks.createPipeline.mockResolvedValue({ status: 'ok', file: 'debug/deploy.yaml', definition_id: 'def-2' })
     const user = userEvent.setup()
-    render(<CreatePipelineModal open onClose={vi.fn()} />, { wrapper: Wrapper })
+    renderWithProviders(<CreatePipelineModal open onClose={vi.fn()} />)
 
-    // AutoComplete 的 placeholder 渲染为 span 而非 input 属性，按 combobox 顺序取文件夹输入框
-    const combos = screen.getAllByRole('combobox')
-    await user.type(combos[1], 'debug/')
+    await waitFor(() =>
+      expect(screen.getByRole('combobox', { name: /所属项目/ })).toHaveTextContent('Proj1'),
+    )
+    await user.type(
+      screen.getByPlaceholderText('例如：deploy/prod，留空则放在 pipelines/ 根目录'),
+      'debug/',
+    )
     await user.type(screen.getByPlaceholderText(/deploy\.yaml/), 'deploy')
-    await user.click(screen.getByText('示例（shell 任务）'))
+    await user.click(screen.getByRole('radio', { name: /示例（shell 任务）/ }))
     await user.click(screen.getByRole('button', { name: '创建并编辑' }))
 
-    await waitFor(() => expect(mockCreatePipeline).toHaveBeenCalledTimes(1))
-    const arg = mockCreatePipeline.mock.calls[0][0]
+    await waitFor(() => expect(mocks.createPipeline).toHaveBeenCalledTimes(1))
+    const arg = mocks.createPipeline.mock.calls[0][0]
     expect(arg.file).toBe('debug/deploy.yaml')
     expect(arg.content).toContain('echo "Hello from taskpps"')
   })
 
-  it('无项目时禁用创建并提示先注册项目', () => {
-    mockUseProjects.mockReturnValue({ data: [] })
-    render(<CreatePipelineModal open onClose={vi.fn()} />, { wrapper: Wrapper })
+  it('非法文件名展示校验错误且不调用接口', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<CreatePipelineModal open onClose={vi.fn()} />)
+    await waitFor(() =>
+      expect(screen.getByRole('combobox', { name: /所属项目/ })).toHaveTextContent('Proj1'),
+    )
+    await user.type(screen.getByPlaceholderText(/deploy\.yaml/), 'bad name!')
+    await user.click(screen.getByRole('button', { name: '创建并编辑' }))
+    expect(await screen.findByText('仅支持中英文、数字、点、下划线和短横线')).toBeInTheDocument()
+    expect(mocks.createPipeline).not.toHaveBeenCalled()
+  })
 
+  it('文件名省略后缀时自动补 .yaml；空文件名报错', async () => {
+    mocks.createPipeline.mockResolvedValue({ status: 'ok', file: 'hello.yaml', definition_id: 'def-3' })
+    const user = userEvent.setup()
+    renderWithProviders(<CreatePipelineModal open onClose={vi.fn()} />)
+    await waitFor(() =>
+      expect(screen.getByRole('combobox', { name: /所属项目/ })).toHaveTextContent('Proj1'),
+    )
+    await user.click(screen.getByRole('button', { name: '创建并编辑' }))
+    expect(await screen.findByText('请输入文件名')).toBeInTheDocument()
+    expect(mocks.createPipeline).not.toHaveBeenCalled()
+
+    await user.type(screen.getByPlaceholderText(/deploy\.yaml/), 'hello')
+    await user.click(screen.getByRole('button', { name: '创建并编辑' }))
+    await waitFor(() => expect(mocks.createPipeline).toHaveBeenCalledTimes(1))
+    expect(mocks.createPipeline.mock.calls[0][0].file).toBe('hello.yaml')
+  })
+
+  it('无项目时提示先注册项目并禁用项目选择', () => {
+    mocks.useProjects.mockReturnValue({ data: [] })
+    renderWithProviders(<CreatePipelineModal open onClose={vi.fn()} />)
     expect(screen.getByText('暂无可选项目，请先注册项目目录')).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: /所属项目/ })).toBeDisabled()
   })
 })

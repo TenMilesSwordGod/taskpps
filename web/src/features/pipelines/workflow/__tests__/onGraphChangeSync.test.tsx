@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { createRef } from 'react';
-import { render, waitFor, fireEvent } from '@testing-library/react';
+import { waitFor, fireEvent, screen } from '@testing-library/react';
+import { renderWithProviders } from '@/test/render';
 import WorkflowEditor, { type WorkflowEditorRef } from '../WorkflowEditor';
 
 /**
@@ -15,7 +16,7 @@ describe('WorkflowEditor onGraphChange 同步 (bug #35)', () => {
     const onGraphChange = vi.fn();
     const ref = createRef<WorkflowEditorRef>();
 
-    const { container, unmount } = render(
+    const { container, unmount } = renderWithProviders(
       <WorkflowEditor
         ref={ref}
         pipeline={{ name: 'delete-sync' }}
@@ -53,7 +54,7 @@ describe('WorkflowEditor onGraphChange 同步 (bug #35)', () => {
 
   it('新增节点（拖放路径）后 onGraphChange 收到含新节点的新图', async () => {
     const onGraphChange = vi.fn();
-    const { container, unmount } = render(
+    const { container, unmount } = renderWithProviders(
       <WorkflowEditor
         pipeline={{ name: 'add-sync' }}
         selectedNodeId={null}
@@ -81,6 +82,42 @@ describe('WorkflowEditor onGraphChange 同步 (bug #35)', () => {
     const newNodes = lastCall[0] as { type?: string }[];
     expect(newNodes.some((n) => n.type === 'editorSubPipeline')).toBe(true);
 
+    unmount();
+  });
+
+  it('选中节点按 Delete 键删除后回传新图且触发 onNodeSelect(null)', async () => {
+    const onGraphChange = vi.fn();
+    const onNodeSelect = vi.fn();
+    const { container, unmount } = renderWithProviders(
+      <WorkflowEditor
+        pipeline={{
+          name: 'keyboard-delete',
+          pipelines: [
+            {
+              name: 'build',
+              depends_on: [],
+              tasks: [{ name: 'compile', command: 'echo 1', env: {}, retry: 0, depends_on: [] }],
+            },
+          ],
+        }}
+        selectedNodeId="__task__build.compile"
+        onNodeSelect={onNodeSelect}
+        onGraphChange={onGraphChange}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector('.react-flow')).toBeInTheDocument();
+    });
+
+    const root = screen.getByTestId('workflow-editor-root');
+    fireEvent.keyDown(root, { key: 'Delete' });
+
+    await waitFor(() => expect(onGraphChange).toHaveBeenCalled());
+    const lastCall = onGraphChange.mock.calls[onGraphChange.mock.calls.length - 1];
+    const newNodes = lastCall[0] as { id: string }[];
+    expect(newNodes.find((n) => n.id === '__task__build.compile')).toBeUndefined();
+    expect(onNodeSelect).toHaveBeenCalledWith(null);
     unmount();
   });
 });

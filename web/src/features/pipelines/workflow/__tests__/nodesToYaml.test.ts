@@ -156,7 +156,7 @@ describe('Nodes to YAML serialization', () => {
 
   describe('validation errors', () => {
     it('空 nodes → 生成空 pipeline', () => {
-      const { pipeline, errors } = nodesToYaml([], []);
+      const { pipeline } = nodesToYaml([], []);
       expect(pipeline).toBeDefined();
       expect(pipelinesIsEmpty(pipeline));
     });

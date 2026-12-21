@@ -1,8 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor, fireEvent } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Routes, Route } from 'react-router-dom'
-import { App as AntdApp } from 'antd'
+import { renderWithProviders, screen, waitFor, fireEvent, userEvent } from '@/test/render'
+import { Routes, Route } from 'react-router-dom'
 
 // Mocks（必须在 import 被测组件前声明）
 const mockUseRun = vi.fn()
@@ -27,10 +25,6 @@ vi.mock('@/api/runs', () => ({
 // usePipeline 不应被调用：#57 修复后禁止回退到当前 pipeline 文件
 vi.mock('@/api/pipelines', () => ({
   usePipeline: (file?: string) => mockUsePipeline(file),
-}))
-
-vi.mock('@/components/StatusTag', () => ({
-  default: ({ status }: { status: string }) => <span data-testid="status-tag">{status}</span>,
 }))
 
 // 捕获 TaskTree 收到的 pipeline，用于断言"用的是快照"
@@ -72,9 +66,12 @@ vi.mock('./hooks/useSSELogs', () => ({
     connected: false,
     clearLogs: vi.fn(),
     reconnect: vi.fn(),
+    taskStatusMap: {},
   }),
 }))
 
+// v2 (2026-12): StatusTag 已由共享 StatusBadge 取代，测试不再 mock 旧包装器，
+// 直接渲染真实 StatusBadge（依赖 TooltipProvider，renderWithProviders 已统一提供）
 import RunDetailPage from './RunDetailPage'
 import type { RunResponse, PipelineDetail } from '@/types'
 
@@ -109,20 +106,13 @@ function makePipeline(overrides: Partial<PipelineDetail> = {}): PipelineDetail {
   } as PipelineDetail
 }
 
-function Wrapper({ id }: { id: string }) {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false, gcTime: 0 } },
-  })
-  return (
-    <QueryClientProvider client={qc}>
-      <AntdApp>
-        <MemoryRouter initialEntries={[`/runs/${id}`]}>
-          <Routes>
-            <Route path="/runs/:id" element={<RunDetailPage />} />
-          </Routes>
-        </MemoryRouter>
-      </AntdApp>
-    </QueryClientProvider>
+/** 统一渲染运行详情页（v2 2026-12: 由 renderWithProviders 提供 Router/Query/Tooltip/Toaster） */
+function renderPage(id = 'run-abc') {
+  return renderWithProviders(
+    <Routes>
+      <Route path="/runs/:id" element={<RunDetailPage />} />
+    </Routes>,
+    { route: `/runs/${id}` },
   )
 }
 
@@ -143,7 +133,7 @@ describe('<RunDetailPage /> Issue #57 - 历史运行必须用快照', () => {
     mockUseRun.mockReturnValue({ data: run, isLoading: false })
     mockUsePipelineSnapshot.mockReturnValue({ data: snapshot, isLoading: false, error: null })
 
-    render(<Wrapper id="run-abc" />)
+    renderPage()
 
     await waitFor(() => {
       expect(screen.getByTestId('task-tree')).toBeInTheDocument()
@@ -162,26 +152,42 @@ describe('<RunDetailPage /> Issue #57 - 历史运行必须用快照', () => {
     mockUseRun.mockReturnValue({ data: makeRun(), isLoading: false })
     mockUsePipelineSnapshot.mockReturnValue({ data: undefined, isLoading: true, error: null })
 
-    render(<Wrapper id="run-abc" />)
+    renderPage()
 
     await waitFor(() => {
       expect(screen.getByText(/加载历史快照中/i)).toBeInTheDocument()
     })
     // 此时不应渲染 TaskTree
     expect(screen.queryByTestId('task-tree')).not.toBeInTheDocument()
+    // v8 (2026-12): 快照加载态用官方 Skeleton 占位，不再是一行纯文本
+    expect(document.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(0)
   })
 
   it('快照加载失败时显示错误占位', async () => {
     mockUseRun.mockReturnValue({ data: makeRun(), isLoading: false })
     mockUsePipelineSnapshot.mockReturnValue({ data: undefined, isLoading: false, error: new Error('boom') })
 
-    render(<Wrapper id="run-abc" />)
+    renderPage()
 
     await waitFor(() => {
       expect(screen.getByText(/历史快照加载失败/i)).toBeInTheDocument()
     })
+    // v8 (2026-12): 快照错误态用官方 Alert（ErrorState）承载
+    expect(screen.getByRole('alert')).toBeInTheDocument()
     // 即便出错，也不应回退到 usePipeline
     expect(mockUsePipeline).not.toHaveBeenCalled()
+  })
+
+  it('右侧日志面板包裹在官方 Card 内（终端主题保留在 Card 内部）', async () => {
+    mockUseRun.mockReturnValue({ data: makeRun(), isLoading: false })
+    mockUsePipelineSnapshot.mockReturnValue({ data: makePipeline(), isLoading: false, error: null })
+
+    renderPage()
+
+    await waitFor(() => {
+      expect(screen.getByTestId('log-viewer')).toBeInTheDocument()
+    })
+    expect(screen.getByTestId('log-viewer').closest('[data-slot="card"]')).not.toBeNull()
   })
 
   // v2 (2026-09): 头部重排 — 标题优先、操作右置，锁定信息层级与开关可访问性
@@ -189,7 +195,7 @@ describe('<RunDetailPage /> Issue #57 - 历史运行必须用快照', () => {
     mockUseRun.mockReturnValue({ data: makeRun({ display_name: 'keen_bear', pipeline_name: 'test-pipeline' }), isLoading: false })
     mockUsePipelineSnapshot.mockReturnValue({ data: makePipeline(), isLoading: false, error: null })
 
-    render(<Wrapper id="run-abc" />)
+    renderPage()
 
     const heading = await screen.findByRole('heading', { level: 1 })
     expect(heading).toHaveTextContent('keen_bear')
@@ -205,7 +211,7 @@ describe('<RunDetailPage /> Issue #57 - 历史运行必须用快照', () => {
     mockUseRun.mockReturnValue({ data: makeRun(), isLoading: false })
     mockUsePipelineSnapshot.mockReturnValue({ data: makePipeline(), isLoading: false, error: null })
 
-    render(<Wrapper id="run-abc" />)
+    renderPage()
 
     await waitFor(() => {
       expect(screen.getByTestId('task-tree')).toBeInTheDocument()
@@ -222,11 +228,62 @@ describe('<RunDetailPage /> Issue #57 - 历史运行必须用快照', () => {
     expect(screen.getByTestId('task-tree')).toBeInTheDocument()
   })
 
+  // v11 (2026-12): 页头元信息参考 Prefect 详情页，首屏直接给出耗时/开始时间/任务数（无需悬浮 tooltip）
+  it('页头元信息展示进度、耗时、开始时间与任务数', async () => {
+    mockUseRun.mockReturnValue({
+      data: makeRun({
+        display_name: 'keen_bear',
+        // duration_ms 由服务端计算；页头元信息直接使用该字段（避免客户端时钟偏差）
+        duration_ms: 60000,
+        tasks: [
+          {
+            id: 'tr-1',
+            run_id: 'run-abc',
+            task_name: 'demo.build',
+            subpipeline_name: 'demo',
+            task_type: 'command',
+            status: 'success',
+            exit_code: 0,
+            error: null,
+            log_path: '',
+            started_at: '2026-01-01T00:00:00Z',
+            finished_at: '2026-01-01T00:00:10Z',
+            created_at: '',
+          },
+          {
+            id: 'tr-2',
+            run_id: 'run-abc',
+            task_name: 'demo.test',
+            subpipeline_name: 'demo',
+            task_type: 'command',
+            status: 'failed',
+            exit_code: 1,
+            error: null,
+            log_path: '',
+            started_at: '2026-01-01T00:00:10Z',
+            finished_at: '2026-01-01T00:00:20Z',
+            created_at: '',
+          },
+        ] as never,
+      }),
+      isLoading: false,
+    })
+    mockUsePipelineSnapshot.mockReturnValue({ data: makePipeline(), isLoading: false, error: null })
+
+    renderPage()
+
+    expect(await screen.findByText('开始于')).toBeInTheDocument()
+    expect(screen.getByText('01:00')).toBeInTheDocument()
+    expect(screen.getByText('2 个任务')).toBeInTheDocument()
+    // 任务进度：done 计入 failed，但徽标优先提示失败数（与 ProgressBadge 既有行为一致）
+    expect(screen.getByTestId('progress-badge')).toHaveTextContent('1 失败')
+  })
+
   it('Debug 切换按钮文案稳定，aria-pressed 反映状态', async () => {
     mockUseRun.mockReturnValue({ data: makeRun(), isLoading: false })
     mockUsePipelineSnapshot.mockReturnValue({ data: makePipeline(), isLoading: false, error: null })
 
-    render(<Wrapper id="run-abc" />)
+    renderPage()
 
     const btn = await screen.findByRole('button', { name: 'Debug' })
     expect(btn).toHaveAttribute('aria-pressed', 'false')
@@ -268,13 +325,15 @@ describe('<RunDetailPage /> Issue #57 - 历史运行必须用快照', () => {
     mockUseRun.mockReturnValue({ data: run, isLoading: false })
     mockUsePipelineSnapshot.mockReturnValue({ data: snapshot, isLoading: false, error: null })
 
-    render(<Wrapper id="run-abc" />)
+    const user = userEvent.setup()
+    renderPage()
 
     const badge = await screen.findByTestId('progress-badge')
     // 悬浮前不渲染节点面板，避免头部常驻占位
     expect(screen.queryByTestId('run-stage-panel')).not.toBeInTheDocument()
 
-    fireEvent.mouseEnter(badge)
+    // v2 (2026-12): 迁移到 Radix Popover 后以 pointer enter 触发（hover 会同时派发 pointer 事件）
+    await user.hover(badge)
 
     await waitFor(() => {
       expect(screen.getByTestId('run-stage-panel')).toBeInTheDocument()
@@ -284,5 +343,47 @@ describe('<RunDetailPage /> Issue #57 - 历史运行必须用快照', () => {
     const lastProps = mockRunStagePanelProps.mock.calls.at(-1)![0] as { pipeline: PipelineDetail; taskRuns: unknown[] }
     expect(lastProps.pipeline.id).toBe('snapshot-v1')
     expect(lastProps.taskRuns).toHaveLength(1)
+  })
+
+  it('运行中显示取消运行，经 ConfirmDialog 确认后调用取消接口并提示成功', async () => {
+    const mutateAsync = vi.fn().mockResolvedValue({})
+    mockUseCancelRun.mockReturnValue({ mutateAsync, isPending: false })
+    mockUseRun.mockReturnValue({ data: makeRun({ status: 'running' }), isLoading: false })
+    mockUsePipelineSnapshot.mockReturnValue({ data: makePipeline(), isLoading: false, error: null })
+
+    const user = userEvent.setup()
+    renderPage()
+
+    await user.click(await screen.findByRole('button', { name: /取消运行/ }))
+
+    // Popconfirm 迁移为 ConfirmDialog（AlertDialog）：未确认前不触发接口
+    const dialog = await screen.findByRole('alertdialog')
+    expect(dialog).toHaveTextContent('确认取消运行？')
+    expect(mutateAsync).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: '确认取消' }))
+
+    await waitFor(() => {
+      expect(mutateAsync).toHaveBeenCalledWith('run-abc')
+    })
+    expect(await screen.findByText('已取消运行')).toBeInTheDocument()
+  })
+
+  it('失败原因横幅可关闭，且不再显示失败信息', async () => {
+    mockUseRun.mockReturnValue({
+      data: makeRun({ status: 'failed', error: '构建脚本退出码 2' }),
+      isLoading: false,
+    })
+    mockUsePipelineSnapshot.mockReturnValue({ data: makePipeline(), isLoading: false, error: null })
+
+    renderPage()
+
+    expect(await screen.findByText('失败原因')).toBeInTheDocument()
+    expect(screen.getByText('构建脚本退出码 2')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '关闭失败原因' }))
+
+    expect(screen.queryByText('失败原因')).not.toBeInTheDocument()
+    expect(screen.queryByText('构建脚本退出码 2')).not.toBeInTheDocument()
   })
 })

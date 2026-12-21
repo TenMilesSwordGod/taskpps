@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { App as AntdApp } from 'antd'
-import type { DataNode } from 'antd/es/tree'
-import ArtifactsDrawer, { getCheckedItems } from './ArtifactsDrawer'
+import { renderWithProviders, screen, waitFor } from '@/test/render'
+import ArtifactsDrawer, {
+  getCheckedItems,
+  type ArtifactLeafNode,
+  type ArtifactTreeNode,
+} from './ArtifactsDrawer'
 
 // ---- Mocks for api/runs ----
 const mockUseArtifacts = vi.fn()
@@ -42,17 +43,9 @@ function makeResponse(overrides: Partial<ArtifactListResponse> = {}): ArtifactLi
   return { run_id: 'test-run-1', default: [], artifacts: [], ...overrides }
 }
 
-function Wrapper({ children }: { children: React.ReactNode }) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
-  return (
-    <QueryClientProvider client={qc}>
-      <AntdApp>{children}</AntdApp>
-    </QueryClientProvider>
-  )
-}
-
-function buildLeaf(key: string, item: ArtifactItem): DataNode {
-  return { title: item.path, key, item } as DataNode
+/** v2 (2026-12): 迁移后产物树节点类型由 ArtifactsDrawer 自行导出，测试不再依赖 AntD DataNode */
+function buildLeaf(key: string, item: ArtifactItem): ArtifactLeafNode {
+  return { title: item.path, key, item }
 }
 
 // ====================================================================
@@ -62,11 +55,10 @@ function buildLeaf(key: string, item: ArtifactItem): DataNode {
 describe('getCheckedItems — Bug #142 勾选后报 "object is not iterable" 修复', () => {
   const item1 = makeArtifact({ task_name: 'build', path: 'out.exe' })
   const item2 = makeArtifact({ task_name: 'build', path: 'build.log' })
-  const tree: DataNode[] = [
+  const tree: ArtifactTreeNode[] = [
     {
       title: 'build',
       key: 'build',
-      selectable: false,
       children: [
         buildLeaf('build/out.exe', item1),
         buildLeaf('build/build.log', item2),
@@ -97,7 +89,7 @@ describe('getCheckedItems — Bug #142 勾选后报 "object is not iterable" 修
   })
 
   it('树为空 children 时不报错', () => {
-    const emptyTree: DataNode[] = [{ title: 'empty', key: 'empty', children: [] }]
+    const emptyTree: ArtifactTreeNode[] = [{ title: 'empty', key: 'empty', children: [] }]
     expect(() => {
       const items = getCheckedItems([], emptyTree)
       expect(items).toHaveLength(0)
@@ -124,11 +116,7 @@ describe('<ArtifactsDrawer /> — Bug #142 组件渲染不崩溃', () => {
     })
 
     expect(() => {
-      render(
-        <Wrapper>
-          <ArtifactsDrawer runId="run-1" open={true} onClose={vi.fn()} />
-        </Wrapper>,
-      )
+      renderWithProviders(<ArtifactsDrawer runId="run-1" open={true} onClose={vi.fn()} />)
     }).not.toThrow()
 
     await waitFor(() => {
@@ -149,11 +137,7 @@ describe('<ArtifactsDrawer /> — Bug #142 组件渲染不崩溃', () => {
     })
 
     expect(() => {
-      render(
-        <Wrapper>
-          <ArtifactsDrawer runId="run-1" open={true} onClose={vi.fn()} />
-        </Wrapper>,
-      )
+      renderWithProviders(<ArtifactsDrawer runId="run-1" open={true} onClose={vi.fn()} />)
     }).not.toThrow()
 
     await waitFor(() => {
@@ -174,11 +158,7 @@ describe('<ArtifactsDrawer /> — Bug #142 组件渲染不崩溃', () => {
     })
 
     expect(() => {
-      render(
-        <Wrapper>
-          <ArtifactsDrawer runId="run-1" open={true} onClose={vi.fn()} />
-        </Wrapper>,
-      )
+      renderWithProviders(<ArtifactsDrawer runId="run-1" open={true} onClose={vi.fn()} />)
     }).not.toThrow()
 
     await waitFor(() => {
@@ -199,11 +179,7 @@ describe('<ArtifactsDrawer /> — Bug #142 组件渲染不崩溃', () => {
     })
 
     expect(() => {
-      render(
-        <Wrapper>
-          <ArtifactsDrawer runId="run-1" open={true} onClose={vi.fn()} />
-        </Wrapper>,
-      )
+      renderWithProviders(<ArtifactsDrawer runId="run-1" open={true} onClose={vi.fn()} />)
     }).not.toThrow()
 
     await waitFor(() => {

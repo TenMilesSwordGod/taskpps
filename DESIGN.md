@@ -1,46 +1,106 @@
-# DESIGN.md
+# DESIGN.md — Taskpps Web 当前设计系统（v10，2026-12-18）
 
-> 记录于 2026-07 全站外观改造完成后，从建成代码归纳（ground truth over intention）。
-> v4 (2026-07) 更新：用户反馈橙色刺激，整体改为"主要黑与白"。
+> **当前版本：v10「Apple × Vercel / Linear 去 AI 感重设计」**（覆盖 v9 的钴蓝 + Prefect 操作台视觉；v9 及更早历史见 `docs/review/round4-audit.md`、旧文档与工作区演进注释）。
+> 用户反馈驱动：v9 仍被指出“**还是非常 AI**”，要求“**参考 Apple 的设计风格，设计 Vercel / Linear 这样的样式**”，并授权“**不一定要原来的接口，允许修改后端或者 client 端，样式好好研究下组件**”。
+> 本轮按 AGENTS.md 强制 Skill/上下文规则执行：真实参考产品研究 → v9 逐页/组件审计 → v10 规格 → 公共组件与页面实现 → 真实截图迭代 → Impeccable 巡检（见 `docs/review/round5-impeccable.md`）。
+> 范围：只做桌面 Web，验收 1440×900，1280×800 不横向溢出；真实后端数据，不 mock/不伪造趋势。
 
-## 视觉世界：黑白极简（Monochrome）
+## 1. 参考产品与原则（本轮真实研究）
 
-TaskPPS Web 的视觉语言。早期「工程蓝图」冷 slate 体系 → v3「暖橙工作台」n8n 橙 #FF6D5A
-→ v4 黑白化。用户锁定的方向：主要黑与白，仅保留语义状态色。
+| 参考 | 本轮观察 | 落地 |
+|---|---|---|
+| **Apple**（apple.com / Mac / macOS 27 / HIG 实拍，`.debug/round5/references/apple-*.png`） | 大号紧字距标题、黑白/极少色、**胶囊主 CTA**、**灰轨道 + 黑/白选中胶囊的分段控件**（apple-mac “All products”）、大量留白、毛玻璃卡片/材质 | 32px PageHeader、黑白胶囊主按钮、`SegmentedControl`、胶囊 `SearchField`、玻璃侧栏/顶栏、登录毛玻璃卡、苹果蓝仅用于链接/焦点/选中 |
+| **Linear**（`linear-home.png` + `https://linear.app/now/behind-the-latest-design-refresh` 原文） | “**Don’t compete for attention you haven’t earned**”：侧栏暗几档、图标更小/更少、**去掉彩色 icon 背景**、tab 更紧凑；“**Structure should be felt not seen**”：更少更柔的分隔线、圆角化；冷蓝灰改为**更暖的中性灰** | 侧栏退到背景、图标 16px 单色、移除彩色 icon 瓦片与彩色徽章墙、hairline + 留白代替容器套容器、暖纸白/暖近黑表面、状态=点+文字 |
+| **Vercel**（`vercel-home.png`、`vercel-blog.png`） | 黑白主 CTA、`#fafafa` 画布 + 白卡 hairline、大字号编辑感排版、胶囊搜索、极简产品表 | 白色卡片、黑/白胶囊、Inter 大标题与紧 tracking、安静表格、无渐变/发光装饰 |
+| **Apple HIG**（`apple-hig.png` + HIG 入口） | Clarity/Deference/Depth：内容优先、装饰退后、材质建立层次；大标题、细分割线、蓝色链接 | 去除数字时钟/日期/无意义小标签，内容区 `p-8`；通知/弹层材质化 |
+| **v9 审计**（`docs/review/round5-audit.md`） | 失败不在换色，而在通用 AI 后台模板：彩色 icon 瓦片、多色徽章/矩阵/ribbon、多栏 KPI+侧卡、钴蓝到处抢注意力、时钟/面包屑堆叠 | 全面去彩色底/去矩阵/去 ribbon/合并面板；组件层重写 |
 
-### 设计机制（一句话）
-一个自托管编排工具台 —— 中性灰打底，黑色贯穿"动作/激活/运行"，
-日志与 REPL 用深色终端面板制造对焦时刻。拒绝高饱和品牌色与"同尺寸卡片堆砌"。
+**v10 的一句话方向**：Apple 的排版、留白、胶囊控件与毛玻璃层次 + Linear 的“内容优先、结构若隐若现、暖中性” + Vercel 的黑白主操作与工程精度。
 
-### 色彩（token 来源：`web/src/theme/antd.ts`、`web/src/index.css`、`nodes/nodeTokens.ts`）
-- 背景中性灰 `#F5F5F5`，内容区近白 `#FAFAFA`，表面纯白 `#FFFFFF`
-- 主色黑 `#1F1F1F`（hover `#3A3A3A`，软调 `#F0F0F0`，选中底 `rgba(31,31,31,0.10)`）
-- 墨色 `#262626` / `#525252` / `#8C8C8C`（近黑三级）
-- 发丝线 `#E0E0E0`（表格/输入框边框），分割线 `#E8E8E8`
-- 语义状态色：成功 `#10B981`、失败 `#EF4444`、跳过 `#F59E0B`、运行 `#1F1F1F`、
-  pending/cancelled `#8C8C8C`；类型色（节点/命令）沿用原语义色
-- 阴影：柔和多层 `rgba(30,25,20,0.06/0.04)`；**elevation 二选一** —— 卡片去边框用阴影，
-  表格/输入框用发丝边框，避免幽灵卡片
+## 2. 色彩与 Token（`web/src/index.css`）
 
-### 字体与排版
-- Inter + Noto Sans（UI 文本）、JetBrains Mono（任务名/类型/日志/代码）
-- 圆角：控制件 8、卡片 12、登录卡 16；数据表格紧凑行高
+从 v9 的“钴蓝 + 深蓝灰”切到 **黑白 primary + 暖中性灰 + Apple system blue 仅做交互**。状态色只用于小圆点/短文本，不做彩色底徽章墙。业务代码禁止 hex / 手写 `dark:` 颜色。
 
-### 组件语言
-- 侧栏/顶栏白底 + 发丝边框；菜单激活态黑灰软底
-- 主按钮黑色实心（白字）；链接/激活态黑色
-- 卡片柔和阴影去边框；表格表头近白、行 hover 黑灰调
-- 状态徽章（StatusTag）软底 + 色点；DAG 节点白卡 + 类型色图标 + 状态晕染边框，
-  运行中节点黑色脉冲，选中黑色描边
+| Token | Light | Dark | 用途 |
+|---|---|---|---|
+| `--background` | `#f6f6f5`（暖纸白） | `#09090a`（近黑） | 页面底 / 架构背景 |
+| `--card` / `--popover` | `#ffffff` / `#ffffff` | `#131314` / `#1c1c1e` | 卡片 / 浮层 |
+| `--foreground` | `#1d1d1f`（Apple label） | `#f5f5f7` | 主文字 |
+| `--muted-foreground` | `#636368`（v10.1 对比度修复） | `#98989d` | 次级文字 |
+| `--muted` / `--secondary` | `#f2f2f1` / `#efefee` | `#202022` / `#1c1c1e` | 安静填充 / 次要控件底 |
+| `--primary` / `-foreground` | `#1d1d1f` / `#ffffff`（黑胶囊） | `#f5f5f7` / `#0a0a0a`（白胶囊） | 唯一主操作、选中态反相 |
+| `--accent` / `-foreground` | 黑 4.8% / `#1d1d1f` | 白 7% / `#f5f5f7` | hover/selected 中性 wash |
+| `--border` / `--input` | 黑 9% / 黑 12% | 白 9% / 白 14% | hairline / 输入边框 |
+| `--ring` / `--link` | `#0071e3`（Apple blue） | `#2997ff` | **仅** focus、链接、选中条、图表/状态辅助 |
+| `--success` / `--warning` / `--destructive` | `#1e7a34` / `#b25000` / `#d70015`（v10.1 成功绿对比度修复） | `#30d158` / `#ffb340` / `#ff453a` | 状态点与短文本、极少量 Alert/危险按钮 |
+| `--chart-1..5` | `#1d1d1f`（主线）/ `#0071e3` / `#1e7a34` / `#b25000` / `#d70015` | `#f5f5f7` / `#2997ff` / `#30d158` / `#ffb340` / `#ff453a` | 图表主线单色（失败点语义色），避免彩虹/蓝渐变 |
+| `--sidebar` / `--sidebar-accent` | `#f6f6f5`（玻璃 75%）/ 黑 5.5% | `#0a0a0b`（玻璃）/ 白 7% | 玻璃侧栏 / 中性选中（不再是蓝色 pill） |
+| `--overlay` / `--terminal` / `--canvas` / `--canvas-dot` / `--edge` | 黑 30% / `#111112` / `#fbfbfb` / 黑 10% / `#b8b8bd` | 黑 65% / `#0e0e0f` / `#101011` / 白 9% / `#55555a` | 弹层、深色日志终端、浅/深点阵画布、边 |
+| `--radius` | `0.75rem`（lg 12 / xl 16.8 / 2xl 21.6 / 3xl 26.4px） | 同 | 卡片 22px、弹层 26px、控件 12–16px、按钮/分段胶囊 |
+| `--shadow-soft` / `--shadow-float` | `0 1px 2px rgb(0 0 0/.03), 0 8px 24px -12px rgb(0 0 0/.10)` / `0 24px 60px -24px rgb(0 0 0/.22)` | 黑底柔影 | 浮层用 float，普通卡片几乎无阴影 |
 
-### 签名元素
-- **DAG 画布**：暖白底 + 点阵（#CBD5E1 dots，与查看模式一致）
-- **深色终端面板**（LogViewer / REPL / YAML 编辑器右侧）：`#111827` 底 +
-  终端配色日志行 —— 浅色 UI 中的"闪亮"对焦点（One-KVM 启发）
-- **登录页**：近白底 + 左上角极淡黑灰径向光晕 + 居中白卡
+- `.login-card`：登录专用毛玻璃表面（`color-mix` 82% 卡色 + 28px blur + float 阴影；暗色 4.5% 白）。
+- `.auth-backdrop`：v10 去掉蓝图网格；浅色为暖纸白 + 极轻白/蓝/暖红径向光；v10.1（Impeccable radial-halo）**深色改为纯黑 + 极轻中性顶部线性光**（不再用彩色径向光晕）。除此之外全站无渐变，仅图表面积极浅单色渐变（12%→0）。
 
-### 约束与边界
-- 页面结构/路由/文案/功能逻辑未改动；不改结构以保证 e2e 稳定
-- `ReplModal.tsx`（root 属主、无写权限）保留少量冷灰 `#3D5BFF/#7C7F88/#E3E4E8`，
-  属已知遗留，建议部署前 chown 后统一
-- 保持 #94A3B8（DAG 边）与 #CBD5E1（画布点阵）不暖化，因有测试断言
+## 3. 字体
+
+- 无衬线：**Inter Variable**（`@fontsource-variable/inter` 本地打包，近似 SF Pro）→ 回退 `-apple-system / SF Pro Display / SF Pro Text / PingFang SC / Noto Sans SC`；已卸载 Geist Sans。
+- 等宽：保留 **Geist Mono Variable**（技术字段/日志/运行名）。
+- 页面 `h1`：`32px / 600 / tracking -0.032em / leading 1.08`（详情 28–30px，mono 运行名 26–28px）；描述 15px max 64ch。
+- v10.1（Impeccable）：正文/标签不得低于 11px（内容性文本低于 11px 视为无障碍缺陷；服务器行/任务树等在 12px 级别）；占位符用完整 `muted-foreground`（不用 /80），所有功能性 muted 文本不使用 /70-/80 透明度。
+- 卡片标题 17px/600 tracking -0.018em；正文/表格 14px；label 13px/500；说明 12–13px；**避免满屏 10–11px**；数字 `tabular-nums`，标题 `text-balance`，描述 `text-pretty`；省略号 `…`；仅技术字段用 mono。
+- 空格与节奏：页面根 `p-6 lg:p-8`（Dashboard `px-8 py-6`），区块 `gap-6`；Card `py-6` + `--card-spacing 6`（sm 4）；大标题与内容之间用留白而非更多容器。
+
+## 4. 壳层与登录
+
+- **AppLayout**：220px 玻璃侧栏（`bg-sidebar/75 backdrop-blur-2xl` + hairline；collapsible icon 56px）；品牌 = 28px **反相单色 T 瓦片**（浅色黑底白 T / 深色白底黑 T）+ Taskpps 14px/600；导航 34px 行、16px 单色图标、13px 文字、**未选中 muted-fg / 选中中性 wash + 前景色（无蓝色/无左侧条）**；无“工作台”小标题；底部圆形头像 + 昵称 + 安静身份行 + 用户菜单（aria `用户菜单：…`、退出登录）。
+- **顶栏 52px**：玻璃（`bg-background/70 backdrop-blur-xl`）+ hairline；左：圆形 ghost 折叠按钮（Lucide `PanelLeftClose/Open` 17px，aria `收起侧栏/展开侧栏`、Tooltip）+ 极简面包屑（`Taskpps / 当前页`，保留 Taskpps 链接）；**移除数字时钟**；右：仅圆形 ThemeToggle。
+- 保留 skip link / `<main id="main-content">`、所有导航名与 `aria-current`、折叠态、`切换主题` 三态菜单、退出登录/缓存清理。
+- **登录**：`.auth-backdrop` 柔光 + 居中 420px；反相黑白 T 瓦片（40px）+ Taskpps 17px/600；`Card.login-card`（22px 圆角、毛玻璃、float 阴影）；标题 28px/600；Tabs 为 Apple 胶囊分段；输入 h-11 rounded-2xl 填充式；主按钮全宽 h-11 黑/白胶囊；保留全部 label/role/redirect 安全/注册预填/401/409/网络 toast/30 天免登录/ThemeToggle。
+
+## 5. 公共组件（v10 重点）
+
+| 组件 | 规格 |
+|---|---|
+| `Button` | **胶囊** `rounded-full`；default 36 / sm 32 / xs 28 / lg 44；`icon` 36、`icon-sm` 32、`icon-xs` 28；default 黑/白实心，outline 透明+hairline，secondary 灰填充，ghost wash，destructive 软红，link Apple 蓝；无阴影；focus ring 3px 蓝/30；active scale .98；保留 `asChild`/`data-icon` |
+| `Input` / `Textarea` / `Select` / `InputGroup` | **填充式** 40px（登录 44px）：`bg-secondary/70` + 透明边框；hover 深一档；focus 白/卡面 + 蓝边 + 3px 蓝 ring/20；`rounded-xl`（登录/部分胶囊 rounded-2xl/全圆）；Select 弹层 2xl、内边距 6、毛玻璃 |
+| `SearchField`（新） | 官方 InputGroup 胶囊：搜索图标 + 受控输入 + 有值显示 X 清除；`clearLabel` 可配（清除搜索/清空搜索/清除筛选）；高度 36；不做 debounce |
+| `SegmentedControl`（新） | Apple 分段：灰胶囊轨道（`bg-secondary p-0.5`）+ 可换行；项 `rounded-full`，`data-[state=on]` 卡面白/黑 thumb + soft 阴影 + 前景色；支持 sm/md、图标对象；基于官方 ToggleGroup 单值模式，保持始终有选中值；2–5 选项统一使用 |
+| `Tabs` / `ToggleGroup` | Tabs 默认变体改 Apple 胶囊分段（h-9 轨道 + h-8 thumb）；line 变体保留给页面内 tab；ToggleGroup 基础改为胶囊轨道/项，旧 `ghost` 兼容 |
+| `Card` | `rounded-2xl border border-border/80 bg-card`；padding 24px（sm 16）；几乎无阴影（`dark:shadow-none`）；标题 17/600；描述 13px；Footer border-t 透明底、py-4；避免 Card 内再套 Card |
+| `Table` | 无灰底表头；`TableHead h-11 px-4 text-[12px] muted`；`TableCell px-4 py-3.5 text-[14px]`；行高 50–56；hairline `border-border/60`；hover `accent/60`；数字/耗时右对齐 mono |
+| `StatusBadge` | 默认 **7px 小色点 + 13px 语义文字**（无底色/无边框）；`pill` 可选也只描边极轻；running 点 pulse + reduced-motion 停止；错误原因 Tooltip/键盘可聚焦保留 |
+| `Badge` | 胶囊；仅中性/极少语义；状态不再用彩色底胶囊 |
+| `PageHeader` | 32px/600 tracking -0.032em + 15px 描述 + 可选页内 breadcrumb；`gap-5`；无装饰图标 |
+| `MetricCard` | 重写为**无 Card/无 icon 瓦片的安静指标单元**：12px muted label、32px semibold tabular 数字、12.5px hint/detail；保留 `data-testid`/`data-stat` 透传与 `stat-skeleton` loading |
+| `EmptyState` / `ErrorState` | Empty 无虚线重框/无彩色 icon 底；图标 44px 中性灰圆；标题 15/600、描述 13；ErrorState 官方 Alert 软红 + pill 重试 |
+| `Dialog` / `AlertDialog` / `Sheet` | 弹层 26px 圆角（Sheet 侧边全高）；`bg-popover/95 backdrop-blur-xl` + border + float 阴影；overlay 黑 30%/65% + 3px blur；标题 20px/600；footer 透明底 + 胶囊按钮；表单固定头/滚动体/按钮条、错误 Alert、pending 逻辑保留 |
+| Dropdown/Select/Popover/Tooltip | 2xl 圆角、毛玻璃、float 阴影、来源一致的 13px 菜单项；Tooltip 紧凑；`TooltipProvider` 根部单例 |
+| 角色/状态 | 运行/流水线名用前景色 + hover 下划线（不整片蓝）；失败只用红色点/文字 + 极淡行底（v10.1 去侧边条）；标签不再全大写宽 tracking；no-caps 微标签仅 12px muted |
+
+## 6. 页面信息架构
+
+- **仪表盘**：`px-8 py-6 gap-6`；PageHeader + 仅一个安静刷新 ghost 按钮；指标 = **一个 Card 内 4 列 hairline 分隔**（无彩色瓦片/无 badge 墙，保留 `stat-card`/`data-stat`/`stat-value`/`stat-skeleton`）；中部 2/3「运行走势」Card（单色 `--chart-1` 黑/白细线 `strokeWidth 1.75` + 0.12→0 单色浅渐变（e2e 要求 `linearGradient`）、SegmentedControl 近日/近十五次、项目 Select、真实 tooltip/键盘/跳转、图表 200px）+ 1/3 **一张** `OverviewPanel`（项目概览：可点击筛选的真实聚合行、2px 单色进度条 + 成功率/成功失败数；hairline 分隔；状态分布：2 列色点+文本+等宽计数，**无彩色堆叠条**）；最近运行 Card = 5 列（运行/流水线+项目副行/状态/开始时间/耗时），`table-fixed`、失败 2.5% 淡红底（v10.1 去侧边条，只靠红点/文字）、51px 行高、空/骨架/页脚；1440×900 首屏 3 行真实运行（Lead 裁决：视觉气质优先，避免回到 v9 紧凑）。
+- **流水线**：列表 `p-8 gap-6`；PageHeader + 刷新 ghost + 黑/白「新建」胶囊菜单；Card 工具条 = `SearchField` 胶囊 + 安静摘要（项目/流水线/YAML 待修复 warning 点+文字）；Table（aria 流水线列表）4 列：名称（折叠/单色图标 15px + 名称 14/500 + mono 路径）/任务/最近运行（StatusBadge 点+文字 + mono 时间/操作人；无运行显示未运行；非法 YAML 仅 warning 图标与入微红底）/操作（触发运行 icon + `更多操作` 菜单）；**删除健康度矩阵、sparkline、SuccessRateChart**；行高 48、分组 32，默认展开 1440 首屏 8 条 + 页脚；弹窗 Create/Register/Folder/Rename/Trigger 用 Web 填充控件/胶囊；详情页 `p-8 gap-6`、30px 标题、页内面包屑、统一动作胶囊（编辑模式/YAML 编辑器/导出/触发运行）。
+  - **画布（v10.2，Impeccable nested-cards 修复）**：画布不是内容 Card，而是**全幅工作台表面** `flex-1 overflow-hidden bg-canvas`（无外框圆角/描边/阴影，点阵极淡）；展开的 Pipeline/SubPipeline/PostParent 分组容器只是透明分组（`bg-transparent`、无边框/无底色，保留标题下 hairline 与间距；“Structure should be felt not seen”），**不再与内部任务卡形成 Card 套 Card**；选中只画 Apple 蓝 ring（`ring-2 ring-ring/25`），折叠态保持紧凑小卡；任务节点白/黑卡 + soft 阴影；START/END 安静胶囊 + 6px 蓝点；悬浮**玻璃胶囊工具条**、玻璃 2xl MiniMap/Controls、缩放读数玻璃胶囊；NodePalette 236px 玻璃面板 + SearchField；PropertyPanel 380px Sheet 毛玻璃、字段填充、胶囊按钮；HelpPanel 收起 40px 玻璃胶囊；YAML 编辑高亮用 `--link/--ring`。
+- **运行历史**：`p-8 gap-6`；PageHeader + 刷新 ghost/黑白色「触发运行」/ghost 删除历史；Card 顶部**一行 13px 真实统计**（共 N 次运行 · 各状态点+文本+计数 · 成功率；无 ribbon/无堆叠条）+ `SegmentedControl` 状态筛选（全部/运行中/成功/失败/已取消/部分完成，aria + 测试值映射保留）+ 项目/流水线 Combobox + 日期范围 + `SearchField`；Table 6 列：运行（mono 前景色）/流水线+项目·文件副行/状态/开始时间/耗时/操作；行高 56；失败 2.5% 淡红底（v10.1 去侧边条，只靠红点/文字）；保留分页/每页条数/空/无匹配清除/删除确认。
+- **运行详情**：`p-8 gap-6`；页内面包屑 + mono 28px 运行名 + StatusBadge 点+文字 + 安静 meta（细进度条+读数、耗时、开始于、任务数）；动作 刷新 ghost/ Debug / Artifacts / 取消；失败 Alert 保留；左任务树 Card（240–256px；头部无装饰、阶段单色 Layers 16、CMD 改安静 11px mono、选中 `bg-accent` + 2px `bg-ring` 左条、保留 tree 角色/键盘/重试/结果页）；右终端日志 Card（保留 `.log-viewer`/深色终端、Geist Mono 12px/20px 行高、任务过滤、级别胶囊多选、搜索胶囊、清空/复制/导出、状态点+文字、虚拟滚动、SSE、复制/导出）；重试版本/产物抽屉用 v10 Sheet/Card。
+- **服务器**：`p-6 lg:p-8 gap-6`；PageHeader 32px + 描述第二行安静统计（在线/离线/总计/更新时间，只出现一次）；动作 = 刷新/探测圆形 ghost + 凭据管理 outline 胶囊 + 新增服务器黑/白胶囊；`SegmentedControl` 全部/在线/离线 + `SearchField`（`清除搜索`）；正文为**项目分组列表行**（折叠项目头 + `Card` 内 `divide-y` 行，约 72px）：状态点 + 单色 Server 图标 + 名称/在线状态 + `agent_id · SSH` mono；地址（IP mono + 系统/架构/版本次行）；执行环境（`/bin/bash`、`ENV`、`排队`，队列 Popover 保留）；最近执行（时间切换、连接/未连接、网络可达/不可达）；操作 icon ghost `主机详情`/`客户端设置` + outline `Web REPL` 胶囊 + `更多操作` 菜单（编辑/删除/部署/更新）；全部弹窗/权限/探测/凭据/REPL 保留。
+- **插件**：`p-6 lg:p-8 gap-6`；PageHeader 32px；Card 工具条 = `SegmentedControl` 类型筛选（全部/触发器/通知器/执行器）+ `SearchField`（`清空搜索`）+ 刷新 ghost；干净 Table（aria 插件列表，行高约 58）：名称 14/500 + 摘要 12.5 muted 单行、类型单色图标+中文、版本 mono、官方 Switch、状态点+文本+可聚焦 Tooltip（已加载/仅数据库登记/已崩溃/未加载/已停用/未知原文）、眼睛 ghost `查看详情`；空态 `无匹配的插件` + 清除筛选/清空搜索；CardFooter 安静汇总；详情 Dialog 20px/600 + 单色类型图标、hairline 元数据行、帮助区 + 净化 Markdown prose。
+
+## 7. 优化与可访问性
+
+- 字体：Inter Variable 替换 Geist Sans（Geist Mono 保留）；移除未使用依赖 `@fontsource-variable/geist`；图标继续全 Lucide 单库，删除的自定义图标库不再引入。
+- 路由级 `React.lazy` + Vite manualChunks 保持；当前构建 70 assets（新增 Storybook 组件 stories 后为 127 entries）；组件层抽离 `SearchField`/`SegmentedControl`，移除孤儿 `SuccessRateChart`、旧 `ProjectOverviewCard`/`StatusDistributionCard` 与 dashboard 私有 `StatCard`。
+- Web Interface Guidelines：main landmark + skip link、aria-label（折叠/主题/搜索清除/图标操作）、原生 button/link/table/dl、focus-visible 蓝 ring、键盘可达表格行/树/Tabs/ToggleGroup、tabular-nums、`…`、truncate/min-w-0、reduced-motion 下停 pulse；无 console error/横向溢出。
+- 真实数据：全部概览、项目/状态分布、运行统计、服务器/插件来自真实 API；无 mock/伪造趋势；用户允许后端/客户端改动，本轮信息架构用现有真实 API 即可支持，未做接口改动。
+
+## 8. 验收与验证（最终，2026-12-18）
+
+- `npx tsc --noEmit`：0 error；`npm run lint`：0 error / 22 既有 warning（react-refresh/only-export 等）。
+- `npm run test`：**136 files / 1405 tests 通过**；`npm run test:e2e`：**17/17 通过**（对重建后 Docker 26522）。
+- `npm run build`：成功（70 assets）；`npm run build-storybook`：成功（127 entries，新增 SearchField/SegmentedControl/v10 组件速查 stories）。
+- Docker：`taskpps-review:latest` 最终 image **`53c900154d6d`**（约 231.8 MB），healthy，资源 `index-BXyTU81x.js` / `index-BkFqxPQn.css`；seed 幂等 exit 0（项目 2 / 流水线 13（合法 12 + 非法草稿 1）/ 运行 24（success 18 / failed 3 / partial 2 / cancelled 1 / running 0）/ Agent 4（local-agent 在线）/ 插件 6（启用 3 / 已加载 5））；旧 26521 仍 200。
+- 最终截图 `docs/review/screenshots/final/` 16 张（8 页 × light/dark，对 26522 重建后 Docker）：0 横向溢出 / 0 console error；状态/弹窗/1280/迭代截图见 `docs/review/screenshots/round5/`（80 张）。
+- **Impeccable 终检（用户要求“最后用 impeccable 过一遍”）**：`/home/admin/.impeccable/bin/0.1.27/impeccable detect` 首轮扫 16 页面态（7 页 + 登录 × light/dark）发现 44 条（29 warning + 15 advisory）：low-contrast 25、undersized-ui-text 12、nested-cards 2、side-tab 2、tiny-text 2、radial-halo 1；全部逐项修复后，对最终 Docker 重扫 **16/16 页面态 0 findings**，`/login` URL 直扫 0 findings（证据 `.debug/round5/impeccable/final2-*.json`；详情 `docs/review/round5-impeccable.md`）。
+- 未 commit / 未 push：HEAD 仍 `dffaf29`，全部改动留在工作区（`git status` 262 项）。

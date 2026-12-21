@@ -2,8 +2,8 @@ import { lazy, Suspense } from 'react';
 import type { ReactNode } from 'react';
 import type { RouteObject } from 'react-router-dom';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
-import { Spin } from 'antd';
 import AppLayout from '@/layouts/AppLayout';
+import { PageLoader } from '@/components/app/page-loader';
 import { getToken } from '@/api/client';
 
 // 路由级 code splitting：每个页面单独 chunk，首屏只下载必要的
@@ -16,16 +16,13 @@ const ServersPage = lazy(() => import('@/features/servers/ServersPage'));
 const PluginListPage = lazy(() => import('@/features/plugins/PluginListPage'));
 // v1 (2026-07, issue #204): 登录页独立路由，不挂 AppLayout（spec: 全屏背景）
 const LoginPage = lazy(() => import('@/pages/LoginPage'));
-// v1 (2026-07, issue #206): e2e 测试专用页面 — 绕过认证，独立渲染 WorkflowEditor
-const E2EWorkflowEditorPage = lazy(() => import('@/pages/E2EWorkflowEditorPage'));
-// v1 (2026-07, issue #206): e2e 测试专用页面 — PipelineDetailPage 集成测试
-const E2EPipelineDetailPage = lazy(() => import('@/pages/E2EPipelineDetailPage'));
+// v2 (2026-12): 旧 /e2e/* 测试专用页面与旧 Playwright 用例已删除，由新的 e2e 套件覆盖。
 
-/** 路由级 Suspense fallback */
+/** 路由级 Suspense fallback（v2 2026-12：由 AntD Spin 改为统一的 PageLoader） */
 function RouteFallback() {
   return (
-    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '60vh' }}>
-      <Spin size="large" />
+    <div className="flex h-[60vh] w-full items-center justify-center">
+      <PageLoader label="页面加载中…" />
     </div>
   );
 }
@@ -66,21 +63,17 @@ function AppLayoutWithOutlet() {
 }
 
 /**
- * 路由定义（issue #204 重构）。
+ * 路由定义（issue #204 重构；v2 2026-12 移除旧 e2e 路由）。
  *
  * 结构：
- * - /login 独立路由，不挂 AppLayout（spec 4.1：全屏背景居中卡片）。
+ * - /login 独立路由，不挂 AppLayout（全屏背景居中卡片）。
  * - AppLayout 布局路由：包裹所有应用页面，提供侧边栏 + 顶栏。
- *   - / 重定向到 /dashboard（spec 4.2）。
- *   - /dashboard 公开（spec 3-3：guest 可读，路由白名单）。
+ *   - / 重定向到 /dashboard。
+ *   - /dashboard 公开（guest 可读，路由白名单）。
  *   - RequireAuth 布局路由：包裹受保护路由（/pipelines /runs /servers /plugins，spec 8.1）。
  */
 const routes: RouteObject[] = [
   { path: '/login', element: wrap(<LoginPage />) },
-  // v1 (2026-07, issue #206): e2e 测试路由 — 脱离 AppLayout/RequireAuth，独立渲染 WorkflowEditor
-  { path: '/e2e/workflow-editor', element: wrap(<E2EWorkflowEditorPage />) },
-  // v1 (2026-07, issue #206): e2e 测试路由 — PipelineDetailPage 集成测试
-  { path: '/e2e/pipeline-detail', element: wrap(<E2EPipelineDetailPage />) },
   {
     element: <AppLayoutWithOutlet />,
     children: [

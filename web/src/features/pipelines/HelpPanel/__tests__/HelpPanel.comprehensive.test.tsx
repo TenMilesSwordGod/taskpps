@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
+import { renderWithProviders, screen, fireEvent, waitFor, act, userEvent } from '@/test/render'
 import HelpPanel from '../HelpPanel'
 
 vi.mock('../examplePipeline.yaml?raw', () => ({
@@ -51,7 +51,7 @@ pipelines:
 }))
 
 function renderExpanded(overrides = {}) {
-  return render(
+  return renderWithProviders(
     <HelpPanel
       minimized={false}
       onToggleMinimized={vi.fn()}
@@ -61,7 +61,7 @@ function renderExpanded(overrides = {}) {
 }
 
 function renderMinimized(overrides = {}) {
-  return render(
+  return renderWithProviders(
     <HelpPanel
       minimized={true}
       onToggleMinimized={vi.fn()}
@@ -84,10 +84,11 @@ describe('HelpPanel 边界测试', () => {
     expect(el.style.width).toBe('40px')
   })
 
-  it('展开状态默认宽度为480px', () => {
+  // v4 (2026-12): 第二轮视觉重设计后展开侧栏收到 320px 平直侧栏（原 480px 过宽，挤压画布）
+  it('展开状态默认宽度为320px', () => {
     renderExpanded()
     const el = screen.getByTestId('help-panel-expanded')
-    expect(el.style.width).toBe('480px')
+    expect(el.style.width).toBe('320px')
   })
 
   it('最大化状态宽度为70vw', () => {
@@ -96,28 +97,21 @@ describe('HelpPanel 边界测试', () => {
     expect(el.style.width).toBe('70vw')
   })
 
-  it('不传 maximized 时默认值为 false，宽度为 480px', () => {
+  it('不传 maximized 时默认值为 false，宽度为 320px', () => {
     renderExpanded()
     const el = screen.getByTestId('help-panel-expanded')
-    expect(el.style.width).toBe('480px')
+    expect(el.style.width).toBe('320px')
   })
 
   it('不传 onToggleMaximized 时不渲染最大化按钮', () => {
     renderExpanded()
-    const btns = screen.getAllByRole('button')
-    const hasMaximize = btns.some((btn) =>
-      btn.querySelector('.anticon-expand'),
-    )
-    expect(hasMaximize).toBe(false)
+    // v3 (2026-12): lucide 图标替代旧图标字体内部类，改按可访问名称断言
+    expect(screen.queryByRole('button', { name: '最大化' })).not.toBeInTheDocument()
   })
 
   it('传入 onToggleMaximized 时渲染最大化按钮', () => {
     renderExpanded({ onToggleMaximized: vi.fn() })
-    const btns = screen.getAllByRole('button')
-    const hasMaximize = btns.some((btn) =>
-      btn.querySelector('.anticon-expand'),
-    )
-    expect(hasMaximize).toBe(true)
+    expect(screen.getByRole('button', { name: '最大化' })).toBeInTheDocument()
   })
 
   it('示例 Pipeline tab 包含 YAML 注释行且正确渲染', () => {
@@ -130,7 +124,8 @@ describe('HelpPanel 边界测试', () => {
 
   it('变量参考表格包含所有内置变量类型列', async () => {
     renderExpanded()
-    fireEvent.click(screen.getByText('变量参考'))
+    // v3 (2026-12): Radix Tabs 需完整指针序列切换，改用 userEvent.click
+    await userEvent.click(screen.getByText('变量参考'))
     await waitFor(() => {
       expect(screen.getByText('${PIPELINE_ID}')).toBeInTheDocument()
       expect(screen.getByText('${JOB_ID}')).toBeInTheDocument()
@@ -151,7 +146,7 @@ describe('HelpPanel 异常测试', () => {
   it('YAML 内容为空时不崩溃', async () => {
     vi.doMock('../examplePipeline.yaml?raw', () => ({ default: '' }))
     const { default: HelpPanelWithEmptyYaml } = await import('../HelpPanel')
-    render(
+    renderWithProviders(
       <HelpPanelWithEmptyYaml
         minimized={false}
         onToggleMinimized={vi.fn()}
@@ -166,7 +161,7 @@ describe('HelpPanel 异常测试', () => {
       default: '\n\n  \n\t\n',
     }))
     const { default: HelpPanelWithWhitespaceYaml } = await import('../HelpPanel')
-    render(
+    renderWithProviders(
       <HelpPanelWithWhitespaceYaml
         minimized={false}
         onToggleMinimized={vi.fn()}
@@ -180,7 +175,7 @@ describe('HelpPanel 异常测试', () => {
       default: 'test: ${}',
     }))
     const { default: HelpPanelWithBadVar } = await import('../HelpPanel')
-    render(
+    renderWithProviders(
       <HelpPanelWithBadVar
         minimized={false}
         onToggleMinimized={vi.fn()}
@@ -194,7 +189,7 @@ describe('HelpPanel 异常测试', () => {
       default: 'test1: ${open-var\n',
     }))
     const { default: HelpPanelWithOpenVar } = await import('../HelpPanel')
-    render(
+    renderWithProviders(
       <HelpPanelWithOpenVar
         minimized={false}
         onToggleMinimized={vi.fn()}
@@ -203,12 +198,12 @@ describe('HelpPanel 异常测试', () => {
     expect(screen.getByTestId('example-pipeline-content')).toBeInTheDocument()
   })
 
-  it('包含嵌套变量 \${${\"x\"}} 时渲染不崩溃', async () => {
+  it('包含嵌套变量 ${${"x"}} 时渲染不崩溃', async () => {
     vi.doMock('../examplePipeline.yaml?raw', () => ({
       default: 'test: ${\n  nested: "${inner}"\n}',
     }))
     const { default: HelpPanelWithNestedVar } = await import('../HelpPanel')
-    render(
+    renderWithProviders(
       <HelpPanelWithNestedVar
         minimized={false}
         onToggleMinimized={vi.fn()}
@@ -222,7 +217,7 @@ describe('HelpPanel 异常测试', () => {
       default: 'desc: "中文描述 🚀 émoji ñ español 日本語"',
     }))
     const { default: HelpPanelWithUnicode } = await import('../HelpPanel')
-    render(
+    renderWithProviders(
       <HelpPanelWithUnicode
         minimized={false}
         onToggleMinimized={vi.fn()}
@@ -269,11 +264,9 @@ describe('HelpPanel 并发测试', () => {
     const exampleTab = screen.getByText('示例 Pipeline')
     const varTab = screen.getByText('变量参考')
 
-    await act(async () => {
-      fireEvent.click(varTab)
-      fireEvent.click(exampleTab)
-      fireEvent.click(varTab)
-    })
+    await userEvent.click(varTab)
+    await userEvent.click(exampleTab)
+    await userEvent.click(varTab)
 
     await waitFor(() => {
       expect(screen.getByTestId('variable-reference-content')).toBeInTheDocument()
@@ -283,7 +276,7 @@ describe('HelpPanel 并发测试', () => {
   it('同时渲染最大化 + 展开状态不冲突', () => {
     const toggle = vi.fn()
     const toggleMax = vi.fn()
-    render(
+    renderWithProviders(
       <HelpPanel
         minimized={false}
         onToggleMinimized={toggle}
@@ -331,7 +324,7 @@ describe('HelpPanel 环境测试', () => {
   rm -rf /tmp/\${params.BUILD_ID}/*`,
     }))
     const { default: HelpPanelWithShellChars } = await import('../HelpPanel')
-    render(
+    renderWithProviders(
       <HelpPanelWithShellChars
         minimized={false}
         onToggleMinimized={vi.fn()}
@@ -347,7 +340,7 @@ describe('HelpPanel 环境测试', () => {
     const { default: HelpPanelWithAngleBrackets } = await import(
       '../HelpPanel'
     )
-    render(
+    renderWithProviders(
       <HelpPanelWithAngleBrackets
         minimized={false}
         onToggleMinimized={vi.fn()}
@@ -362,11 +355,12 @@ describe('HelpPanel 环境测试', () => {
     expect(varSpans.length).toBeGreaterThan(0)
 
     const firstVar = varSpans[0] as HTMLElement
-    fireEvent.mouseEnter(firstVar)
+    // v3 (2026-12): AntD Tooltip → Radix Tooltip（可聚焦触发，键盘也可读提示）
+    fireEvent.focus(firstVar)
 
     await waitFor(
       () => {
-        const tooltips = document.querySelectorAll('.ant-tooltip')
+        const tooltips = document.querySelectorAll('[data-slot="tooltip-content"]')
         expect(tooltips.length).toBeGreaterThan(0)
       },
       { timeout: 2000 },
@@ -378,12 +372,8 @@ describe('HelpPanel 环境测试', () => {
     renderExpanded({
       onToggleMaximized: toggleMax,
     })
-    const maximizeBtns = screen.getAllByRole('button')
-    const expandBtn = maximizeBtns.find((btn) =>
-      btn.querySelector('.anticon-expand'),
-    )
-    expect(expandBtn).toBeDefined()
-    fireEvent.click(expandBtn!)
+    const expandBtn = screen.getByRole('button', { name: '最大化' })
+    fireEvent.click(expandBtn)
     expect(toggleMax).toHaveBeenCalled()
   })
 })

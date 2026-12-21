@@ -34,8 +34,9 @@ function makeEdge(id: string, source: string, target: string): Edge {
 function nodeRect(n: Node): { x: number; y: number; w: number; h: number } {
   const style = n.style as { width?: number; height?: number } | undefined;
   const measured = (n as { measured?: { width?: number; height?: number } }).measured;
-  const w = measured?.width ?? (typeof style?.width === 'number' ? style.width : undefined) ?? 180;
-  const h = measured?.height ?? (typeof style?.height === 'number' ? style.height : undefined) ?? 56;
+  // v10 (2026-12): 与 nodeMetrics 对齐的未测量回退尺寸（卡片 280×50）
+  const w = measured?.width ?? (typeof style?.width === 'number' ? style.width : undefined) ?? 280;
+  const h = measured?.height ?? (typeof style?.height === 'number' ? style.height : undefined) ?? 50;
   return { x: n.position.x, y: n.position.y, w, h };
 }
 

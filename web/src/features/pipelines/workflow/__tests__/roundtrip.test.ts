@@ -18,8 +18,6 @@ import { nodesToYaml } from '../nodesToYaml';
  */
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-declare const vi: any;
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 declare const describe: any;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 declare const it: any;

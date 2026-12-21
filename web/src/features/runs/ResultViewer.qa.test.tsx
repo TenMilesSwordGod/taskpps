@@ -6,7 +6,7 @@
  * Mapped to zentao testcase TC-W1000 (case_1577).
  */
 import { describe, it, expect } from 'vitest'
-import { render, screen, act } from '@testing-library/react'
+import { renderWithProviders, screen, act } from '@/test/render'
 import ResultViewer from './ResultViewer'
 import type { ResultPageResponse } from '@/types'
 
@@ -48,20 +48,20 @@ describe('ResultViewer QA Boundary', () => {
   it('renders very long HTML content without crash', () => {
     const longContent = '<h1>Long</h1>' + '<p>' + 'A'.repeat(50000) + '</p>'
     const data = makeResultPage({ html_content: longContent })
-    render(<ResultViewer data={data} />)
+    renderWithProviders(<ResultViewer data={data} />)
     expect(document.querySelector('.flex-1.overflow-auto')).toBeTruthy()
   })
 
   it('renders very long MD content without crash', () => {
     const longMd = '# Long\n\n' + 'A'.repeat(50000)
     const data = makeResultPage({ format: 'md', md_content: longMd, html_content: '' })
-    render(<ResultViewer data={data} />)
+    renderWithProviders(<ResultViewer data={data} />)
     expect(document.querySelector('.flex-1.overflow-auto')).toBeTruthy()
   })
 
   it('renders pipeline name with special characters', () => {
     const data = makeResultPage({ pipeline_name: '测试🔥 #154 — <Result> & "Page"' })
-    render(<ResultViewer data={data} />)
+    renderWithProviders(<ResultViewer data={data} />)
     expect(screen.getByText('执行结果')).toBeDefined()
   })
 
@@ -79,7 +79,7 @@ describe('ResultViewer QA Boundary', () => {
         duration: '',
       },
     })
-    render(<ResultViewer data={zero} />)
+    renderWithProviders(<ResultViewer data={zero} />)
     expect(screen.getByText('执行结果')).toBeDefined()
   })
 
@@ -97,13 +97,13 @@ describe('ResultViewer QA Boundary', () => {
         duration: '1s',
       },
     })
-    render(<ResultViewer data={big} />)
+    renderWithProviders(<ResultViewer data={big} />)
     expect(screen.getByText('执行结果')).toBeDefined()
   })
 
   it('handles HTML with unclosed tags', () => {
     const broken = makeResultPage({ html_content: '<h1>Title<p>para<b>bold' })
-    render(<ResultViewer data={broken} />)
+    renderWithProviders(<ResultViewer data={broken} />)
     const container = document.querySelector('.flex-1.overflow-auto')
     expect(container?.innerHTML).toContain('Title')
   })
@@ -114,7 +114,7 @@ describe('ResultViewer QA Boundary', () => {
       md_content: '# Test\n\n```\n\n```\n\nOK',
       html_content: '',
     })
-    render(<ResultViewer data={mdWithEmpty} />)
+    renderWithProviders(<ResultViewer data={mdWithEmpty} />)
     expect(screen.getByText('执行结果')).toBeDefined()
   })
 
@@ -124,7 +124,7 @@ describe('ResultViewer QA Boundary', () => {
       md_content: '# Table\n\n| Col A | Col B |\n|------|------|\n| val1 | val2 |\n| val3 | val4 |',
       html_content: '',
     })
-    render(<ResultViewer data={mdTable} />)
+    renderWithProviders(<ResultViewer data={mdTable} />)
     expect(screen.getByText('执行结果')).toBeDefined()
   })
 
@@ -132,7 +132,7 @@ describe('ResultViewer QA Boundary', () => {
     const nested = makeResultPage({
       html_content: '<div><table><tr><td><strong>data</strong></td></tr></table></div>',
     })
-    render(<ResultViewer data={nested} />)
+    renderWithProviders(<ResultViewer data={nested} />)
     const container = document.querySelector('.flex-1.overflow-auto')
     expect(container?.innerHTML).toContain('data')
   })
@@ -147,7 +147,7 @@ describe('ResultViewer QA Exception', () => {
     const risky = makeResultPage({
       html_content: '<h1>Safe</h1><script>alert("xss")</script>',
     })
-    render(<ResultViewer data={risky} />)
+    renderWithProviders(<ResultViewer data={risky} />)
     const container = document.querySelector('.flex-1.overflow-auto')
     expect(container?.innerHTML).not.toContain('<script')
     expect(container?.innerHTML).toContain('Safe')
@@ -157,7 +157,7 @@ describe('ResultViewer QA Exception', () => {
     const risky = makeResultPage({
       html_content: '<h1>Safe</h1><iframe src="http://evil.com"></iframe>',
     })
-    render(<ResultViewer data={risky} />)
+    renderWithProviders(<ResultViewer data={risky} />)
     const container = document.querySelector('.flex-1.overflow-auto')
     expect(container?.innerHTML).not.toContain('<iframe')
     expect(container?.innerHTML).not.toContain('iframe')
@@ -167,7 +167,7 @@ describe('ResultViewer QA Exception', () => {
     const risky = makeResultPage({
       html_content: '<h1>Safe</h1><object data="evil.swf"></object>',
     })
-    render(<ResultViewer data={risky} />)
+    renderWithProviders(<ResultViewer data={risky} />)
     const container = document.querySelector('.flex-1.overflow-auto')
     expect(container?.innerHTML).not.toContain('<object')
   })
@@ -176,7 +176,7 @@ describe('ResultViewer QA Exception', () => {
     const risky = makeResultPage({
       html_content: '<h1 onclick="alert(1)">Click me</h1>',
     })
-    render(<ResultViewer data={risky} />)
+    renderWithProviders(<ResultViewer data={risky} />)
     const container = document.querySelector('.flex-1.overflow-auto')
     expect(container?.innerHTML).not.toContain('onclick')
     expect(container?.innerHTML).toContain('Click me')
@@ -186,7 +186,7 @@ describe('ResultViewer QA Exception', () => {
     const risky = makeResultPage({
       html_content: '<a href="javascript:alert(1)">link</a>',
     })
-    render(<ResultViewer data={risky} />)
+    renderWithProviders(<ResultViewer data={risky} />)
     const container = document.querySelector('.flex-1.overflow-auto')
     expect(container?.innerHTML).not.toContain('javascript:alert')
     expect(container?.innerHTML).toContain('link')
@@ -196,7 +196,7 @@ describe('ResultViewer QA Exception', () => {
     const risky = makeResultPage({
       html_content: '<form action="bad"><input name="user" /></form>',
     })
-    render(<ResultViewer data={risky} />)
+    renderWithProviders(<ResultViewer data={risky} />)
     const container = document.querySelector('.flex-1.overflow-auto')
     expect(container?.innerHTML).not.toContain('<form')
     expect(container?.innerHTML).not.toContain('<input')
@@ -206,14 +206,14 @@ describe('ResultViewer QA Exception', () => {
     const risky = makeResultPage({
       html_content: '<h1>Safe</h1><embed src="evil.swf" />',
     })
-    render(<ResultViewer data={risky} />)
+    renderWithProviders(<ResultViewer data={risky} />)
     const container = document.querySelector('.flex-1.overflow-auto')
     expect(container?.innerHTML).not.toContain('<embed')
   })
 
   it('handles empty html_content and md_content', () => {
     const empty = makeResultPage({ html_content: '', md_content: '' })
-    render(<ResultViewer data={empty} />)
+    renderWithProviders(<ResultViewer data={empty} />)
     expect(screen.getByText('执行结果')).toBeDefined()
   })
 })
@@ -224,7 +224,7 @@ describe('ResultViewer QA Exception', () => {
 
 describe('ResultViewer QA Concurrency', () => {
   it('handles rapid re-render with different data', () => {
-    const { rerender } = render(
+    const { rerender } = renderWithProviders(
       <ResultViewer data={makeResultPage({ run_id: 'run-1' })} />,
     )
 
@@ -241,7 +241,7 @@ describe('ResultViewer QA Concurrency', () => {
   })
 
   it('handles rapid HTML/MD format switching via re-render', () => {
-    const { rerender } = render(
+    const { rerender } = renderWithProviders(
       <ResultViewer data={makeResultPage({ format: 'html' })} />,
     )
 
@@ -263,39 +263,39 @@ describe('ResultViewer QA Concurrency', () => {
 describe('ResultViewer QA Environment', () => {
   it('shows no collector badge when has_collector is false', () => {
     const data = makeResultPage({ has_collector: false })
-    render(<ResultViewer data={data} />)
+    renderWithProviders(<ResultViewer data={data} />)
     expect(screen.queryByText('Replaced')).toBeNull()
     expect(screen.queryByText('Appended')).toBeNull()
   })
 
   it('shows Appended badge for append mode', () => {
     const data = makeResultPage({ has_collector: true, collector_mode: 'append' })
-    render(<ResultViewer data={data} />)
+    renderWithProviders(<ResultViewer data={data} />)
     expect(screen.getByText('Appended')).toBeDefined()
   })
 
   it('shows Replaced badge for replace mode', () => {
     const data = makeResultPage({ has_collector: true, collector_mode: 'replace' })
-    render(<ResultViewer data={data} />)
+    renderWithProviders(<ResultViewer data={data} />)
     expect(screen.getByText('Replaced')).toBeDefined()
   })
 
   it('shows empty state for null/undefined data', () => {
     // @ts-expect-error testing null state - component should render empty state gracefully
-    render(<ResultViewer data={null as unknown as ResultPageResponse} />)
+    renderWithProviders(<ResultViewer data={null as unknown as ResultPageResponse} />)
     expect(screen.getByText('暂无结果数据')).toBeDefined()
   })
 
   it('renders HTML content directly when format is html', () => {
     const data = makeResultPage({ format: 'html' })
-    render(<ResultViewer data={data} />)
+    renderWithProviders(<ResultViewer data={data} />)
     const container = document.querySelector('.flex-1.overflow-auto')
     expect(container?.innerHTML).toContain('Test Result')
   })
 
   it('renders MD content as HTML when format is md', () => {
     const data = makeResultPage({ format: 'md', html_content: '' })
-    render(<ResultViewer data={data} />)
+    renderWithProviders(<ResultViewer data={data} />)
     const container = document.querySelector('.flex-1.overflow-auto')
     expect(container?.innerHTML).toContain('Test Result')
   })
@@ -306,7 +306,7 @@ describe('ResultViewer QA Environment', () => {
       md_content: '# Code Test\n\n```typescript\nconst x: number = 1;\n```',
       html_content: '',
     })
-    render(<ResultViewer data={mdCode} />)
+    renderWithProviders(<ResultViewer data={mdCode} />)
     const container = document.querySelector('.flex-1.overflow-auto')
     expect(container?.innerHTML).toContain('<pre>')
     expect(container?.innerHTML).toContain('<code')
@@ -319,7 +319,7 @@ describe('ResultViewer QA Environment', () => {
       md_content: '# Link\n\n[Click here](http://example.com)',
       html_content: '',
     })
-    render(<ResultViewer data={mdLink} />)
+    renderWithProviders(<ResultViewer data={mdLink} />)
     const container = document.querySelector('.flex-1.overflow-auto')
     expect(container?.innerHTML).toContain('example.com')
   })
@@ -330,7 +330,7 @@ describe('ResultViewer QA Environment', () => {
       md_content: '# Image\n\n![Alt text](http://example.com/img.png)',
       html_content: '',
     })
-    render(<ResultViewer data={mdImg} />)
+    renderWithProviders(<ResultViewer data={mdImg} />)
     const container = document.querySelector('.flex-1.overflow-auto')
     expect(container?.innerHTML).toContain('<img')
     expect(container?.innerHTML).toContain('Alt text')

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
+import { renderWithProviders, screen, waitFor, fireEvent, act } from '@/test/render';
 import ReplModal from './ReplModal';
 import type { AgentWithConfig } from '@/types';
 
@@ -45,8 +45,10 @@ function makeAgent(overrides: Partial<AgentWithConfig> = {}): AgentWithConfig {
   };
 }
 
-function renderRepl() {
-  const utils = render(<ReplModal open agent={makeAgent()} onClose={() => {}} />);
+function renderRepl(agentOverrides: Partial<AgentWithConfig> = {}) {
+  const utils = renderWithProviders(
+    <ReplModal open agent={makeAgent(agentOverrides)} onClose={() => {}} />,
+  );
   return { ...utils, getInput: () => screen.getByPlaceholderText('输入命令…') as HTMLInputElement };
 }
 
@@ -212,6 +214,7 @@ describe('ReplModal Tab 补全', () => {
     // 点击"添加 Session"切换活动会话
     fireEvent.click(screen.getByText('添加 Session'));
     await waitFor(() => expect(screen.queryByText('python3')).not.toBeInTheDocument());
+    expect(screen.getByText('Session 2')).toBeInTheDocument();
   });
 
   it('提交执行后候选列表关闭', async () => {
@@ -228,5 +231,95 @@ describe('ReplModal Tab 补全', () => {
     fireEvent.keyDown(input, { key: 'Enter' });
     await waitFor(() => expect(execCommandStream).toHaveBeenCalled());
     await waitFor(() => expect(screen.queryByText('python3')).not.toBeInTheDocument());
+  });
+});
+
+describe('ReplModal 执行与流式输出', () => {
+  it('执行命令后流式追加输出并在 done 时收尾；清屏可清空输出', async () => {
+    type StreamCallbacks = {
+      onAppend: (line: { seq: number; type: 'command' | 'output' | 'error' | 'info'; content: string; timestamp: number }) => void;
+      onStatus: (status: 'idle' | 'running' | 'done' | 'error') => void;
+    };
+    let callbacks: StreamCallbacks | undefined;
+    (execCommandStream as ReturnType<typeof vi.fn>).mockImplementation(
+      (...args: unknown[]) => {
+        callbacks = args[5] as StreamCallbacks;
+        return Promise.resolve();
+      },
+    );
+    const { getInput } = renderRepl();
+    const input = getInput();
+
+    fireEvent.change(input, { target: { value: 'ls -la' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    await waitFor(() => expect(execCommandStream).toHaveBeenCalledTimes(1));
+    expect(execCommandStream).toHaveBeenCalledWith(
+      'agent-1',
+      'ls -la',
+      60,
+      '',
+      expect.any(AbortSignal),
+      expect.objectContaining({ onAppend: expect.any(Function), onStatus: expect.any(Function) }),
+    );
+    // 执行中显示"执行中"状态与取消按钮
+    expect(await screen.findByText('执行中')).toBeInTheDocument();
+
+    await act(async () => {
+      callbacks?.onAppend({ seq: 1, type: 'command', content: 'ls -la', timestamp: Date.now() });
+      callbacks?.onAppend({ seq: 2, type: 'output', content: 'total 0', timestamp: Date.now() });
+      callbacks?.onAppend({ seq: 3, type: 'info', content: 'exit_code: 0 · 12ms', timestamp: Date.now() });
+      callbacks?.onStatus('done');
+    });
+
+    expect(await screen.findByText('total 0')).toBeInTheDocument();
+    expect(screen.getByText('exit_code: 0 · 12ms')).toBeInTheDocument();
+
+    // 完成后按钮回到"清屏"，点击后输出被清空
+    fireEvent.click(await screen.findByRole('button', { name: '清屏' }));
+    await waitFor(() => expect(screen.queryByText('total 0')).not.toBeInTheDocument());
+    expect(screen.getByText(/输入命令并回车执行/)).toBeInTheDocument();
+  });
+
+  it('运行中点击取消会 abort 信号并回到空闲态', async () => {
+    let signal: AbortSignal | undefined;
+    (execCommandStream as ReturnType<typeof vi.fn>).mockImplementation(
+      (...args: unknown[]) => {
+        signal = args[4] as AbortSignal;
+        return new Promise<void>(() => {});
+      },
+    );
+    const { getInput } = renderRepl();
+    const input = getInput();
+
+    fireEvent.change(input, { target: { value: 'sleep 100' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    fireEvent.click(await screen.findByRole('button', { name: '取消执行' }));
+    expect(signal?.aborted).toBe(true);
+    await waitFor(() => expect(screen.queryByText('执行中')).not.toBeInTheDocument());
+  });
+
+  it('执行后可用上下箭头浏览历史命令', async () => {
+    (execCommandStream as ReturnType<typeof vi.fn>).mockImplementation(() => Promise.resolve());
+    const { getInput } = renderRepl();
+    const input = getInput();
+
+    fireEvent.change(input, { target: { value: 'echo hi' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(input.value).toBe(''));
+
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    expect(input.value).toBe('echo hi');
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    expect(input.value).toBe('');
+  });
+
+  it('Agent 离线时输入框禁用并提示原因', () => {
+    renderWithProviders(
+      <ReplModal open agent={makeAgent({ connected: false })} onClose={() => {}} />,
+    );
+    const input = screen.getByPlaceholderText('Agent 离线，无法执行') as HTMLInputElement;
+    expect(input).toBeDisabled();
   });
 });

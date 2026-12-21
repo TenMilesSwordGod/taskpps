@@ -1,9 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Routes, Route } from 'react-router-dom'
-import { App as AntdApp } from 'antd'
-import type { ReactNode } from 'react'
+import { renderWithProviders, screen, fireEvent, waitFor, cleanup } from '@/test/render'
+import { Routes, Route } from 'react-router-dom'
 import type { PipelineDetail } from '@/types'
 
 /**
@@ -38,6 +35,8 @@ const mockPipeline: PipelineDetail = {
 vi.mock('@/api/pipelines', () => ({
   usePipelineById: () => ({ data: mockPipeline, isLoading: false }),
   usePipelineByFile: () => ({ data: undefined, isLoading: false }),
+  // v12 (2026-12): 详情页标题元信息会读取列表缓存（匹配文件路径/最近运行）；测试里返回空列表
+  usePipelines: () => ({ data: { items: [], folders: [] } }),
   useSavePipelineById: () => ({
     mutate: (content: string, opts?: { onSuccess?: () => void }) =>
       opts?.onSuccess?.(),
@@ -96,18 +95,13 @@ vi.mock('@/components/HelpPanel', () => ({ HelpPanel: () => <div /> }))
 
 const PipelineDetailPage = (await import('@/features/pipelines/PipelineDetailPage')).default
 
-function Wrapper({ children }: { children: ReactNode }) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
-  return (
-    <QueryClientProvider client={qc}>
-      <AntdApp>
-        <MemoryRouter initialEntries={['/pipelines/proj-1/def-draft']}>
-          <Routes>
-            <Route path="/pipelines/:projectId/:definitionId" element={children} />
-          </Routes>
-        </MemoryRouter>
-      </AntdApp>
-    </QueryClientProvider>
+/** v8 (2026-12): 迁移后统一走 renderWithProviders；确认弹窗改为 Radix AlertDialog */
+function renderPage() {
+  return renderWithProviders(
+    <Routes>
+      <Route path="/pipelines/:projectId/:definitionId" element={<PipelineDetailPage />} />
+    </Routes>,
+    { route: '/pipelines/proj-1/def-draft' },
   )
 }
 
@@ -127,18 +121,12 @@ describe('YAML 草稿保护（critique P1）', () => {
     yamlMockState.value = ''
   })
   afterEach(() => {
+    // v8 (2026-12): AlertDialog 随组件卸载自动移除 portal，不再需要手工清理旧弹窗门户
     cleanup();
-    // antd Modal.confirm 渲染在 document.body 的 portal 不随 RTL cleanup 移除，
-    // 残留会导致下一用例 getByText 命中多个元素
-    document.querySelectorAll('.ant-modal-root, .ant-modal-mask, .ant-modal-wrap').forEach((el) => el.remove());
   })
 
   it('RED: 取消关闭则草稿保留；确认放弃则重开为干净已存版本', async () => {
-    render(
-      <Wrapper>
-        <PipelineDetailPage />
-      </Wrapper>,
-    )
+    renderPage()
     await openYamlEditor()
     const original = screen.getByTestId('yaml-value').textContent ?? ''
     expect(original).toContain(REAL_NAME)
@@ -151,11 +139,12 @@ describe('YAML 草稿保护（critique P1）', () => {
     await waitFor(() =>
       expect(screen.getByText(/关闭编辑器将丢失未保存的内容/)).toBeInTheDocument(),
     )
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument()
 
     // 选择「继续编辑」（取消）→ 编辑器保持打开且草稿仍在
     fireEvent.click(screen.getByRole('button', { name: /继续编辑/ }))
     await waitFor(() =>
-      expect(document.querySelector('.ant-modal-confirm')).toBeNull(),
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument(),
     )
     expect(screen.getByTestId('yaml-value').textContent).toBe(`${original}\n# user-edited`)
 
@@ -173,11 +162,7 @@ describe('YAML 草稿保护（critique P1）', () => {
   })
 
   it('RED: 未修改时关闭直接关闭，不弹确认', async () => {
-    render(
-      <Wrapper>
-        <PipelineDetailPage />
-      </Wrapper>,
-    )
+    renderPage()
     await openYamlEditor()
     await closeViaToolbar()
     await waitFor(() => expect(screen.queryByTestId('yaml-editor')).not.toBeInTheDocument())
@@ -185,11 +170,7 @@ describe('YAML 草稿保护（critique P1）', () => {
   })
 
   it('RED: 保存成功后 dirty 清零，再次关闭不再弹确认且草稿与已存内容一致', async () => {
-    render(
-      <Wrapper>
-        <PipelineDetailPage />
-      </Wrapper>,
-    )
+    renderPage()
     await openYamlEditor()
 
     // 编辑置 dirty → 保存（onSuccess 同步触发）→ dirty 应清零

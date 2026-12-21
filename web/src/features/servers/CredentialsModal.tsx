@@ -1,11 +1,31 @@
 import { useEffect, useState } from 'react';
-import { App, Alert, Empty, Modal, Popconfirm, Select, Space, Table, Tag } from 'antd';
-import AppButton from '@/components/AppButton';
+import { toast } from 'sonner';
 import { KeyRound, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useDeleteCredential, useCredentials } from '@/api/credentials';
 import { useProjects } from '@/api/projects';
 import CredentialFormModal from './CredentialFormModal';
 import { credentialAuthLabel, credentialTypeLabel } from './credentialLabels';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { ConfirmDialog } from '@/components/app/confirm-dialog';
+import { DataTable, type DataTableColumn } from '@/components/app/data-table';
+import { EmptyState } from '@/components/app/empty-state';
+import { ErrorState } from '@/components/app/error-state';
 import type { CredentialView } from '@/types';
 
 interface CredentialsModalProps {
@@ -21,10 +41,12 @@ interface CredentialsModalProps {
  * 设计决策：
  * - 凭据归属项目目录，所以必须先选项目再操作；默认选中传入的项目，减少一次选择。
  * - 明文密码永不回传，列表只展示"密码已保存/未配置"状态，降低误以为可查看明文的预期。
- * - 删除是破坏性操作：Popconfirm 二次确认 + 被 agent 引用时后端 409 兜底并展示原因。
+ * - 删除是破坏性操作：ConfirmDialog（AlertDialog）二次确认 + 被 agent 引用时后端 409
+ *   兜底并展示原因。
+ * - v2 (2026-12): AntD Modal/Table/Popconfirm → Dialog + DataTable + ConfirmDialog，
+ *   成功/失败提示由本组件用 sonner toast 展示（API 层不依赖 UI）。
  */
 export default function CredentialsModal({ open, initialProjectId, onClose }: CredentialsModalProps) {
-  const { message } = App.useApp();
   const [projectId, setProjectId] = useState<string | undefined>(initialProjectId);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<CredentialView | null>(null);
@@ -47,146 +69,178 @@ export default function CredentialsModal({ open, initialProjectId, onClose }: Cr
   const handleDelete = async (cred: CredentialView) => {
     try {
       await deleteCredential.mutateAsync({ projectId: projectId!, credentialId: cred.id });
-      message.success(`凭据 ${cred.id} 已删除`);
+      toast.success(`凭据 ${cred.id} 已删除`);
     } catch (e: unknown) {
-      message.error(e instanceof Error ? e.message : '删除凭据失败');
+      toast.error(e instanceof Error ? e.message : '删除凭据失败');
     }
   };
 
+  const columns: DataTableColumn<CredentialView>[] = [
+    {
+      id: 'id',
+      header: 'ID',
+      headerClassName: 'w-44',
+      cell: (record) => (
+        <div className="flex items-center gap-1.5">
+          <span className="text-foreground">{record.id}</span>
+          {record.source_file?.includes('/') && (
+            <Badge variant="secondary">{record.source_file.split('/').pop()}</Badge>
+          )}
+        </div>
+      ),
+    },
+    {
+      id: 'name',
+      header: '名称',
+      headerClassName: 'w-36',
+      cell: (record) => record.name || '—',
+    },
+    {
+      id: 'type',
+      header: '认证方式',
+      headerClassName: 'w-40',
+      cell: (record) => (
+        <div className="flex flex-col gap-0.5 whitespace-normal">
+          <span className="text-foreground">{credentialTypeLabel(record.type)}</span>
+          <span className="text-xs text-muted-foreground">{credentialAuthLabel(record)}</span>
+        </div>
+      ),
+    },
+    {
+      id: 'username',
+      header: '登录用户',
+      headerClassName: 'w-28',
+      cell: (record) => record.username || '—',
+    },
+    {
+      id: 'actions',
+      header: '操作',
+      headerClassName: 'w-40',
+      cell: (record) => (
+        <div className="flex items-center gap-1">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-label={`编辑凭据 ${record.id}`}
+            onClick={() => {
+              setEditing(record);
+              setFormOpen(true);
+            }}
+          >
+            <Pencil data-icon="inline-start" />
+            编辑
+          </Button>
+          <ConfirmDialog
+            trigger={
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                aria-label={`删除凭据 ${record.id}`}
+              >
+                <Trash2 data-icon="inline-start" />
+                删除
+              </Button>
+            }
+            title={`删除凭据 "${record.id}"？`}
+            description="删除后引用该凭据的服务器将无法认证，此操作不可恢复。"
+            confirmLabel="删除"
+            cancelLabel="取消"
+            destructive
+            onConfirm={() => handleDelete(record)}
+          />
+        </div>
+      ),
+    },
+  ];
+
   return (
     <>
-      <Modal
-        title={
-          <div className="flex items-center gap-2">
-            <KeyRound size={16} color="#7C7F88" />
-            <span>凭据管理</span>
-          </div>
-        }
+      <Dialog
         open={open}
-        onCancel={onClose}
-        footer={null}
-        destroyOnHidden
-        width={860}
+        onOpenChange={(next) => {
+          if (!next) onClose();
+        }}
       >
-        <div className="flex items-center gap-2 flex-wrap" style={{ marginBottom: 12 }}>
-          <span className="text-xs" style={{ color: '#7C7F88' }}>项目</span>
-          <Select
-            size="small"
-            style={{ minWidth: 220 }}
-            placeholder="选择项目"
-            value={projectId}
-            onChange={setProjectId}
-            options={(projects ?? []).map((p) => ({ value: p.id, label: p.name || p.workdir }))}
-          />
-          {currentProject && (
-            <span className="text-xs" style={{ color: '#9CA0AC' }}>
-              保存目录：<code>{currentProject.workdir}/credentials</code>
-            </span>
-          )}
-          <div style={{ flex: 1 }} />
-          <AppButton
-            variant="primary"
-            icon={Plus}
-            disabled={!projectId}
-            onClick={() => { setEditing(null); setFormOpen(true); }}
-          >
-            新增凭据
-          </AppButton>
-        </div>
+        <DialogContent className="sm:max-w-4xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <KeyRound className="size-4 text-muted-foreground" aria-hidden="true" />
+              <span className="text-base font-semibold">凭据管理</span>
+            </DialogTitle>
+            <DialogDescription>
+              按项目查看和管理服务器登录凭据；密码加密保存，保存后无法查看明文。
+            </DialogDescription>
+          </DialogHeader>
 
-        {isError ? (
-          <Alert
-            type="error"
-            showIcon
-            message="无法获取凭据列表"
-            description={error instanceof Error ? error.message : '请稍后重试'}
-          />
-        ) : (
-          <Table<CredentialView>
-            rowKey="id"
-            size="small"
-            loading={isLoading || deleteCredential.isPending}
-            dataSource={credentials ?? []}
-            pagination={false}
-            locale={{
-              emptyText: (
-                <Empty
-                  image={Empty.PRESENTED_IMAGE_SIMPLE}
-                  description={
-                    <span style={{ color: '#7C7F88' }}>
-                      暂无凭据。新增后可在服务器配置中引用。
-                    </span>
-                  }
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs text-muted-foreground">项目</span>
+            <Select
+              value={projectId ?? ''}
+              onValueChange={(value) => setProjectId(value)}
+            >
+              <SelectTrigger
+                size="sm"
+                aria-label="选择项目"
+                className="min-w-56"
+              >
+                <SelectValue placeholder="选择项目" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  {(projects ?? []).map((p) => (
+                    <SelectItem key={p.id} value={p.id}>
+                      {p.name || p.workdir}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+            {currentProject && (
+              <span className="text-xs text-muted-foreground">
+                保存目录：<code className="font-mono">{currentProject.workdir}/credentials</code>
+              </span>
+            )}
+            <div className="flex-1" />
+            <Button
+              type="button"
+              size="sm"
+              disabled={!projectId}
+              onClick={() => {
+                setEditing(null);
+                setFormOpen(true);
+              }}
+            >
+              <Plus data-icon="inline-start" />
+              新增凭据
+            </Button>
+          </div>
+
+          {isError ? (
+            <ErrorState
+              title="无法获取凭据列表"
+              description={error instanceof Error ? error.message : '请稍后重试'}
+            />
+          ) : (
+            <DataTable<CredentialView>
+              columns={columns}
+              data={credentials ?? []}
+              rowKey={(row) => row.id}
+              loading={isLoading || deleteCredential.isPending}
+              aria-label="凭据列表"
+              empty={
+                <EmptyState
+                  compact
+                  icon={KeyRound}
+                  title="暂无凭据"
+                  description="新增后可在服务器配置中引用。"
                 />
-              ),
-            }}
-            columns={[
-              {
-                title: 'ID',
-                dataIndex: 'id',
-                width: 160,
-                render: (id: string, record) => (
-                  <div className="flex items-center gap-1.5">
-                    <span style={{ color: '#121620' }}>{id}</span>
-                    {record.source_file?.includes('/') && (
-                      <Tag className="!m-0 !text-xs" style={{ borderRadius: 3 }} color="default">
-                        {record.source_file.split('/').pop()}
-                      </Tag>
-                    )}
-                  </div>
-                ),
-              },
-              { title: '名称', dataIndex: 'name', width: 140, render: (v: string) => v || '—' },
-              {
-                title: '认证方式',
-                dataIndex: 'type',
-                width: 150,
-                render: (v: string, record) => (
-                  <div className="flex flex-col gap-0.5">
-                    <span style={{ color: '#121620' }}>{credentialTypeLabel(v)}</span>
-                    <span className="text-xs" style={{ color: '#9CA0AC' }}>{credentialAuthLabel(record)}</span>
-                  </div>
-                ),
-              },
-              { title: '登录用户', dataIndex: 'username', width: 110, render: (v: string) => v || '—' },
-              {
-                title: '操作',
-                key: 'actions',
-                width: 110,
-                render: (_: unknown, record) => (
-                  <Space size={4}>
-                    <AppButton
-                      variant="link"
-                      icon={<Pencil size={13} />}
-                      aria-label={`编辑凭据 ${record.id}`}
-                      onClick={() => { setEditing(record); setFormOpen(true); }}
-                    >
-                      编辑
-                    </AppButton>
-                    <Popconfirm
-                      title={`删除凭据 "${record.id}"？`}
-                      description="删除后引用该凭据的服务器将无法认证，此操作不可恢复。"
-                      okText="删除"
-                      okButtonProps={{ danger: true }}
-                      cancelText="取消"
-                      onConfirm={() => handleDelete(record)}
-                    >
-                      <AppButton
-                        variant="link"
-                        danger
-                        icon={<Trash2 size={13} />}
-                        aria-label={`删除凭据 ${record.id}`}
-                      >
-                        删除
-                      </AppButton>
-                    </Popconfirm>
-                  </Space>
-                ),
-              },
-            ]}
-          />
-        )}
-      </Modal>
+              }
+            />
+          )}
+        </DialogContent>
+      </Dialog>
 
       <CredentialFormModal
         open={formOpen}

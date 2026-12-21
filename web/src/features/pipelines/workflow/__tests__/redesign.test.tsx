@@ -1,0 +1,226 @@
+import { describe, it, expect } from 'vitest';
+import { screen, waitFor } from '@testing-library/react';
+import type { Node } from '@xyflow/react';
+import { renderWithProviders } from '@/test/render';
+import type { PipelineDetail } from '@/types';
+import { renderWithProvider } from './test-utils';
+import EditorTaskNode from '../nodes/EditorTaskNode';
+import EditorPostChildNode from '../nodes/EditorPostChildNode';
+import EditorStartEndNode from '../nodes/EditorStartEndNode';
+import WorkflowEditor, { getCanvasFitOptions, miniMapColor } from '../WorkflowEditor';
+import { pickReadOnlyNodeChanges } from '../workflowNodeChanges';
+
+/**
+ * 第二轮视觉重设计契约测试（v9 2026-12）
+ *
+ * 为什么新增：
+ * - 独立 critique W1–W6 对画布提出可验证的硬门槛：节点标题/命令渲染可读（更大字号 + 紧凑布局 +
+ *   fitView 可读下限）、MiniMap 主题化且不再是白块/空框、Controls 与 MiniMap 分居右下/左下、
+ *   画布工具条为浮层而非通栏、静态结构色收敛为「中性 + 单一墨蓝强调」；
+ * - 这些约束此前没有测试覆盖，容易在后续样式调整中回退。本文件只断言「可验证的结构/数据契约」，
+ *   不绑定具体像素值或某一版 Tailwind 工具类组合。
+ */
+
+function simplePipeline(): PipelineDetail {
+  return {
+    name: 'redesign-test',
+    pipelines: [
+      {
+        name: 'build',
+        depends_on: [],
+        tasks: [{ name: 'compile', command: 'echo build', env: {}, retry: 0, depends_on: [] }],
+      },
+    ],
+  };
+}
+
+function nodeOf(partial: Partial<Node> & { type: string; data?: Record<string, unknown> }): Node {
+  return {
+    id: partial.id ?? 'n',
+    position: { x: 0, y: 0 },
+    ...partial,
+  } as Node;
+}
+
+describe('节点卡片 — 可读性与墨线语言', () => {
+  it('Task 卡片显示类型图标 + 13px 标题 + 12px 命令摘要，完整命令在 title 中可读', () => {
+    const longCommand = 'mkdir -p dist && echo "long command for tooltip"';
+    const { container } = renderWithProvider(
+      <EditorTaskNode
+        data={{
+          task: { name: 'install-dependencies', command: longCommand, env: {}, retry: 0, depends_on: [] },
+          taskType: 'command',
+        }}
+      />,
+    );
+    const root = container.querySelector('[data-testid="workflow-node"]') as HTMLElement;
+    expect(root).toHaveAttribute('data-node-kind', 'task');
+    // v10 (2026-12): 参考 Railway 收敛 —— 标题 13px/600（text-[13px]），命令 12px mono（text-xs）
+    // 紧凑布局 + fitView 可达 1.0 倍，13px 标题与 12px 命令按原尺寸渲染
+    const title = screen.getByText('install-dependencies');
+    expect(title).toHaveClass('text-[13px]');
+    // 命令：保留完整文本（不再 slice(0,20)），CSS ellipsis 截断 + title 提供全文
+    const command = screen.getByText(longCommand);
+    expect(command).toHaveAttribute('title', longCommand);
+    expect(command).toHaveClass('font-mono');
+    expect(command).toHaveClass('text-xs');
+    // v10: 节点卡片去掉类型文字徽章，只保留 14px 墨线图标（title 带「CMD · Shell 命令」中文说明）
+    expect(root.querySelector('svg')).not.toBeNull();
+    expect(root.querySelector('[title="CMD · Shell 命令"]')).not.toBeNull();
+    // 静态结构不再用彩虹描边（旧：border-success / border-dashed）
+    expect(root.className).not.toContain('border-success');
+    expect(root.className).not.toContain('border-dashed');
+    expect(root.className).not.toContain('border-destructive');
+  });
+
+  it('含 when 条件的 Task 独立成行，不再挤在固定高度里溢出', () => {
+    const { container } = renderWithProvider(
+      <EditorTaskNode
+        data={{
+          task: {
+            name: 'unit-test',
+            command: 'echo test',
+            when: '${env.APP_ENV} != "production"',
+            env: {},
+            retry: 0,
+            depends_on: [],
+          },
+          taskType: 'command',
+        }}
+      />,
+    );
+    expect(screen.getByText('${env.APP_ENV} != "production"')).toBeInTheDocument();
+    // v10 (2026-12): 条件标签降为小写中性文本（与 YAML 字段一致，不做彩色/大写徽章）
+    expect(screen.getByText('when')).toBeInTheDocument();
+    const root = container.querySelector('[data-testid="workflow-node"]') as HTMLElement;
+    // when 行使用中性墨色（不再用 warning 琥珀色作为静态条件装饰）
+    expect(root.className).not.toContain('border-warning');
+    expect(root.innerHTML).not.toContain('text-warning');
+  });
+
+  it('Post 子容器用中性卡片 + 中文触发时机标签表达变体，不再整卡红/绿', () => {
+    const { container } = renderWithProvider(
+      <EditorPostChildNode
+        data={{
+          task: { name: 'alert', command: 'echo fail', env: {}, retry: 0, depends_on: [] },
+          taskType: 'command',
+          postVariant: 'on_fail',
+        }}
+      />,
+    );
+    const root = container.querySelector('[data-testid="workflow-node"]') as HTMLElement;
+    expect(root).toHaveAttribute('data-node-kind', 'post-child');
+    expect(root).toHaveAttribute('data-variant', 'on_fail');
+    expect(root.className).not.toContain('border-l');
+    expect(root.className).toContain('bg-card');
+    expect(screen.getByText('失败时')).toBeInTheDocument();
+    expect(screen.getByText('alert')).toBeInTheDocument();
+  });
+
+  it('Start/End 使用墨蓝入口点 + 中性出口点，不再用 success 绿作为静态装饰', () => {
+    const { container } = renderWithProvider(<EditorStartEndNode data={{ variant: 'start' }} />);
+    const root = container.querySelector('[data-testid="workflow-node"]') as HTMLElement;
+    expect(root).toHaveAttribute('data-node-kind', 'start-end');
+    expect(root.className).not.toContain('border-edge');
+    const dot = root.querySelector('span[aria-hidden="true"]');
+    // v12 (2026-12-18): START 入口只留一枚 6px 系统蓝点（bg-ring），文字保持中性 muted
+    expect(dot?.className).toContain('bg-ring');
+    expect(root.textContent).toContain('START');
+  });
+});
+
+describe('fitView 可读下限与只读维度回写', () => {
+  it('典型 2–3 组流程 fit 后不低于 0.72 倍；大图才放宽下限', () => {
+    const typical = getCanvasFitOptions(13);
+    // v10: 典型流程 minZoom 0.9（紧凑布局下 1440×900 fit 可达 1.0 倍）
+    expect(typical).toMatchObject({ padding: 0.06, maxZoom: 1, minZoom: 0.9, includeHiddenNodes: false });
+    expect(getCanvasFitOptions(20).minZoom).toBe(0.55);
+    const huge = getCanvasFitOptions(60);
+    expect(huge.minZoom).toBe(0.12);
+    expect(huge.padding).toBe(0.04);
+  });
+
+  it('只读模式只放行 dimensions/select 被动变化，拒绝 position/remove 等内容变更', () => {
+    const changes = [
+      { type: 'dimensions', id: 'a', dimensions: { width: 100, height: 40 } },
+      { type: 'position', id: 'a', position: { x: 1, y: 2 } },
+      { type: 'select', id: 'a', selected: true },
+      { type: 'remove', id: 'a' },
+    ] as Array<{ type: string }>;
+    expect(pickReadOnlyNodeChanges(changes).map((c) => c.type)).toEqual(['dimensions', 'select']);
+    // 不修改输入数组
+    expect(changes).toHaveLength(4);
+  });
+});
+
+describe('MiniMap 主题化与布局位置', () => {
+  it('节点着色只使用墨色层级与唯一强调色，不再输出 success/destructive 色', () => {
+    expect(miniMapColor(nodeOf({ id: 't', type: 'editorTask', selected: true }))).toBe('var(--wf-minimap-accent)');
+    expect(miniMapColor(nodeOf({ id: 't', type: 'editorTask' }))).toBe('var(--wf-minimap-task)');
+    expect(miniMapColor(nodeOf({ id: 'p', type: 'editorPipeline' }))).toBe('var(--wf-minimap-pipeline)');
+    expect(miniMapColor(nodeOf({ id: 's', type: 'editorSubPipeline' }))).toBe('var(--wf-minimap-container)');
+    expect(miniMapColor(nodeOf({ id: 's2', type: 'editorStartEnd', data: { variant: 'start' } }))).toBe(
+      'var(--wf-minimap-accent)',
+    );
+    const postChild = miniMapColor(nodeOf({ id: 'pc', type: 'editorPostChild', data: { postVariant: 'on_fail' } }));
+    expect(postChild).toBe('var(--wf-minimap-task)');
+    for (const type of ['editorTask', 'editorPipeline', 'editorSubPipeline', 'editorPostChild', 'editorStartEnd']) {
+      const color = miniMapColor(nodeOf({ id: type, type, data: { variant: 'end' } }));
+      expect(color).not.toContain('success');
+      expect(color).not.toContain('destructive');
+    }
+  });
+
+  it('查看模式渲染主题化 MiniMap（背景/mask 走 CSS 变量），Controls 与缩放读数就位', async () => {
+    const { container } = renderWithProviders(
+      <WorkflowEditor
+        pipeline={simplePipeline()}
+        selectedNodeId={null}
+        onNodeSelect={() => {}}
+        readOnly
+      />,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector('.react-flow')).toBeInTheDocument();
+    });
+
+    // 根因修复 1：不再依赖 React Flow 默认 #fff 背景，显式传入主题变量
+    const minimap = container.querySelector('.react-flow__minimap');
+    expect(minimap).not.toBeNull();
+    const minimapStyle = minimap!.getAttribute('style') || '';
+    expect(minimapStyle).toContain('--xy-minimap-background-color-props: var(--wf-minimap-bg)');
+    expect(minimapStyle).toContain('--xy-minimap-mask-background-color-props: var(--wf-minimap-mask)');
+    expect(minimapStyle).toContain('--xy-minimap-mask-stroke-color-props: var(--wf-minimap-mask-stroke)');
+
+    // 画布根挂载主题作用域，React Flow 覆盖只影响 workflow 内部
+    expect(container.querySelector('[data-testid="workflow-editor-root"]')).toHaveClass('workflow-canvas');
+
+    // 放大/缩小/适应控件存在（右下），缩放百分比读数存在
+    expect(container.querySelector('.react-flow__controls')).not.toBeNull();
+    const zoomReadout = container.querySelector('[aria-label^="当前缩放"]');
+    expect(zoomReadout).not.toBeNull();
+    expect(zoomReadout!.textContent).toMatch(/^\d+%$/);
+
+    // 画布工具条是浮层（absolute），不再占用通栏高度
+    const toolbar = container.querySelector('[data-testid="workflow-toolbar"]');
+    expect(toolbar).not.toBeNull();
+    expect(toolbar!.className).toContain('absolute');
+    expect(screen.getByRole('button', { name: '适应' })).toBeInTheDocument();
+  });
+
+  it('空图时不渲染空的 MiniMap 框', async () => {
+    const { container } = renderWithProviders(
+      <WorkflowEditor
+        selectedNodeId={null}
+        onNodeSelect={() => {}}
+        readOnly
+      />,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector('.react-flow')).toBeInTheDocument();
+    });
+    expect(container.querySelector('.react-flow__minimap')).toBeNull();
+  });
+});

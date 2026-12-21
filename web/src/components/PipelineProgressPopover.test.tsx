@@ -1,8 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor, fireEvent, act } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { renderWithProviders, screen, waitFor, fireEvent, act } from '@/test/render'
 import PipelineProgressPopover from './PipelineProgressPopover'
 import type { TaskRunResponse } from '@/types'
+
+// v3 (2026-12): 去掉手写 QueryClientProvider Wrapper，统一用 renderWithProviders，
+// 与项目其它迁移后测试共享主题/Tooltip/Query 上下文（组件内部调用 useQueryClient）。
 
 /** 构造测试用 task 数据 */
 function makeTask(overrides: Partial<TaskRunResponse> = {}): TaskRunResponse {
@@ -27,18 +29,6 @@ function makeTask(overrides: Partial<TaskRunResponse> = {}): TaskRunResponse {
 const mockFetch = vi.fn()
 vi.stubGlobal('fetch', mockFetch)
 
-/** Wrapper: QueryClient */
-function Wrapper({ children }: { children: React.ReactNode }) {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false, gcTime: 0 } },
-  })
-  return (
-    <QueryClientProvider client={qc}>
-      {children}
-    </QueryClientProvider>
-  )
-}
-
 describe('<PipelineProgressPopover /> Issue #94 - 悬浮窗优化', () => {
   beforeEach(() => {
     mockFetch.mockReset()
@@ -60,12 +50,10 @@ describe('<PipelineProgressPopover /> Issue #94 - 悬浮窗优化', () => {
       return { ok: false, json: async () => ({}) }
     })
 
-    render(
-      <Wrapper>
-        <PipelineProgressPopover runId="run-1">
-          <span data-testid="trigger">hover me</span>
-        </PipelineProgressPopover>
-      </Wrapper>,
+    renderWithProviders(
+      <PipelineProgressPopover runId="run-1">
+        <span data-testid="trigger">hover me</span>
+      </PipelineProgressPopover>,
     )
 
     fireEvent.mouseEnter(screen.getByTestId('trigger'))
@@ -103,12 +91,10 @@ describe('<PipelineProgressPopover /> Issue #94 - 悬浮窗优化', () => {
       return { ok: false, json: async () => ({}) }
     })
 
-    render(
-      <Wrapper>
-        <PipelineProgressPopover runId="run-1">
-          <span data-testid="trigger">hover me</span>
-        </PipelineProgressPopover>
-      </Wrapper>,
+    renderWithProviders(
+      <PipelineProgressPopover runId="run-1">
+        <span data-testid="trigger">hover me</span>
+      </PipelineProgressPopover>,
     )
 
     fireEvent.mouseEnter(screen.getByTestId('trigger'))
@@ -138,12 +124,10 @@ describe('<PipelineProgressPopover /> Issue #94 - 悬浮窗优化', () => {
       return { ok: false, json: async () => ({}) }
     })
 
-    render(
-      <Wrapper>
-        <PipelineProgressPopover runId="run-1">
-          <span data-testid="trigger">hover me</span>
-        </PipelineProgressPopover>
-      </Wrapper>,
+    renderWithProviders(
+      <PipelineProgressPopover runId="run-1">
+        <span data-testid="trigger">hover me</span>
+      </PipelineProgressPopover>,
     )
 
     fireEvent.mouseEnter(screen.getByTestId('trigger'))
@@ -185,12 +169,10 @@ describe('<PipelineProgressPopover /> Issue #82 - 悬浮窗动态加载', () => 
       return { ok: false, json: async () => ({}) }
     })
 
-    render(
-      <Wrapper>
-        <PipelineProgressPopover runId="run-1">
-          <span data-testid="trigger">hover me</span>
-        </PipelineProgressPopover>
-      </Wrapper>,
+    renderWithProviders(
+      <PipelineProgressPopover runId="run-1">
+        <span data-testid="trigger">hover me</span>
+      </PipelineProgressPopover>,
     )
 
     const trigger = screen.getByTestId('trigger')
@@ -231,12 +213,10 @@ describe('<PipelineProgressPopover /> Issue #82 - 悬浮窗动态加载', () => 
       return { ok: false, json: async () => ({}) }
     })
 
-    render(
-      <Wrapper>
-        <PipelineProgressPopover runId="run-2" tasks={initialTasks} taskSummary={{ running: 1 }}>
-          <span data-testid="trigger">hover me</span>
-        </PipelineProgressPopover>
-      </Wrapper>,
+    renderWithProviders(
+      <PipelineProgressPopover runId="run-2" tasks={initialTasks} taskSummary={{ running: 1 }}>
+        <span data-testid="trigger">hover me</span>
+      </PipelineProgressPopover>,
     )
 
     const trigger = screen.getByTestId('trigger')
@@ -251,12 +231,10 @@ describe('<PipelineProgressPopover /> Issue #82 - 悬浮窗动态加载', () => 
   })
 
   it('无 runId 时不应发送请求', async () => {
-    render(
-      <Wrapper>
-        <PipelineProgressPopover taskSummary={{ success: 3, running: 1 }}>
-          <span data-testid="trigger">hover me</span>
-        </PipelineProgressPopover>
-      </Wrapper>,
+    renderWithProviders(
+      <PipelineProgressPopover taskSummary={{ success: 3, running: 1 }}>
+        <span data-testid="trigger">hover me</span>
+      </PipelineProgressPopover>,
     )
 
     const trigger = screen.getByTestId('trigger')

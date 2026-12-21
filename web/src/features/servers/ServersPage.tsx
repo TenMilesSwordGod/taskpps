@@ -1,9 +1,7 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
-import { Input, Empty, Tag, Tooltip, Alert, Segmented, App } from 'antd';
-import AppButton from '@/components/AppButton';
+import { toast } from 'sonner';
 import {
-  Search, Server, RefreshCw, AlertCircle, Radar,
-  ChevronRight, FolderOpen, Clock, Plus, KeyRound,
+  RefreshCw, Radar, Plus, KeyRound, ChevronRight, Server,
 } from 'lucide-react';
 import { useAgentsWithConfig, useDeleteAgent } from '@/api/agents';
 import { useProjects } from '@/api/projects';
@@ -16,6 +14,16 @@ import ExecEnvModal from './ExecEnvModal';
 import CredentialsModal from './CredentialsModal';
 import apiClient from '@/api/client';
 import { RelativeTime } from '@/components/RelativeTime';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { PageHeader } from '@/components/app/page-header';
+import { EmptyState } from '@/components/app/empty-state';
+import { ErrorState } from '@/components/app/error-state';
+import { SearchField } from '@/components/app/search-field';
+import { SegmentedControl } from '@/components/app/segmented-control';
+import { cn } from '@/lib/utils';
 import type { AgentCheckResult, AgentWithConfig, ProjectResponse } from '@/types';
 
 type StatusFilter = 'all' | 'online' | 'offline';
@@ -31,16 +39,31 @@ interface ProjectGroup {
 const DEFAULT_PROJECT_ID = '__default__';
 
 /** 状态过滤选项 */
-const STATUS_OPTIONS: { label: React.ReactNode; value: StatusFilter }[] = [
+const STATUS_OPTIONS: { label: string; value: StatusFilter }[] = [
   { label: '全部', value: 'all' },
   { label: '在线', value: 'online' },
   { label: '离线', value: 'offline' },
 ];
 
-/** Servers 列表页 */
+/**
+ * 卡片网格列宽（v2 2026-12）：380 → 340px，1440 宽内容区可排 3 列，
+ * 让 4 台种子服务器（3 + 1）首屏完整呈现，避免单卡项目右侧留下半屏空白。
+ * v8 (2026-12): 卡片回到官方 Card 尺寸，间距同步放大到 gap-4 与官方 dashboard 卡片网格一致。
+ */
+/**
+ * v11 (2026-12-17): 卡片网格改为显式三档列数（sm 1 / md 2 / xl 3），
+ * 对齐 Prefect Work Pools 的整齐三列卡片栅格；不再用 auto-fill 340px 造成 1280 下只有 2 列、
+ * 1440 下又按余数留空。1440 内容区约 1128px → 每列 ~365px，1280 三列 ~312px 仍需保证卡内文本不溢出。
+ */
+/**
+ * v10 (2026-12-18，Apple × Vercel/Linear 去 AI 感)：服务器从 3 列浓密卡片矩阵改为项目分组的安静行列表。
+ * 为什么删除网格常量：Apple System Settings / Linear resource list 用一个圆角容器承载连续行（divide-y），
+ * 兼顾扫读与呼吸感；卡片矩阵的彩色图标瓦片/子卡/多排按钮是 v9 被否定的“AI 后台”来源。
+ */
+
+/** Servers 列表页（v2 2026-12：AntD → shadcn + Tailwind v4 语义 token） */
 export default function ServersPage() {
   const { data: agents, isLoading, refetch, isFetching, error, dataUpdatedAt } = useAgentsWithConfig();
-  const { message } = App.useApp();
   // 仅管理员可见写入口（后端对所有写接口同样做 admin 校验，前端隐藏只是减少误操作）
   const isAdmin = useIsAdmin();
   const [search, setSearch] = useState('');
@@ -206,255 +229,288 @@ export default function ServersPage() {
       deleteAgent.mutate(
         { projectId: agent.project_id, agentId: agent.agent_id },
         {
-          onSuccess: () => message.success(`服务器 ${agent.agent_id} 已删除`),
+          // v2 (2026-12): AntD message → sonner toast；提示文案与迁移前保持一致
+          onSuccess: () => toast.success(`服务器 ${agent.agent_id} 已删除`),
           // 被流水线引用时后端返回 409，直接把原因展示出来（含引用文件清单）
-          onError: (e: unknown) => message.error(e instanceof Error ? e.message : '删除服务器失败'),
+          onError: (e: unknown) => toast.error(e instanceof Error ? e.message : '删除服务器失败'),
         },
       );
     },
-    [deleteAgent, message],
+    [deleteAgent],
   );
   const handleManageCredentials = useCallback((projectId?: string) => {
     setCredentialsProjectId(projectId);
     setCredentialsOpen(true);
   }, []);
 
+  const projectsEmpty = (projects ?? []).length === 0;
+  const addButton = (
+    <Button
+      type="button"
+      size="default"
+      disabled={projectsEmpty}
+      onClick={() => handleCreateAgent()}
+    >
+      <Plus data-icon="inline-start" />
+      新增服务器
+    </Button>
+  );
+
   return (
-    <div className="flex flex-col h-full p-6 gap-3" style={{ background: '#F6F6F8' }}>
-      <style>{`
-        @keyframes pageSyncPulse {
-          0% { transform: scale(1); opacity: 0.35; }
-          70% { transform: scale(2.2); opacity: 0; }
-          100% { transform: scale(2.2); opacity: 0; }
-        }
-        @media (prefers-reduced-motion: reduce) {
-          @keyframes pageSyncPulse { 0%,100% { opacity: 0; } }
-        }
-      `}</style>
-      {/* 顶部工具栏 */}
-      <div className="shrink-0 px-5 py-3 flex items-center justify-between gap-3 flex-wrap" style={{ background: '#FFFFFF', borderRadius: 8, border: '1px solid #E3E4E8', boxShadow: 'rgba(1, 24, 33, 0.05) 0px 0px 0px 1px' }}>
-        <div className="flex items-center gap-3 flex-wrap">
-          <div className="flex items-center gap-2">
-            <Server size={18} color="#7C7F88" />
-            <span className="text-base font-semibold" style={{ color: '#121620' }}>服务器列表</span>
-          </div>
-          {/* 统计胶囊 */}
-          <div className="flex items-center gap-1.5 text-xs">
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full" style={{ background: '#F6F6F8', color: '#7C7F88' }}>
-              总计 {totalCount}
-            </span>
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full" style={{ background: 'rgba(16, 185, 129, 0.1)', color: '#10b981' }}>
-              <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#10b981', flexShrink: 0 }} />
-              在线 {onlineCount}
-            </span>
-            {offlineCount > 0 && (
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full" style={{ background: '#F6F6F8', color: '#7C7F88' }}>
-                <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#C9CBD3', flexShrink: 0 }} />
-                离线 {offlineCount}
-              </span>
-            )}
-            {/* 上次更新时间 + 全局呼吸灯：代表正在后台获取信息中 */}
-            {dataUpdatedAt > 0 && (
+    <div className="flex min-h-full flex-col gap-6 bg-background p-6 lg:p-8">
+      <div className="flex flex-col gap-5">
+        {/* v10 (2026-12-18)：页头保留大标题/安静描述；在线/离线/总计/更新只在描述第二行出现一次，
+            去掉 v11 的彩色胶囊、脉冲点阵与独立统计面板 */}
+        <PageHeader
+          title="服务器列表"
+          description={
+            <span className="flex flex-col gap-1.5">
+              <span>已接入的 Agent 节点与执行环境。</span>
               <span
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full"
-                style={{ background: '#F6F6F8', color: '#7C7F88' }}
-                title={new Date(dataUpdatedAt).toLocaleString('zh-CN')}
+                aria-label="服务器状态统计"
+                className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px] leading-5 text-muted-foreground"
               >
-                <span
-                  style={{
-                    width: 6, height: 6, borderRadius: '50%', flexShrink: 0,
-                    // 仅在首个后端数据加载时显示呼吸灯；后台刷新时保持静态点，避免每5s闪烁
-                    background: isLoading ? '#F59E0B' : '#C9CBD3',
-                    boxShadow: isLoading ? '0 0 6px rgba(245, 158, 11, 0.5)' : 'none',
-                    animation: isLoading ? 'pageSyncPulse 1.8s ease-out infinite' : 'none',
-                  }}
-                />
-                <Clock size={11} style={{ flexShrink: 0 }} />
-                <RelativeTime tsMs={dataUpdatedAt} prefix="更新于" />
+                <span className="inline-flex items-center gap-1.5 tabular-nums">
+                  <span aria-hidden="true" className="size-1.5 rounded-full bg-success" />
+                  在线 <span className="font-medium text-foreground">{onlineCount}</span>
+                </span>
+                <span aria-hidden="true" className="text-border">·</span>
+                <span className="inline-flex items-center gap-1.5 tabular-nums">
+                  <span aria-hidden="true" className="size-1.5 rounded-full bg-muted-foreground/40" />
+                  离线 <span className="font-medium text-foreground">{offlineCount}</span>
+                </span>
+                <span aria-hidden="true" className="text-border">·</span>
+                <span className="tabular-nums">
+                  总计 <span className="font-medium text-foreground">{totalCount}</span>
+                </span>
+                {dataUpdatedAt > 0 && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <span aria-hidden="true" className="size-1.5 rounded-full bg-muted-foreground/30" />
+                    <RelativeTime tsMs={dataUpdatedAt} prefix="更新于" />
+                  </span>
+                )}
               </span>
-            )}
-          </div>
-        </div>
-        <div className="flex items-center gap-2 flex-wrap">
-          <Segmented
-            size="small"
+            </span>
+          }
+          actions={
+            <>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label="刷新"
+                    onClick={() => refetch()}
+                    disabled={isFetching}
+                    className="text-muted-foreground hover:text-foreground"
+                  >
+                    <RefreshCw strokeWidth={1.75} aria-hidden="true" className={cn(isFetching && 'animate-spin motion-reduce:animate-none')} />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>手动刷新</TooltipContent>
+              </Tooltip>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    onClick={runProbe}
+                    disabled={probing}
+                    aria-busy={probing || undefined}
+                    aria-label={probing ? '探测中…' : '探测 system/arch'}
+                    className="text-muted-foreground hover:text-foreground"
+                  >
+                    <Radar strokeWidth={1.75} aria-hidden="true" className={cn(probing && 'animate-spin motion-reduce:animate-none')} />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>
+                  {probing
+                    ? `正在探测 ${totalCount} 台主机的 system / arch…`
+                    : '主动探测所有 agent 的 system / arch（通过 SSH uname）'}
+                </TooltipContent>
+              </Tooltip>
+              {isAdmin && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="default"
+                      onClick={() => handleManageCredentials(undefined)}
+                    >
+                      <KeyRound data-icon="inline-start" strokeWidth={1.75} aria-hidden="true" />
+                      凭据管理
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>管理服务器登录凭据（密码加密存储，保存后不可查看明文）</TooltipContent>
+                </Tooltip>
+              )}
+              {isAdmin &&
+                // 无项目时禁用并提供原因，避免打开空表单无法提交的挫败感
+                (projectsEmpty ? (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <span tabIndex={0} className="inline-flex">
+                        {addButton}
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipContent>
+                      请先注册项目目录，服务器配置需要写入项目的 agents/ 目录
+                    </TooltipContent>
+                  </Tooltip>
+                ) : (
+                  addButton
+                ))}
+            </>
+          }
+        />
+        {/* v10 (2026-12-18)：工具条 = Apple 分段胶囊 + 共享 SearchField（placeholder/清除可访问名保留）
+            + 右侧安静计数；不再手写 ToggleGroup/InputGroup */}
+        <div className="flex flex-wrap items-center gap-2.5">
+          <SegmentedControl
             options={STATUS_OPTIONS}
             value={statusFilter}
-            onChange={(v) => setStatusFilter(v as StatusFilter)}
+            onValueChange={(value) => {
+              // Radix 再次点击已选项会传空串；过滤必须始终有值，忽略空串
+              if (value) setStatusFilter(value as StatusFilter);
+            }}
+            aria-label="状态过滤"
           />
-          <Input
-            allowClear
-            prefix={<Search size={14} color="#7C7F88" />}
-            placeholder="搜索 ID / 名称 / IP / 系统 / 架构 / 类型"
+          <SearchField
+            className="w-full sm:w-80"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            style={{ width: 320 }}
+            onValueChange={setSearch}
+            placeholder="搜索 ID / 名称 / IP / 系统 / 架构 / 类型"
+            aria-label="搜索服务器"
+            clearLabel="清除搜索"
           />
-          <Tooltip title="手动刷新">
-            <AppButton
-              icon={RefreshCw}
-              iconClassName={isFetching ? 'animate-spin' : ''}
-              onClick={() => refetch()}
-              disabled={isFetching}
-            >
-              刷新
-            </AppButton>
-          </Tooltip>
-          <Tooltip title="主动探测所有 agent 的 system / arch（通过 SSH uname）">
-            <AppButton
-              icon={Radar}
-              iconClassName={probing ? 'animate-spin' : ''}
-              onClick={runProbe}
-              disabled={probing}
-            >
-              {probing ? '探测中…' : '探测 system/arch'}
-            </AppButton>
-          </Tooltip>
-          {isAdmin && (
-            <Tooltip title="管理服务器登录凭据（密码加密存储，保存后不可查看明文）">
-              <AppButton
-                icon={KeyRound}
-                onClick={() => handleManageCredentials(undefined)}
-              >
-                凭据管理
-              </AppButton>
-            </Tooltip>
-          )}
-          {isAdmin && (
-            <Tooltip
-              title={
-                (projects ?? []).length === 0
-                  ? '请先注册项目目录，服务器配置需要写入项目的 agents/ 目录'
-                  : ''
-              }
-            >
-              {/* 无项目时禁用并提供原因，避免打开空表单无法提交的挫败感 */}
-              <AppButton
-                variant="primary"
-                icon={Plus}
-                disabled={(projects ?? []).length === 0}
-                onClick={() => handleCreateAgent()}
-              >
-                新增服务器
-              </AppButton>
-            </Tooltip>
-          )}
+          <span
+            className="ml-auto hidden text-[12px] tabular-nums text-muted-foreground sm:inline"
+            aria-live="polite"
+          >
+            {`显示 ${filtered.length} / ${totalCount} 台`}
+          </span>
         </div>
       </div>
 
-      {/* 卡片网格 */}
-      <div className="flex-1 min-h-0 overflow-auto">
+      {/* v10：项目分组 + 单个圆角列表容器；页面自然滚动（<main> 负责滚动） */}
+      <div className="flex flex-col gap-6">
         {isLoading ? (
-          <div className="p-1 grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(380px, 1fr))' }}>
-            {[1, 2, 3, 4].map((i) => <ServerCardSkeleton key={i} />)}
-          </div>
+          <ServersListSkeleton />
         ) : error && totalCount === 0 ? (
           /* 请求失败：展示真实错误与重试入口，不做原因猜测 */
-          <div className="p-4">
-            <Alert
-              type="error"
-              showIcon
-              icon={<AlertCircle size={16} />}
-              message="无法获取服务器列表"
+          <div className="flex min-h-[320px] items-center justify-center">
+            <ErrorState
+              title="无法获取服务器列表"
               description={
-                <div className="space-y-1 text-xs">
+                <div className="flex flex-col gap-1 text-[12px]">
                   <div>API: <code>GET /api/agents/all</code></div>
                   <div>错误：{error instanceof Error ? error.message : String(error)}</div>
                 </div>
               }
-              action={<AppButton onClick={() => refetch()}>重试</AppButton>}
+              onRetry={() => refetch()}
             />
           </div>
         ) : filtered.length === 0 ? (
-          <div className="p-4">
-            {totalCount === 0 ? (
-              <EmptyAgentsGuide
-                projects={projects}
-                projectsLoading={projectsLoading}
-                projectsError={projectsError}
-                refreshing={isFetching}
-                onRefresh={() => refetch()}
-                isAdmin={isAdmin}
-                onAddServer={() => handleCreateAgent(projects?.[0]?.id)}
+          totalCount === 0 ? (
+            <EmptyAgentsGuide
+              projects={projects}
+              projectsLoading={projectsLoading}
+              projectsError={projectsError}
+              refreshing={isFetching}
+              onRefresh={() => refetch()}
+              isAdmin={isAdmin}
+              onAddServer={() => handleCreateAgent(projects?.[0]?.id)}
+            />
+          ) : (
+            <div className="flex min-h-[320px] items-center justify-center">
+              <EmptyState
+                icon={Server}
+                title="无匹配的服务器"
+                description="调整搜索关键词或状态筛选后再试。"
+                action={
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setSearch('');
+                      setStatusFilter('all');
+                    }}
+                  >
+                    清除筛选
+                  </Button>
+                }
               />
-            ) : (
-              <Empty
-                image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description={<span style={{ color: '#7C7F88' }}>无匹配的服务器</span>}
-              />
-            )}
-          </div>
+            </div>
+          )
         ) : (
-          <div className="flex flex-col gap-4 p-1">
+          <div className="flex flex-col gap-6">
             {grouped.map((group) => {
               const onlineInGroup = group.items.filter((a) => a.connected).length;
               const offlineInGroup = group.items.length - onlineInGroup;
               const isCollapsed = collapsedProjects.has(group.projectId);
-              const isDefault = group.projectId === DEFAULT_PROJECT_ID;
               return (
                 <section key={group.projectId} className="flex flex-col gap-2">
-                  {/* 项目分组头 — 粘性置顶，可点击折叠 */}
-                  <button
-                    type="button"
-                    onClick={() => toggleProject(group.projectId)}
-                    className="group sticky top-0 z-10 flex items-center gap-2 px-4 py-2.5 transition-colors cursor-pointer"
-                    style={{
-                      background: '#FFFFFF',
-                      border: '1px solid #E3E4E8',
-                      borderRadius: 8,
-                      transitionTimingFunction: 'cubic-bezier(0.76, 0, 0.24, 1)',
-                      transitionDuration: '220ms',
-                    }}
-                    onMouseEnter={(e) => { e.currentTarget.style.background = '#F6F6F8'; }}
-                    onMouseLeave={(e) => { e.currentTarget.style.background = '#FFFFFF'; }}
-                  >
-                    <ChevronRight
-                      size={14}
-                      style={{ color: '#7C7F88', transition: 'transform 200ms cubic-bezier(0.76, 0, 0.24, 1)' }}
-                      className={isCollapsed ? '' : 'rotate-90'}
-                    />
-                    <FolderOpen size={14} color={isDefault ? '#7C7F88' : '#3D5BFF'} />
-                    <span className="text-sm font-semibold" style={{ color: isDefault ? '#7C7F88' : '#121620' }}>
-                      {group.projectName}
-                    </span>
-                    <Tag className="!m-0 !text-xs" color="default" style={{ borderRadius: 3 }}>
-                      {group.items.length} 台
-                    </Tag>
+                  {/* v10 (2026-12-18)：项目分组头 = 折叠 chevron + 项目名 + 安静计数；
+                      去掉 Badge 胶囊与分隔线，结构通过间距/字重体现 */}
+                  <div className="flex min-w-0 items-center gap-2 px-1">
+                    <button
+                      type="button"
+                      onClick={() => toggleProject(group.projectId)}
+                      aria-expanded={!isCollapsed}
+                      className="group flex min-w-0 items-center gap-1.5 rounded-full py-1 pr-1 text-left outline-none transition-colors hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/30"
+                    >
+                      <ChevronRight
+                        className={cn(
+                          'size-3.5 shrink-0 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none',
+                          !isCollapsed && 'rotate-90',
+                        )}
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                      />
+                      <span className="truncate text-[14px] leading-5 font-semibold tracking-[-0.01em] text-foreground">
+                        {group.projectName}
+                      </span>
+                    </button>
+                    <span className="text-[12px] leading-4 tabular-nums text-muted-foreground">{`${group.items.length} 台`}</span>
                     {onlineInGroup > 0 && (
-                      <Tag className="!m-0 !text-xs" color="success" style={{ borderRadius: 3 }}>
-                        {onlineInGroup} 在线
-                      </Tag>
+                      <span className="inline-flex items-center gap-1.5 text-[12px] leading-4 tabular-nums text-muted-foreground">
+                        <span aria-hidden="true" className="size-1.5 rounded-full bg-success" />
+                        {`${onlineInGroup} 在线`}
+                      </span>
                     )}
                     {offlineInGroup > 0 && (
-                      <Tag className="!m-0 !text-xs" color="default" style={{ borderRadius: 3 }}>
-                        {offlineInGroup} 离线
-                      </Tag>
+                      <span className="inline-flex items-center gap-1.5 text-[12px] leading-4 tabular-nums text-muted-foreground">
+                        <span aria-hidden="true" className="size-1.5 rounded-full bg-muted-foreground/40" />
+                        {`${offlineInGroup} 离线`}
+                      </span>
                     )}
-                  </button>
-                  {/* 卡片网格 */}
+                  </div>
                   {!isCollapsed && (
-                    <div
-                      className="grid gap-3 p-1"
-                      style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(380px, 1fr))' }}
-                    >
-                      {group.items.map((a) => {
-                        const det = detected[a.agent_id];
-                        return (
-                          <ServerCard
-                            key={a.agent_id}
-                            agent={a}
-                            detectedSystem={det?.system}
-                            detectedArch={det?.arch}
-                            onShowDetail={handleShowDetail}
-                            onShowRepl={handleShowRepl}
-                            onShowExecEnv={handleShowExecEnv}
-                            isAdmin={isAdmin}
-                            onEdit={handleEditAgent}
-                            onDelete={handleDeleteAgent}
-                          />
-                        );
-                      })}
-                    </div>
+                    <Card className="gap-0 overflow-hidden py-0">
+                      <ul role="list" className="m-0 list-none divide-y divide-border/60 p-0">
+                        {group.items.map((a) => {
+                          const det = detected[a.agent_id];
+                          return (
+                            <ServerCard
+                              key={a.agent_id}
+                              agent={a}
+                              detectedSystem={det?.system}
+                              detectedArch={det?.arch}
+                              onShowDetail={handleShowDetail}
+                              onShowRepl={handleShowRepl}
+                              onShowExecEnv={handleShowExecEnv}
+                              isAdmin={isAdmin}
+                              onEdit={handleEditAgent}
+                              onDelete={handleDeleteAgent}
+                            />
+                          );
+                        })}
+                      </ul>
+                    </Card>
                   )}
                 </section>
               );
@@ -520,113 +576,120 @@ function EmptyAgentsGuide({
 }) {
   const projectList = projects ?? [];
   return (
-    <div
-      style={{
-        maxWidth: 560,
-        margin: '48px auto 0',
-        padding: '24px 28px',
-        background: '#FFFFFF',
-        border: '1px solid #E3E4E8',
-        borderRadius: 8,
-        textAlign: 'center',
-        boxShadow: 'rgba(1, 24, 33, 0.05) 0px 0px 0px 1px',
-      }}
-    >
-      <Server size={28} color="#C9CBD3" style={{ marginBottom: 12 }} />
-      <div className="text-sm font-semibold" style={{ color: '#121620', marginBottom: 8 }}>
-        暂无 agent 配置
-      </div>
-      {projectsLoading ? (
-        <div className="text-xs" style={{ color: '#7C7F88' }}>正在检查已注册项目的 agent 配置…</div>
-      ) : projectsError ? (
-        <div className="text-xs" style={{ color: '#7C7F88' }}>
-          后端会从项目工作目录的 <code>agents/*.yaml</code> 读取配置；
-          项目列表获取失败，请确认配置文件路径后点击刷新。
-        </div>
-      ) : projectList.length > 0 ? (
-        <div className="text-xs" style={{ color: '#7C7F88', textAlign: 'left' }}>
-          <div style={{ marginBottom: 6 }}>
-            后端会从各项目的 <code>agents/*.yaml</code> 读取配置，以下项目下暂未找到 agent 配置：
+    <div className="mx-auto mt-8 max-w-xl">
+      <EmptyState
+        icon={Server}
+        title="暂无 agent 配置"
+        description={
+          projectsLoading ? (
+            <span>正在检查已注册项目的 agent 配置…</span>
+          ) : projectsError ? (
+            <span>
+              后端会从项目工作目录的 <code>agents/*.yaml</code> 读取配置；
+              项目列表获取失败，请确认配置文件路径后点击刷新。
+            </span>
+          ) : projectList.length > 0 ? (
+            <div className="flex flex-col gap-2 text-left">
+              <div>
+                后端会从各项目的 <code>agents/*.yaml</code> 读取配置，以下项目下暂未找到 agent 配置：
+              </div>
+              <ul className="flex list-disc flex-col gap-1 pl-5">
+                {projectList.map((p) => (
+                  <li key={p.id}>
+                    <span className="text-foreground">{p.name || p.id}</span>
+                    <span>：</span>
+                    <code>{p.workdir}/agents</code>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : (
+            <span>
+              后端会从项目工作目录的 <code>agents/*.yaml</code> 读取配置。当前未注册项目，
+              请先在服务端默认工作目录的 <code>agents/</code> 目录下创建配置文件。
+            </span>
+          )
+        }
+        action={
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {isAdmin && (
+              <Button
+                type="button"
+                size="sm"
+                onClick={onAddServer}
+                disabled={projectsLoading || projectList.length === 0}
+              >
+                <Plus data-icon="inline-start" />
+                新增服务器
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onRefresh}
+              disabled={refreshing}
+            >
+              <RefreshCw data-icon="inline-start" className={cn(refreshing && 'animate-spin')} />
+              刷新
+            </Button>
           </div>
-          <ul className="list-disc pl-5 space-y-1">
-            {projectList.map((p) => (
-              <li key={p.id}>
-                <span style={{ color: '#121620' }}>{p.name || p.id}</span>
-                <span style={{ color: '#7C7F88' }}>：</span>
-                <code>{p.workdir}/agents</code>
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : (
-        <div className="text-xs" style={{ color: '#7C7F88' }}>
-          后端会从项目工作目录的 <code>agents/*.yaml</code> 读取配置。当前未注册项目，
-          请先在服务端默认工作目录的 <code>agents/</code> 目录下创建配置文件。
-        </div>
-      )}
-      {isAdmin && (
-        <AppButton
-          variant="primary"
-          icon={Plus}
-          onClick={onAddServer}
-          disabled={projectsLoading || (projects ?? []).length === 0}
-          style={{ marginTop: 16, marginRight: 8 }}
-        >
-          新增服务器
-        </AppButton>
-      )}
-      <AppButton
-        icon={RefreshCw}
-        iconClassName={refreshing ? 'animate-spin' : ''}
-        onClick={onRefresh}
-        disabled={refreshing}
-        style={{ marginTop: 16 }}
-      >
-        刷新
-      </AppButton>
+        }
+      />
     </div>
   );
 }
 
-/** 卡片骨架屏：shimmer 动画 */
-function ServerCardSkeleton() {
+/**
+ * 列表骨架屏（v10 2026-12-18）：从 3 列卡片骨架改为与项目分组行列表一致的结构，
+ * 避免加载完成瞬间页面从卡片矩阵跳成行列表；只影响加载态，不伪造数据。
+ */
+function ServersListSkeleton() {
   return (
-    <div
-      style={{
-        background: '#FFFFFF',
-        border: '1px solid #E3E4E8',
-        borderRadius: 8,
-        padding: 16,
-        height: 158,
-        overflow: 'hidden',
-        position: 'relative',
-      }}
-    >
-      <style>{`
-        @keyframes serverCardShimmer {
-          0% { background-position: -200% 0; }
-          100% { background-position: 200% 0; }
-        }
-        .server-card-skeleton-line {
-          background: linear-gradient(90deg, #F6F6F8 0%, #E3E4E8 50%, #F6F6F8 100%);
-          background-size: 200% 100%;
-          animation: serverCardShimmer 1.4s linear infinite;
-          border-radius: 3px;
-        }
-      `}</style>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 14 }}>
-        <div className="server-card-skeleton-line" style={{ width: 44, height: 44, borderRadius: 8 }} />
-        <div style={{ flex: 1 }}>
-          <div className="server-card-skeleton-line" style={{ width: '60%', height: 14, marginBottom: 6 }} />
-          <div className="server-card-skeleton-line" style={{ width: '40%', height: 11 }} />
+    <div className="flex flex-col gap-6" aria-hidden="true">
+      {[0, 1].map((group) => (
+        <div key={group} className="flex flex-col gap-2">
+          <div className="flex items-center gap-2 px-1">
+            <Skeleton className="size-3.5 rounded-full" />
+            <Skeleton className="h-4 w-28" />
+            <Skeleton className="h-3 w-8" />
+          </div>
+          <Card className="gap-0 overflow-hidden py-0">
+            {[0, 1, 2].map((row) => (
+              <div
+                key={row}
+                className="grid min-h-[72px] grid-cols-[minmax(0,1.35fr)_minmax(0,0.82fr)_minmax(0,1.42fr)_minmax(0,0.9fr)_auto] items-center gap-x-4 border-b border-border/60 px-5 py-2.5 last:border-b-0"
+              >
+                <div className="flex items-center gap-2.5">
+                  <Skeleton className="size-1.5 rounded-full" />
+                  <Skeleton className="size-4 rounded" />
+                  <div className="flex flex-col gap-1">
+                    <Skeleton className="h-4 w-28" />
+                    <Skeleton className="h-3 w-20" />
+                  </div>
+                </div>
+                <div className="flex flex-col gap-1">
+                  <Skeleton className="h-3 w-8" />
+                  <Skeleton className="h-4 w-20" />
+                </div>
+                <div className="flex flex-col gap-1">
+                  <Skeleton className="h-3 w-10" />
+                  <Skeleton className="h-4 w-28" />
+                </div>
+                <div className="flex flex-col gap-1">
+                  <Skeleton className="h-3 w-10" />
+                  <Skeleton className="h-4 w-20" />
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <Skeleton className="size-8 rounded-full" />
+                  <Skeleton className="size-8 rounded-full" />
+                  <Skeleton className="h-8 w-20 rounded-full" />
+                </div>
+              </div>
+            ))}
+          </Card>
         </div>
-        <div className="server-card-skeleton-line" style={{ width: 32, height: 16, borderRadius: 4 }} />
-      </div>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px 12px' }}>
-        {[1, 2, 3, 4].map((i) => (
-          <div key={i} className="server-card-skeleton-line" style={{ width: '90%', height: 12 }} />
-        ))}
-      </div>
+      ))}
     </div>
   );
 }

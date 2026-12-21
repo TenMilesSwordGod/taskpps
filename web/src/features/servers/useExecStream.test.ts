@@ -1,5 +1,12 @@
-import { describe, it, expect } from 'vitest';
-import { parseSSEChunk } from './useExecStream';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { act, renderHook, waitFor } from '@testing-library/react';
+
+const execCommandStreamMock = vi.fn();
+vi.mock('./execStream', () => ({
+  execCommandStream: (...args: unknown[]) => execCommandStreamMock(...args),
+}));
+
+import { parseSSEChunk, useExecStream } from './useExecStream';
 
 describe('parseSSEChunk', () => {
   it('解析普通 LF 分隔的 SSE 事件', () => {
@@ -68,5 +75,83 @@ describe('parseSSEChunk', () => {
     expect(events[0].event).toBe('output');
     expect(events[1].event).toBe('error');
     expect(events[2].event).toBe('done');
+  });
+});
+
+describe('useExecStream 清理逻辑', () => {
+  beforeEach(() => {
+    execCommandStreamMock.mockReset();
+  });
+
+  it('cancel 会 abort 当前命令的 AbortSignal', async () => {
+    execCommandStreamMock.mockImplementation(() => new Promise<void>(() => {}));
+    const { result } = renderHook(() => useExecStream());
+
+    act(() => {
+      void result.current.run('agent-1', 'sleep 10', 30, '/tmp');
+    });
+    await waitFor(() => expect(execCommandStreamMock).toHaveBeenCalledTimes(1));
+    const signal = execCommandStreamMock.mock.calls[0][4] as AbortSignal;
+    expect(signal.aborted).toBe(false);
+    expect(result.current.status).toBe('running');
+
+    act(() => {
+      result.current.cancel();
+    });
+    expect(signal.aborted).toBe(true);
+  });
+
+  it('连续 run 会先 abort 上一条命令，避免两条流并发写入', async () => {
+    execCommandStreamMock.mockImplementation(() => new Promise<void>(() => {}));
+    const { result } = renderHook(() => useExecStream());
+
+    act(() => {
+      void result.current.run('agent-1', 'first');
+    });
+    await waitFor(() => expect(execCommandStreamMock).toHaveBeenCalledTimes(1));
+    const firstSignal = execCommandStreamMock.mock.calls[0][4] as AbortSignal;
+
+    act(() => {
+      void result.current.run('agent-1', 'second');
+    });
+    await waitFor(() => expect(execCommandStreamMock).toHaveBeenCalledTimes(2));
+    expect(firstSignal.aborted).toBe(true);
+  });
+
+  it('reset 会 abort 当前命令并清空输出与状态；clear 只清空输出', async () => {
+    type Callbacks = {
+      onAppend: (line: { seq: number; type: 'output'; content: string; timestamp: number }) => void;
+    };
+    let callbacks: Callbacks | undefined;
+    execCommandStreamMock.mockImplementation((...args: unknown[]) => {
+      callbacks = args[5] as Callbacks;
+      return new Promise<void>(() => {});
+    });
+    const { result } = renderHook(() => useExecStream());
+
+    act(() => {
+      void result.current.run('agent-1', 'echo hi');
+    });
+    await waitFor(() => expect(execCommandStreamMock).toHaveBeenCalledTimes(1));
+    const signal = execCommandStreamMock.mock.calls[0][4] as AbortSignal;
+
+    act(() => {
+      callbacks?.onAppend({ seq: 1, type: 'output', content: 'hi', timestamp: Date.now() });
+    });
+    expect(result.current.lines).toHaveLength(1);
+
+    act(() => {
+      result.current.clear();
+    });
+    expect(result.current.lines).toHaveLength(0);
+    expect(result.current.status).toBe('idle');
+    expect(signal.aborted).toBe(false);
+
+    act(() => {
+      result.current.reset();
+    });
+    expect(signal.aborted).toBe(true);
+    expect(result.current.lines).toHaveLength(0);
+    expect(result.current.status).toBe('idle');
   });
 });

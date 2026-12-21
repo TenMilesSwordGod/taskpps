@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, act, cleanup } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Routes, Route, Link } from 'react-router-dom'
-import { App as AntdApp, message } from 'antd'
+import { renderWithProviders, screen, fireEvent, waitFor, act, cleanup } from '@/test/render'
+import { QueryClient } from '@tanstack/react-query'
+import { Routes, Route, Link } from 'react-router-dom'
+import { toast } from 'sonner'
 import { EditorView } from '@codemirror/view'
 import { load as parseYamlText } from 'js-yaml'
 import { forwardRef, useImperativeHandle } from 'react'
@@ -108,6 +108,10 @@ function installDefaultApiMocks() {
       if (!found) return Promise.reject(new Error(`unknown file: ${file}`))
       return Promise.resolve({ data: clone(found) })
     }
+    // v12 (2026-12): 详情页标题元信息读取列表缓存（真实 hook 不打桩）；返回与服务器替身一致的空列表
+    if (url === '/api/pipelines/') {
+      return Promise.resolve({ data: { items: [], folders: [] } })
+    }
     return Promise.reject(new Error(`unexpected GET ${url}`))
   })
 
@@ -136,18 +140,16 @@ function renderPage(options: { entry?: string; extra?: ReactNode } = {}) {
       mutations: { retry: false },
     },
   })
-  const result = render(
-    <QueryClientProvider client={qc}>
-      <AntdApp>
-        <MemoryRouter initialEntries={[options.entry ?? '/pipelines/proj-1/def-A']}>
-          <Routes>
-            <Route path="/pipelines/:projectId/_file_/*" element={<PipelineDetailPage />} />
-            <Route path="/pipelines/:projectId/:definitionId" element={<PipelineDetailPage />} />
-          </Routes>
-          {options.extra}
-        </MemoryRouter>
-      </AntdApp>
-    </QueryClientProvider>,
+  // v8 (2026-12): 统一走 renderWithProviders；保留自定义 QueryClient 以验证 refetch 时序
+  const result = renderWithProviders(
+    <>
+      <Routes>
+        <Route path="/pipelines/:projectId/_file_/*" element={<PipelineDetailPage />} />
+        <Route path="/pipelines/:projectId/:definitionId" element={<PipelineDetailPage />} />
+      </Routes>
+      {options.extra}
+    </>,
+    { route: options.entry ?? '/pipelines/proj-1/def-A', queryClient: qc },
   )
   return { qc, ...result }
 }
@@ -191,16 +193,14 @@ describe('YAML 编辑→保存后端（全链路）', () => {
 
   beforeEach(() => {
     installDefaultApiMocks()
-    successSpy = vi.spyOn(message, 'success').mockImplementation((() => {}) as never)
-    errorSpy = vi.spyOn(message, 'error').mockImplementation((() => {}) as never)
+    // v8 (2026-12): AntD message → sonner toast，保持对成功/失败提示文案的断言
+    successSpy = vi.spyOn(toast, 'success').mockImplementation(() => '')
+    errorSpy = vi.spyOn(toast, 'error').mockImplementation(() => '')
   })
 
   afterEach(() => {
     vi.restoreAllMocks()
     cleanup()
-    document
-      .querySelectorAll('.ant-modal-root, .ant-modal-mask, .ant-modal-wrap, .ant-message')
-      .forEach((el) => el.remove())
   })
 
   // ---------------------------------------------------------------- by-id
@@ -244,7 +244,7 @@ describe('YAML 编辑→保存后端（全链路）', () => {
       expect(screen.getByText(/关闭编辑器将丢失未保存的内容/)).toBeInTheDocument(),
     )
     fireEvent.click(screen.getByRole('button', { name: /继续编辑/ }))
-    await waitFor(() => expect(document.querySelector('.ant-modal-confirm')).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
     expect(editorEl()!.textContent).toContain('# note-2')
   })
 
@@ -353,6 +353,7 @@ describe('YAML 编辑→保存后端（全链路）', () => {
     await waitFor(() =>
       expect(screen.getByText(/关闭编辑器将丢失未保存的内容/)).toBeInTheDocument(),
     )
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /放弃并关闭/ }))
     await waitFor(() => expect(editorEl()).toBeNull())
 
@@ -366,7 +367,7 @@ describe('YAML 编辑→保存后端（全链路）', () => {
 
     clickSave()
 
-    await waitFor(() => expect(errorSpy).toHaveBeenCalled())
+    await waitFor(() => expect(errorSpy).toHaveBeenCalledWith('YAML 内容为空，无法保存'))
     expect(mockPut).not.toHaveBeenCalled()
   })
 

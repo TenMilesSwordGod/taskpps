@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, waitFor } from '@testing-library/react';
+import { waitFor } from '@testing-library/react';
+import { renderWithProviders } from '@/test/render';
 import WorkflowEditor from '../WorkflowEditor';
 import type { PipelineDetail } from '@/types';
 import { yamlToNodes } from '../yamlToNodes';
@@ -110,7 +111,7 @@ describe('连线 — 隐式边（sequential 策略）', () => {
 
   it('WorkflowEditor 渲染含隐式边的 pipeline → onGraphChange 可用', async () => {
     const onGraphChange = vi.fn();
-    const { container, unmount } = render(
+    const { container, unmount } = renderWithProviders(
       <WorkflowEditor
         pipeline={makePipelineWithEdges()}
         selectedNodeId={null}
@@ -169,7 +170,7 @@ describe('连线 — post_routing 边', () => {
   });
 
   it('Post 边数据结构和端口隔离在 WorkflowEditor 渲染时保持', async () => {
-    const { container, unmount } = render(
+    const { container, unmount } = renderWithProviders(
       <WorkflowEditor
         pipeline={makePipelineWithPost()}
         selectedNodeId={null}
@@ -207,7 +208,7 @@ describe('连线 — 哨兵边验证', () => {
   });
 
   it('带 SubPipeline 的 pipeline 渲染时 SVG 边元素存在', async () => {
-    const { container, unmount } = render(
+    const { container, unmount } = renderWithProviders(
       <WorkflowEditor
         pipeline={makePipelineWithEdges()}
         selectedNodeId={null}

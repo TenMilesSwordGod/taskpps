@@ -1,10 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router-dom'
-import { App as AntdApp } from 'antd'
+import { renderWithProviders, screen, waitFor } from '@/test/render'
 import DashboardPage from '../DashboardPage'
 import type { RunResponse } from '@/types'
+
+// v3 (2026-12): 仪表盘迁移到 shadcn/DataTable 后移除 AntD App/QueryClient/MemoryRouter 手写包装，
+// 统一走 renderWithProviders；StatusTag 已由 foundation StatusBadge 替代，无需再 mock。
 
 /** 构造测试用 run 数据 */
 function makeRun(overrides: Partial<RunResponse> = {}): RunResponse {
@@ -51,25 +51,6 @@ vi.mock('@/api/projects', () => ({
   useProjects: () => mockUseProjects(),
 }))
 
-vi.mock('@/components/StatusTag', () => ({
-  default: ({ status }: { status: string }) => <span data-testid="status-tag">{status}</span>,
-}))
-
-vi.mock('@/components/PipelineProgressPopover', () => ({
-  default: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-}))
-
-function Wrapper({ children }: { children: React.ReactNode }) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
-  return (
-    <QueryClientProvider client={qc}>
-      <AntdApp>
-        <MemoryRouter>{children}</MemoryRouter>
-      </AntdApp>
-    </QueryClientProvider>
-  )
-}
-
 describe('Bug #47 - 耗时字符串过长导致换行显示异常', () => {
   beforeEach(() => {
     mockUseRuns.mockReset()
@@ -89,7 +70,7 @@ describe('Bug #47 - 耗时字符串过长导致换行显示异常', () => {
     })
     mockUseRuns.mockReturnValue({ data: { items: [longRun] } })
 
-    render(<DashboardPage />, { wrapper: Wrapper })
+    renderWithProviders(<DashboardPage />, { route: '/dashboard' })
 
     // 等待组件渲染出"最近运行"表格中的耗时列
     await waitFor(() => {
@@ -110,11 +91,13 @@ describe('Bug #47 - 耗时字符串过长导致换行显示异常', () => {
     })
     mockUseRuns.mockReturnValue({ data: { items: [extremeRun] } })
 
-    render(<DashboardPage />, { wrapper: Wrapper })
+    renderWithProviders(<DashboardPage />, { route: '/dashboard' })
 
     await waitFor(() => {
       expect(screen.getByText('100h 0m')).toBeTruthy()
     })
+    // 迁移后耗时单元格通过 whitespace-nowrap 保持单行不换行
+    expect(screen.getByText('100h 0m').closest('td')).toHaveClass('whitespace-nowrap')
   })
 
   it('短耗时仍能正确显示', async () => {
@@ -126,7 +109,7 @@ describe('Bug #47 - 耗时字符串过长导致换行显示异常', () => {
     })
     mockUseRuns.mockReturnValue({ data: { items: [shortRun] } })
 
-    render(<DashboardPage />, { wrapper: Wrapper })
+    renderWithProviders(<DashboardPage />, { route: '/dashboard' })
 
     await waitFor(() => {
       expect(screen.getByText('1m 25s')).toBeTruthy()

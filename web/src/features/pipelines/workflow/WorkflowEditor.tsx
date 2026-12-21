@@ -5,6 +5,8 @@ import {
   BackgroundVariant,
   Controls,
   MiniMap,
+  Panel,
+  useStore,
   useNodesState,
   useEdgesState,
   addEdge,
@@ -19,10 +21,19 @@ import {
   type ReactFlowInstance,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { message, Tooltip } from 'antd';
-import type { MenuProps } from 'antd';
-import { ExpandOutlined } from '@ant-design/icons';
-import { AutoLayoutIcon, ExportImageIcon } from '@/components/icons';
+import './workflow.css';
+import { toast } from 'sonner';
+import { ImageDown, LayoutTemplate, Maximize2Icon } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import EditorTaskNode from './nodes/EditorTaskNode';
 import EditorSubPipelineNode from './nodes/EditorSubPipelineNode';
 import EditorPostParentNode from './nodes/EditorPostParentNode';
@@ -33,11 +44,12 @@ import { ReadOnlyCtx } from './nodes/ReadOnlyContext';
 import { yamlToNodes } from './yamlToNodes';
 import { layoutGraph } from './layoutGraph';
 import { applyCollapse } from './collapse';
-import { INK } from '../nodes/nodeTokens';
 import type { EditorNodeData, EditorEdgeData } from './yamlToNodes';
 import type { PipelineDetail } from '@/types';
 import { exportAsPng } from '@/utils/exportImage';
 import { validateDrop, findDropParentContext, getAbsolutePosition, type DropContext } from './validateDrop';
+import { WORKFLOW_LAYOUT, WORKFLOW_NODE_SIZES, taskNodeHeight } from './nodeMetrics';
+import { pickReadOnlyNodeChanges } from './workflowNodeChanges';
 
 /**
  * 可编辑工作流画布组件
@@ -99,6 +111,65 @@ interface ContextMenuState {
   nodeType?: string;
 }
 
+/**
+ * 右键菜单项（v8 2026-12）
+ * 为什么不再用旧版 MenuProps：迁移后右键菜单基于 shadcn DropdownMenu，
+ * 用最小结构描述项并由 DropdownMenuGroup/DropdownMenuItem 渲染，保持顺序与 disabled/danger 语义。
+ */
+interface ContextMenuItem {
+  key: string;
+  label: string;
+  disabled?: boolean;
+  danger?: boolean;
+  onSelect: () => void;
+}
+
+/**
+ * fitView 参数（v9 2026-12）
+ *
+ * 为什么不再固定 padding: 0.3：旧参数让视口每边留 30%，只有 40% 面积可用，
+ * 1440×900 下整个 DAG 被缩到 ~0.56（节点标题实际 ≈7px）。
+ * 现在普通流水线 padding 0.06、maxZoom 1、minZoom 0.55，保证首屏至少可读；
+ * 超过 24 个节点的大图才放宽 minZoom / padding，优先「看得全」，用户仍可手动缩放。
+ */
+export function getCanvasFitOptions(nodeCount: number) {
+  const crowded = nodeCount > 24;
+  const medium = nodeCount > 14;
+  return {
+    padding: crowded ? 0.04 : 0.06,
+    includeHiddenNodes: false,
+    maxZoom: 1,
+    // v10 (2026-12): 节点收敛为 280×50 + 紧凑布局后总高约 666，1440×900 下 fit 可达 1.0 倍；
+    // 典型 2–3 组流程（≤14 节点）minZoom 提到 0.9，确保标题 13px / 命令 12px 渲染可读（W1）；
+    // 中等图 0.55、>24 节点大图 0.12（优先概览，可平移/手动缩放）。
+    minZoom: crowded ? 0.12 : medium ? 0.55 : 0.9,
+  };
+}
+
+/**
+ * 当前缩放百分比读数（v9 2026-12）
+ *
+ * 为什么单独拆成组件：缩放值放在 React Flow store 里，用 useStore 精确订阅 transform[2]，
+ * 仅该读数重渲染，不会把 WorkflowEditor 整棵树拖进每次 pan/zoom 的重渲染。
+ * 位置放 bottom-center：左下 MiniMap、右下 Controls 互不遮挡（W2/W3）。
+ */
+function CanvasZoomReadout() {
+  const zoom = useStore((state) => state.transform[2]);
+  // v9 (2026-12): 放在左下 MiniMap 右侧（bottom-left + CSS margin-left），避免与画布底部 END 节点重叠
+  return (
+    <Panel position="bottom-left" className="workflow-zoom-readout pointer-events-none">
+      {/* v11 (2026-12): 缩放读数统一用官方 Badge 表面（中性 secondary），不再手写独立胶囊 */}
+      <Badge
+        variant="secondary"
+        className="inline-flex h-7 items-center rounded-full border border-border/70 bg-background/75 px-2.5 font-mono text-[11px] font-medium tabular-nums text-muted-foreground shadow-[var(--shadow-soft)] backdrop-blur-xl"
+        aria-label={`当前缩放 ${Math.round(zoom * 100)}%`}
+      >
+        {Math.round(zoom * 100)}%
+      </Badge>
+    </Panel>
+  );
+}
+
 const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(function WorkflowEditor({
   pipeline,
   selectedNodeId,
@@ -150,9 +221,11 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
     setDirty(false);
     // v2 (2026-07): 数据重建后等 React Flow 完成节点测量再适配视图。
     // 否则大图重建后视口停在旧位置，用户只能看到局部（截图验证的 UX 问题）。
+    // v9 (2026-12): 使用新的 fitView 参数（不再 0.3 padding 把 DAG 缩成小图）；
+    // 延迟从 50→70ms，给只读 dimensions 回写留出测量时机。
     const timer = setTimeout(() => {
-      reactFlowInstanceRef.current?.fitView({ padding: 0.2, includeHiddenNodes: false });
-    }, 50);
+      reactFlowInstanceRef.current?.fitView(getCanvasFitOptions(g.nodes.length));
+    }, 70);
     return () => clearTimeout(timer);
   }, [readOnly, pipeline, setNodes, setEdges, setDirty]);
 
@@ -167,8 +240,10 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
       const newEdge: Edge<EditorEdgeData> = {
         ...connection,
         type: 'smoothstep',
-        markerEnd: { type: 'arrowclosed' as const, width: 8, height: 8, color: '#94a3b8' },
-        style: { stroke: '#94a3b8', strokeWidth: 2 },
+        // v8 (2026-12): 连线颜色改用语义 token，跟随 light/dark 主题
+        // v9 (2026-12): 用户手动建立的连接用唯一强调色（墨蓝）即时反馈，区别于只读推导出的中性边
+        markerEnd: { type: 'arrowclosed' as const, width: 8, height: 8, color: 'var(--primary)' },
+        style: { stroke: 'var(--primary)', strokeWidth: 1.5 },
         data: {
           edgeType: 'explicit',
           explicit: true,
@@ -188,7 +263,14 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
   // 节点变化处理 — 标记 dirty
   const handleNodesChange: OnNodesChange = useCallback(
     (changes) => {
-      if (readOnly) return;
+      if (readOnly) {
+        // v9 (2026-12): 只读模式仍需回写 dimensions/select 等被动变化，
+        // 否则节点 measured 缺失 → MiniMap 过滤掉全部节点（查看模式白块根因），
+        // 且这些变化不算内容修改，不应触发 dirty。
+        const passive = pickReadOnlyNodeChanges(changes);
+        if (passive.length > 0) onNodesChangeRaw(passive);
+        return;
+      }
       onNodesChangeRaw(changes);
       // v6 (2026-07): 仅内容变化（拖拽/增删）算 dirty；React Flow 初始化的尺寸测量
       // （dimensions）与选中（select）不应把"未编辑"画布标记为已修改，
@@ -260,14 +342,15 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
 
       const validationError = validateDrop(nodeTypeName, parentContext, nodes);
       if (validationError) {
-        message.error(validationError);
+        toast.error(validationError);
         return;
       }
 
       // v2 (2026-07): screenToFlowPosition 替代手动 clientX/Y 偏移计算（更准确，考虑 zoom/pan）
+      // v9 (2026-12): 落点居中对齐到新的 320×60 节点（旧值 90/28 对应 180×56）
       const position = {
-        x: flowPosition.x - 90,
-        y: flowPosition.y - 28,
+        x: flowPosition.x - WORKFLOW_NODE_SIZES.task.width / 2,
+        y: flowPosition.y - WORKFLOW_NODE_SIZES.task.height / 2,
       };
 
       const nodeId = `__new__${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -301,7 +384,7 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
           type: 'editorSubPipeline',
           position: nodePosition,
           parentId: nodeParentId,
-          style: { width: 260, height: 140 },
+          style: { ...WORKFLOW_NODE_SIZES.subPipeline },
           data: {
             label: label || '新 SubPipeline',
             executionStrategy: 'sequential',
@@ -313,6 +396,7 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
           type: 'editorTask',
           position: nodePosition,
           parentId: nodeParentId,
+          style: { width: WORKFLOW_NODE_SIZES.task.width, height: taskNodeHeight(false) },
           data: {
             task: { name: label || '新 Task', env: {}, retry: 0, depends_on: [] },
             taskType: 'command',
@@ -325,7 +409,7 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
           type: 'editorPostParent',
           position: nodePosition,
           parentId: nodeParentId,
-          style: { width: 280, height: 150 },
+          style: { ...WORKFLOW_NODE_SIZES.postParent },
           data: { label: label || 'Post 处理容器' },
         };
       } else if (nodeTypeName.startsWith('post_child_')) {
@@ -340,6 +424,7 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
           type: 'editorPostChild',
           position: nodePosition,
           parentId: nodeParentId,
+          style: { ...WORKFLOW_NODE_SIZES.postChild },
           data: {
             task: { name: label || '新 Post Task', env: {}, retry: 0, depends_on: [] },
             taskType: 'command',
@@ -370,6 +455,7 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
             type: 'editorPostChild',
             position: nodePosition,
             parentId: nodeParentId,
+            style: { ...WORKFLOW_NODE_SIZES.postChild },
             data: {
               task: taskData,
               taskType,
@@ -382,6 +468,7 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
             type: 'editorTask',
             position: nodePosition,
             parentId: nodeParentId,
+            style: { width: WORKFLOW_NODE_SIZES.task.width, height: taskNodeHeight(false) },
             data: {
               task: taskData,
               taskType,
@@ -398,7 +485,7 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
         setDirty(true);
       }
 
-      message.success(`已添加节点: ${label || nodeTypeName}`);
+      toast.success(`已添加节点: ${label || nodeTypeName}`);
     },
     [setNodes, nodes, edges, onGraphChange, setDirty],
   );
@@ -458,7 +545,7 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
         onNodeSelect(null);
       }
       setDirty(true);
-      message.success('节点已删除');
+      toast.success('节点已删除');
       setContextMenu(null);
     },
     [setNodes, setEdges, selectedNodeId, onNodeSelect, onGraphChange, nodes, edges, setDirty],
@@ -540,7 +627,7 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
 
       const validationError = validateDrop(nodeTypeName, parentContext, nodes);
       if (validationError) {
-        message.error(validationError);
+        toast.error(validationError);
         setContextMenu(null);
         return;
       }
@@ -562,7 +649,7 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
       if (nodeTypeName === 'subpipeline') {
         newNode = {
           id: nodeId, type: 'editorSubPipeline', position,
-          style: { width: 260, height: 140 },
+          style: { ...WORKFLOW_NODE_SIZES.subPipeline },
           parentId: containerParentId,
           data: { label: '新 SubPipeline', executionStrategy: 'sequential' },
         };
@@ -570,12 +657,13 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
         newNode = {
           id: nodeId, type: 'editorTask', position,
           parentId: containerParentId,
+          style: { width: WORKFLOW_NODE_SIZES.task.width, height: taskNodeHeight(false) },
           data: { task: { name: '新 Task', env: {}, retry: 0, depends_on: [] }, taskType: 'command', subpipelineName: '' },
         };
       } else if (nodeTypeName === 'post_parent') {
         newNode = {
           id: nodeId, type: 'editorPostParent', position,
-          style: { width: 280, height: 150 },
+          style: { ...WORKFLOW_NODE_SIZES.postParent },
           parentId: containerParentId,
           data: { label: 'Post 处理容器' },
         };
@@ -602,11 +690,19 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
         ).length;
         const childId = `__postchild__${containerParentId}_${postVariant}_${siblingCount}`;
         // Post 父容器内相对坐标：沿用 yamlToNodes 的容器内边距与纵向排列，确保子节点落在父容器内。
+        // v9 (2026-12): 坐标改为与 layoutGraph 一致的 header+padding 起点，行距按新节点高度+堆叠间距。
         newNode = {
           id: childId,
           type: 'editorPostChild',
-          position: { x: 40, y: 40 + siblingCount * 80 },
+          position: {
+            x: WORKFLOW_LAYOUT.padding,
+            y:
+              WORKFLOW_LAYOUT.headerHeight +
+              WORKFLOW_LAYOUT.padding +
+              siblingCount * (WORKFLOW_NODE_SIZES.postChild.height + WORKFLOW_LAYOUT.isolatedGap),
+          },
           parentId: containerParentId,
+          style: { ...WORKFLOW_NODE_SIZES.postChild },
           data: {
             task: { name: '新 Post Task', env: {}, retry: 0, depends_on: [] },
             taskType: 'command',
@@ -621,7 +717,7 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
         onGraphChange?.(newNodes, edges);
         setDirty(true);
       }
-      message.success(`已添加节点: ${nodeTypeName}`);
+      toast.success(`已添加节点: ${nodeTypeName}`);
       setContextMenu(null);
     },
     [setNodes, nodes, edges, onGraphChange, contextMenu, setDirty],
@@ -639,47 +735,49 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
       setNodes(layouted);
       onGraphChange?.(layouted, edges);
       setDirty(true);
-      message.success('自动布局完成');
+      toast.success('自动布局完成');
     } catch {
-      message.error('自动布局失败');
+      toast.error('自动布局失败');
     }
   }, [nodes, edges, setNodes, onGraphChange, setDirty]);
 
   const handleFitView = useCallback(() => {
-    reactFlowInstanceRef.current?.fitView({ padding: 0.3, duration: 300 });
-  }, []);
+    // v9 (2026-12): 与初始 fitView 同一套可读缩放参数（旧 padding 0.3 会把 DAG 缩成小图）
+    reactFlowInstanceRef.current?.fitView({ ...getCanvasFitOptions(nodes.length), duration: 260 });
+  }, [nodes.length]);
 
   const handleExportImage = useCallback(async () => {
     // v3 (2026-07): 实现导出 PNG（之前为 stub toast），复用 exportAsPng 工具
     const el = wrapperRef.current?.querySelector('.react-flow') as HTMLElement | null;
     if (!el) {
-      message.error('画布未就绪');
+      toast.error('画布未就绪');
       return;
     }
     try {
       await exportAsPng(el, 'pipeline.png');
-      message.success('PNG 已导出');
+      toast.success('PNG 已导出');
     } catch {
-      message.error('导出失败');
+      toast.error('导出失败');
     }
   }, []);
 
   // 构建右键菜单项
-  const contextMenuItems: MenuProps['items'] = useMemo(() => {
+  // v8 (2026-12): 旧 MenuProps → 内部 ContextMenuItem[]，由 DropdownMenu 渲染
+  const contextMenuItems: ContextMenuItem[] = useMemo(() => {
     if (!contextMenu) return [];
 
     if (contextMenu.type === 'pane') {
       // 画布空白处右键 — 添加节点
       const hasBoth = nodes.some(n => n.id === '__start__') && nodes.some(n => n.id === '__end__');
       return [
-        { key: 'add-subpipeline', label: '添加 SubPipeline', onClick: () => handleAddNodeFromContext('subpipeline') },
-        { key: 'add-task', label: '添加 Task', onClick: () => handleAddNodeFromContext('task') },
-        { key: 'add-post-parent', label: '添加 Post 父容器', onClick: () => handleAddNodeFromContext('post_parent') },
+        { key: 'add-subpipeline', label: '添加 SubPipeline', onSelect: () => handleAddNodeFromContext('subpipeline') },
+        { key: 'add-task', label: '添加 Task', onSelect: () => handleAddNodeFromContext('task') },
+        { key: 'add-post-parent', label: '添加 Post 父容器', onSelect: () => handleAddNodeFromContext('post_parent') },
         {
           key: 'add-start',
           label: hasBoth ? '添加 Start/End（已存在）' : '添加 Start/End',
           disabled: hasBoth,
-          onClick: () => handleAddNodeFromContext('startend'),
+          onSelect: () => handleAddNodeFromContext('startend'),
         },
       ];
     }
@@ -688,17 +786,17 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
       const node = nodes.find(n => n.id === contextMenu.nodeId);
       const isContainer = node?.type === 'editorSubPipeline' || node?.type === 'editorTask' || node?.type === 'editorPostParent';
       const isCollapsed = node?.data?.collapsed === true;
-      const items: MenuProps['items'] = [];
+      const items: ContextMenuItem[] = [];
 
       // SubPipeline 内部右键 — 添加 Task
       // v6 (2026-07 / bug #41): 不传 parentId，由 handleAddNodeFromContext 从 contextMenu 自行读取。
       if (node?.type === 'editorSubPipeline') {
-        items.push({ key: 'add-task-inside', label: '添加 Task', onClick: () => handleAddNodeFromContext('task') });
+        items.push({ key: 'add-task-inside', label: '添加 Task', onSelect: () => handleAddNodeFromContext('task') });
       }
 
       // v7 (2026-07): Pipeline 根容器右键 — 添加 SubPipeline（自动归入 __pipeline__ 内）
       if (node?.type === 'editorPipeline') {
-        items.push({ key: 'add-subpipeline-inside', label: '添加 SubPipeline', onClick: () => handleAddNodeFromContext('subpipeline') });
+        items.push({ key: 'add-subpipeline-inside', label: '添加 SubPipeline', onSelect: () => handleAddNodeFromContext('subpipeline') });
       }
 
       // Post 父容器内部右键 — 添加 Post 子容器
@@ -708,9 +806,9 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
         const hasAlways = nodes.some(n => n.type === 'editorPostChild' && n.data?.postVariant === 'always');
         // v6 (2026-07 / bug #41): 不再传 contextMenu.nodeId!，父容器 id 由 handleAddNodeFromContext 从 contextMenu 状态自动读取。
         items.push(
-          { key: 'add-post-on-fail', label: '添加 on_fail 子容器', disabled: hasOnFail, onClick: () => handleAddNodeFromContext('post_child_on_fail') },
-          { key: 'add-post-on-success', label: '添加 on_success 子容器', disabled: hasOnSuccess, onClick: () => handleAddNodeFromContext('post_child_on_success') },
-          { key: 'add-post-always', label: '添加 always 子容器', disabled: hasAlways, onClick: () => handleAddNodeFromContext('post_child_always') },
+          { key: 'add-post-on-fail', label: '添加 on_fail 子容器', disabled: hasOnFail, onSelect: () => handleAddNodeFromContext('post_child_on_fail') },
+          { key: 'add-post-on-success', label: '添加 on_success 子容器', disabled: hasOnSuccess, onSelect: () => handleAddNodeFromContext('post_child_on_success') },
+          { key: 'add-post-always', label: '添加 always 子容器', disabled: hasAlways, onSelect: () => handleAddNodeFromContext('post_child_always') },
         );
       }
 
@@ -719,14 +817,14 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
         items.push({
           key: 'toggle-collapse',
           label: isCollapsed ? '展开' : '折叠',
-          onClick: () => handleToggleCollapse(contextMenu.nodeId!),
+          onSelect: () => handleToggleCollapse(contextMenu.nodeId!),
         });
       }
 
       // 通用操作
       items.push(
-        { key: 'properties', label: '属性', onClick: () => handleNodeProperties(contextMenu.nodeId!) },
-        { key: 'delete', label: '删除', danger: true, onClick: () => handleDeleteNode(contextMenu.nodeId!) },
+        { key: 'properties', label: '属性', onSelect: () => handleNodeProperties(contextMenu.nodeId!) },
+        { key: 'delete', label: '删除', danger: true, onSelect: () => handleDeleteNode(contextMenu.nodeId!) },
       );
 
       return items;
@@ -770,91 +868,17 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
       ref={wrapperRef}
       tabIndex={0}
       data-testid="workflow-editor-root"
-      style={{
-        width: '100%',
-        height: '100%',
-        backgroundColor: INK.canvas,
-        position: 'relative',
-        display: 'flex',
-        flexDirection: 'column',
-        // v3 (2026-07): 移除 outline:'none'，恢复浏览器默认键盘焦点指示器，改善 a11y
-      }}
+      // v3 (2026-07): 移除 outline:'none'，恢复浏览器默认键盘焦点指示器，改善 a11y
+      // v8 (2026-12): 内联样式迁移为语义 token class（bg-canvas / bg-card / border-border）
+      // v9 (2026-12): 挂载 workflow-canvas 主题作用域（MiniMap/Controls/Resizer 局部覆盖）；
+      //   工具栏改为画布内浮层，把原先 38px 的通栏高度还给 DAG。
+      className="workflow-canvas relative flex h-full w-full flex-col bg-canvas [&_svg.lucide]:stroke-[1.75]"
       onKeyDown={handleKeyDown}
       onDragOver={handleDragOver}
       onDrop={handleDrop}
     >
-      {/* v2 (2026-07): 工具栏
-          查看模式保留"适应窗口"（大图初始只需一次 fitView，数据变化后视口可能失效）；
-          "布局/导出/dirty 提示"仍仅编辑模式可见 */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 4,
-          padding: '6px 12px',
-          borderBottom: '1px solid #e5e7eb',
-          background: '#ffffff',
-          flexShrink: 0,
-          zIndex: 10,
-        }}
-      >
-        {!readOnly && (
-          <Tooltip title="自动布局">
-            <button
-              onClick={handleAutoLayout}
-              style={{
-                display: 'flex', alignItems: 'center', gap: 4,
-                padding: '4px 10px', border: '1px solid #d1d5db', borderRadius: 6,
-                background: '#ffffff', color: '#374151',
-                cursor: 'pointer', fontSize: 12, fontWeight: 500,
-              }}
-            >
-              <AutoLayoutIcon />
-              布局
-            </button>
-          </Tooltip>
-        )}
-        <Tooltip title="适应窗口">
-          <button
-            onClick={handleFitView}
-            style={{
-              display: 'flex', alignItems: 'center', gap: 4,
-              padding: '4px 10px', border: '1px solid #d1d5db', borderRadius: 6,
-              background: '#ffffff', color: '#374151',
-              cursor: 'pointer', fontSize: 12, fontWeight: 500,
-            }}
-          >
-            <ExpandOutlined />
-            适应
-          </button>
-        </Tooltip>
-        {!readOnly && (
-          <>
-            <Tooltip title="导出为图片">
-              <button
-                onClick={handleExportImage}
-                style={{
-                  display: 'flex', alignItems: 'center', gap: 4,
-                  padding: '4px 10px', border: '1px solid #d1d5db', borderRadius: 6,
-                  background: '#ffffff', color: '#374151',
-                  cursor: 'pointer', fontSize: 12, fontWeight: 500,
-                }}
-              >
-                <ExportImageIcon />
-                导出
-              </button>
-            </Tooltip>
-            {isDirty && (
-              <span style={{ fontSize: 11, color: '#f59e0b', marginLeft: 8 }}>
-                有未保存的修改
-              </span>
-            )}
-          </>
-        )}
-      </div>
-
-      {/* 画布区域 */}
-      <div style={{ flex: 1, position: 'relative' }}>
+      {/* 画布区域（v9 2026-12: 工具栏浮层 + 画布整体作为相对定位容器，占满剩余高度） */}
+      <div className="relative min-h-0 flex-1">
         <ReadOnlyCtx.Provider value={readOnly}>
         <ReactFlow
           nodes={syncedNodes}
@@ -869,9 +893,9 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
           onPaneClick={handlePaneClick}
           onPaneContextMenu={handlePaneContextMenu}
           fitView
-          fitViewOptions={{ padding: 0.3, includeHiddenNodes: false }}
-          minZoom={0.1}
-          maxZoom={2}
+          fitViewOptions={getCanvasFitOptions(syncedNodes.length)}
+          minZoom={0.12}
+          maxZoom={1.75}
           proOptions={{ hideAttribution: true }}
           defaultEdgeOptions={{
             type: 'smoothstep',
@@ -884,88 +908,154 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
           <Background
             variant={BackgroundVariant.Dots}
             gap={18}
-            size={1}
-            color="#CBD5E1"
+            size={1.3}
+            color="var(--canvas-dot)"
           />
-          <Controls
-            className="!shadow-sm !border !border-slate-200 !rounded !overflow-hidden"
-            showInteractive={false}
-          />
-          <MiniMap
-            nodeStrokeWidth={2}
-            nodeColor={miniMapColor}
-            nodeStrokeColor="#fff"
-            maskColor="rgba(241, 245, 249, 0.6)"
-            className="!shadow-sm !border !border-slate-200 !rounded !overflow-hidden"
-            position="bottom-left"
-            zoomable
-            pannable
-          />
+          {/* v9 (2026-12): Controls 移到右下，避免与左下 MiniMap 重叠；样式见 workflow.css */}
+          <Controls position="bottom-right" showInteractive={false} />
+          {/* v9 (2026-12): 空图不渲染空框（W3）；显式传入主题色修正默认 #fff 白块，
+              mask 半透明 + 墨蓝视口描边，节点按层级墨色，避免绿/蓝/红玩具色块 */}
+          {nodes.length > 0 && (
+            <MiniMap
+              className="workflow-minimap"
+              style={{ width: 176, height: 122 }}
+              position="bottom-left"
+              bgColor="var(--wf-minimap-bg)"
+              maskColor="var(--wf-minimap-mask)"
+              maskStrokeColor="var(--wf-minimap-mask-stroke)"
+              maskStrokeWidth={1}
+              nodeStrokeWidth={1}
+              nodeColor={miniMapColor}
+              nodeStrokeColor="var(--wf-minimap-node-stroke)"
+              nodeBorderRadius={2}
+              nodeClassName="workflow-minimap-node"
+              ariaLabel="流水线缩略图"
+              zoomable
+              pannable
+            />
+          )}
+          <CanvasZoomReadout />
         </ReactFlow>
 
         </ReadOnlyCtx.Provider>
 
-        {/* 注意(2026-07): 右键菜单仅保留自定义绝对定位 div 一份，移除冗余的 antd <Dropdown> 块。
-            原因：原先同时存在 antd Dropdown（zIndex 1000）与自定义 div（zIndex 1001）两套菜单，
+        {/* v9 (2026-12): 画布内浮层工具栏（布局 / 适应 / 导出 + dirty 提示）
+            查看模式仅保留「适应」；不再占用通栏纵向空间，按钮降为 ghost 层级，层级低于页面主操作。
+            v12 (2026-12-18，第五轮 Apple × Vercel/Linear 去 AI 感)：工具条改为悬浮玻璃胶囊
+            （rounded-full + 背景 75% + backdrop-blur-xl + 极轻浮层阴影），去掉内部分隔线；
+            图标尺寸交给 Button 的 data-icon 规则，按钮文字 muted、hover 才提亮，不抢画布内容。 */}
+        <div
+          data-testid="workflow-toolbar"
+          className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between gap-3 p-4"
+        >
+          <div className="pointer-events-auto flex items-center gap-0.5 rounded-full border border-border/70 bg-background/75 p-1 shadow-[var(--shadow-soft)] backdrop-blur-xl">
+            {!readOnly && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="gap-1.5 rounded-full px-3 text-muted-foreground hover:text-foreground"
+                    onClick={handleAutoLayout}
+                  >
+                    <LayoutTemplate data-icon="inline-start" aria-hidden="true" />
+                    布局
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>自动布局</TooltipContent>
+              </Tooltip>
+            )}
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="gap-1.5 rounded-full px-3 text-muted-foreground hover:text-foreground"
+                  onClick={handleFitView}
+                >
+                  <Maximize2Icon data-icon="inline-start" aria-hidden="true" />
+                  适应
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>适应窗口</TooltipContent>
+            </Tooltip>
+            {!readOnly && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="gap-1.5 rounded-full px-3 text-muted-foreground hover:text-foreground"
+                    onClick={handleExportImage}
+                  >
+                    <ImageDown data-icon="inline-start" aria-hidden="true" />
+                    导出
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>导出为图片</TooltipContent>
+              </Tooltip>
+            )}
+          </div>
+          {!readOnly && isDirty && (
+            <span
+              role="status"
+              className="pointer-events-auto inline-flex h-8 items-center gap-1.5 rounded-full border border-border/70 bg-background/75 px-3 text-xs font-medium text-foreground shadow-[var(--shadow-soft)] backdrop-blur-xl"
+            >
+              <span className="size-1.5 rounded-full bg-warning" aria-hidden="true" />
+              有未保存的修改
+            </span>
+          )}
+        </div>
+
+        {/* 注意(2026-07): 右键菜单仅保留自定义绝对定位 div 一份，移除冗余的旧版 Dropdown 块。
+            原因：原先同时存在旧版 Dropdown（zIndex 1000）与自定义 div（zIndex 1001）两套菜单，
             右键时内容重复渲染（同一菜单项出现两次）并引发 zIndex 冲突/闪烁。自定义 div 已通过
             contextMenuItems 完整渲染"添加 SubPipeline"/属性/删除等项且 onClick 处理完善，
-            因此直接删除 antd Dropdown，避免双重渲染。 */}
+            因此直接删除旧版 Dropdown，避免双重渲染。
+            v8 (2026-12): 自定义绝对定位 div 迁移为 shadcn DropdownMenu（受控 open + 固定坐标隐形锚点），
+            统一走 Radix 菜单的键盘导航/外部点击关闭/语义 role=menu，避免手写菜单可访问性缺失；
+            同时保持"同一菜单项只渲染一份"（bug #40）语义。 */}
         {contextMenu && contextMenu.open && (
-          <div
-            style={{
-              position: 'fixed',
-              left: contextMenu.x,
-              top: contextMenu.y,
-              zIndex: 1001,
-              background: '#fff',
-              border: '1px solid #e5e7eb',
-              borderRadius: 8,
-              boxShadow: '0 4px 12px rgba(0,0,0,0.12)',
-              minWidth: 180,
-              padding: '4px 0',
-              pointerEvents: 'auto',
+          <DropdownMenu
+            open
+            modal={false}
+            onOpenChange={(open) => {
+              if (!open) handleCloseContextMenu();
             }}
-            onClick={handleCloseContextMenu}
           >
-            {contextMenuItems?.map((item) => {
-              if (!item || 'children' in item) return null;
-              const menuItem = item as { key: string; label: string; disabled?: boolean; danger?: boolean; onClick?: () => void };
-              return (
-                <div
-                  key={menuItem.key}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (!menuItem.disabled) {
-                      menuItem.onClick?.();
-                    }
-                  }}
-                  style={{
-                    padding: '6px 16px',
-                    fontSize: 13,
-                    color: menuItem.disabled ? '#cbd5e1' : menuItem.danger ? '#ef4444' : '#374151',
-                    cursor: menuItem.disabled ? 'not-allowed' : 'pointer',
-                    whiteSpace: 'nowrap',
-                  }}
-                  className="hover:bg-gray-100"
-                >
-                  {menuItem.label}
-                </div>
-              );
-            })}
-          </div>
-        )}
-
-        {/* 右键菜单覆盖层 — 点击其他地方关闭 */}
-        {contextMenu && contextMenu.open && (
-          <div
-            onClick={handleCloseContextMenu}
-            onContextMenu={(e) => { e.preventDefault(); handleCloseContextMenu(); }}
-            style={{
-              position: 'fixed',
-              inset: 0,
-              zIndex: 999,
-            }}
-          />
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                aria-hidden="true"
+                tabIndex={-1}
+                data-testid="workflow-context-menu-anchor"
+                className="pointer-events-none fixed size-px opacity-0"
+                style={{ left: contextMenu.x, top: contextMenu.y }}
+              />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="start"
+              side="bottom"
+              sideOffset={0}
+              className="w-auto min-w-[180px]"
+              onCloseAutoFocus={(event) => event.preventDefault()}
+            >
+              <DropdownMenuGroup>
+                {contextMenuItems.map((item) => (
+                  <DropdownMenuItem
+                    key={item.key}
+                    disabled={item.disabled}
+                    variant={item.danger ? 'destructive' : 'default'}
+                    onSelect={() => {
+                      if (!item.disabled) item.onSelect();
+                    }}
+                  >
+                    {item.label}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
         )}
       </div>
     </div>
@@ -990,17 +1080,32 @@ export function isValidConnection(
   return sourceIsOutput && targetIsInput;
 }
 
-/** MiniMap 节点着色 */
-function miniMapColor(node: Node): string {
-  if (node.type === 'editorStartEnd') {
-    return node.data?.variant === 'start' ? '#10B981' : '#94A3B8';
+/**
+ * MiniMap 节点着色（v8 2026-12: 改用语义 token，避免硬编码浅色十六进制）
+ * v9 (2026-12): 由「绿/蓝/红高饱和大色块」改为按层级深浅的墨色，Post 与成功/失败保留克制的语义色；
+ * 选中节点用唯一强调色（墨蓝）标识；所有色值来自 workflow.css 的 --wf-minimap-* 变量（随主题切换）。
+ */
+export function miniMapColor(node: Node): string {
+  if (node.selected) return 'var(--wf-minimap-accent)';
+  switch (node.type) {
+    case 'editorStartEnd':
+      return node.data?.variant === 'start' ? 'var(--wf-minimap-accent)' : 'var(--wf-minimap-muted)';
+    case 'editorSubPipeline':
+      return 'var(--wf-minimap-container)';
+    case 'editorPostParent':
+      return 'var(--wf-minimap-post-container)';
+    case 'editorPostChild': {
+      // v9 (2026-12): Post 子任务与普通任务同属任务层，只用墨色层级；不再用红/绿点色块
+      const variant = (node.data as EditorNodeData | undefined)?.postVariant;
+      return variant === 'always' ? 'var(--wf-minimap-muted)' : 'var(--wf-minimap-task)';
+    }
+    case 'editorTask':
+      return 'var(--wf-minimap-task)';
+    case 'editorPipeline':
+      return 'var(--wf-minimap-pipeline)';
+    default:
+      return 'var(--wf-minimap-muted)';
   }
-  if (node.type === 'editorSubPipeline') return '#dbeafe';
-  if (node.type === 'editorPostParent') return '#fecaca';
-  if (node.type === 'editorPostChild') return '#fef2f2';
-  if (node.type === 'editorTask') return '#dcfce7';
-  if (node.type === 'editorPipeline') return '#f8fafc';
-  return '#CBD5E1';
 }
 
 export default WorkflowEditor;

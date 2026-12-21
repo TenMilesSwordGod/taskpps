@@ -1,8 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { App as AntdApp } from 'antd';
-import type { ReactNode } from 'react';
+import { renderWithProviders, screen, waitFor, fireEvent } from '@/test/render';
+import type { ReactElement, ReactNode } from 'react';
 
 // Mock API hooks
 const mockUseDependencyTree = vi.fn();
@@ -22,23 +20,19 @@ vi.mock('@/api/runs', () => ({
   useCancelRetryRun: () => mockUseCancelRetryRun(),
 }));
 
-vi.mock('@/components/StatusTag', () => ({
-  default: ({ status }: { status: string }) => <span data-testid="status-tag">{status}</span>,
-}));
-
 import RetryModal from './RetryModal';
 import RetryVersionsDrawer from './RetryVersionsDrawer';
 import type { RetryRecordResponse, DependencyTreeResponse, RetryVersionsResponse } from '@/types';
 
-/** 用 QueryClient + Antd App 包裹（message API 需要 App 上下文） */
+/**
+ * v2 (2026-12): 旧测试用 QueryClient + AntdApp 包裹（message API 需要 App 上下文）；
+ * 迁移后统一由 renderWithProviders 提供 Query/Tooltip/Toaster，Wrapper 仅保留透传以减少调用点改动，
+ * render 别名转发到 renderWithProviders（同时获得 sonner Toaster 以断言提示）。
+ */
 function Wrapper({ children }: { children: ReactNode }) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-  return (
-    <QueryClientProvider client={qc}>
-      <AntdApp>{children}</AntdApp>
-    </QueryClientProvider>
-  );
+  return <>{children}</>;
 }
+const render = (ui: ReactElement) => renderWithProviders(ui);
 
 /** 构造依赖树响应 */
 function makeDepTree(overrides: Partial<DependencyTreeResponse> = {}): DependencyTreeResponse {
@@ -288,6 +282,74 @@ describe('<RetryModal /> Issue #72 - 重试弹窗', () => {
       });
     });
   });
+
+  // v2 (2026-12): 迁移后补齐上游依赖开关 + 执行策略交互（ToggleGroup/Switch）的真实提交断言
+  it('开启包含上游依赖并切换顺序策略后提交完整任务列表与策略', async () => {
+    const mutateAsync = vi.fn().mockResolvedValue({});
+    mockUseRetryRun.mockReturnValue({ mutateAsync, isPending: false });
+    mockUseDependencyTree.mockReturnValue({ data: makeDepTree(), isLoading: false });
+
+    render(
+      <Wrapper>
+        <RetryModal
+          open={true}
+          runId="run-1"
+          taskName="sub.taskA"
+          taskStatus="failed"
+          onClose={vi.fn()}
+        />
+      </Wrapper>,
+    );
+
+    const upstreamSwitch = screen.getByRole('switch', { name: '包含上游依赖' });
+    expect(upstreamSwitch).toHaveAttribute('aria-checked', 'false');
+    fireEvent.click(upstreamSwitch);
+    expect(upstreamSwitch).toHaveAttribute('aria-checked', 'true');
+    // 选择上游后任务数 > 1，出现执行策略选择
+    expect(screen.getAllByText('sub.taskUp').length).toBeGreaterThan(0);
+    const sequential = await screen.findByRole('radio', { name: '顺序' });
+    fireEvent.click(sequential);
+    expect(sequential).toHaveAttribute('aria-checked', 'true');
+
+    fireEvent.click(screen.getByRole('button', { name: /确认重试/ }));
+
+    await waitFor(() => {
+      expect(mutateAsync).toHaveBeenCalledWith({
+        runId: 'run-1',
+        tasks: ['sub.taskA', 'sub.taskUp'],
+        include_upstream: true,
+        retry_execution_strategy: 'sequential',
+      });
+    });
+  });
+
+  it('提交失败时保留弹窗并 toast 错误信息', async () => {
+    const mutateAsync = vi.fn().mockRejectedValue(new Error('重试触发失败'));
+    mockUseRetryRun.mockReturnValue({ mutateAsync, isPending: false });
+    mockUseDependencyTree.mockReturnValue({ data: makeDepTree(), isLoading: false });
+    const onClose = vi.fn();
+
+    render(
+      <Wrapper>
+        <RetryModal
+          open={true}
+          runId="run-1"
+          taskName="sub.taskA"
+          taskStatus="failed"
+          onClose={onClose}
+        />
+      </Wrapper>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /确认重试/ }));
+
+    await waitFor(() => {
+      expect(mutateAsync).toHaveBeenCalled();
+    });
+    expect(await screen.findByText('重试触发失败')).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
 });
 
 describe('<RetryVersionsDrawer /> Issue #72 - 版本管理', () => {
@@ -490,6 +552,9 @@ describe('<RetryVersionsDrawer /> Issue #72 - 版本管理', () => {
       </Wrapper>,
     );
 
+    // v2 (2026-12): 抽屉由 AntD Drawer 迁移为 Radix Sheet，标题与描述必须可访问
+    expect(screen.getByRole('dialog', { name: /版本历史/ })).toBeInTheDocument();
+
     const viewLogBtn = screen.getByText('查看日志');
     await fireEvent.click(viewLogBtn);
 
@@ -497,5 +562,41 @@ describe('<RetryVersionsDrawer /> Issue #72 - 版本管理', () => {
       expect(screen.getByText('重试日志')).toBeInTheDocument();
       expect(screen.getByText(/log line 1/)).toBeInTheDocument();
     });
+
+    // v2 (2026-12): 日志查看由 AntD Modal 迁移为 Radix Dialog，标题与描述必须可访问
+    expect(screen.getByRole('dialog', { name: /重试日志/ })).toBeInTheDocument();
+  });
+
+  // v2 (2026-12): 运行中的重试版本提供取消入口（AntD Button loading → shadcn Button + Spinner）
+  it('运行中的重试版本可取消，调用 cancelRetryRun 并 toast 提示', async () => {
+    const cancelMutate = vi.fn().mockResolvedValue({});
+    mockUseCancelRetryRun.mockReturnValue({ mutateAsync: cancelMutate, isPending: false });
+    const retries = [
+      makeRetryRecord({ id: 'r1', retry_version: 1, status: 'running', exit_code: null }),
+    ];
+    mockUseRetryVersions.mockReturnValue({
+      data: makeVersionsResponse('sub.taskA', retries, null),
+    });
+
+    render(
+      <Wrapper>
+        <RetryVersionsDrawer
+          open={true}
+          runId="run-1"
+          taskName="sub.taskA"
+          onClose={vi.fn()}
+        />
+      </Wrapper>,
+    );
+
+    // 抽屉与日志弹窗都应具备可访问标题
+    expect(screen.getByRole('dialog', { name: /版本历史/ })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /取消重试/ }));
+
+    await waitFor(() => {
+      expect(cancelMutate).toHaveBeenCalledWith('run-1');
+    });
+    expect(await screen.findByText('已取消重试')).toBeInTheDocument();
   });
 });

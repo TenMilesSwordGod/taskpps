@@ -1,7 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { App as AntdApp } from 'antd'
+import { renderWithProviders, screen, waitFor } from '@/test/render'
 
 // ---- Mocks for api/runs ----
 const mockUseArtifacts = vi.fn()
@@ -41,17 +39,12 @@ function makeResponse(overrides: Partial<ArtifactListResponse> = {}): ArtifactLi
   return { run_id: 'run-1', default: [], artifacts: [], ...overrides }
 }
 
-// ---- Wrapper ----
-function Wrapper({ children }: { children: React.ReactNode }) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
-  return (
-    <QueryClientProvider client={qc}>
-      <AntdApp>{children}</AntdApp>
-    </QueryClientProvider>
-  )
-}
-
 import ArtifactsDrawer from './ArtifactsDrawer'
+
+/** v2 (2026-12): 统一由 renderWithProviders 提供 Query/Tooltip/Toaster 上下文 */
+function renderDrawer() {
+  return renderWithProviders(<ArtifactsDrawer runId="run-1" open={true} onClose={vi.fn()} />)
+}
 
 // ====================================================================
 //  Bug #137: TypeScript TS2322 — ArtifactLeafNode 类型缺少 item 属性
@@ -70,11 +63,7 @@ describe('Bug #137 — buildTree 类型错误回归测试', () => {
       data: makeResponse({ artifacts: [makeArtifact({ task_name: 'task1', path: 'a.txt' })] }),
       isLoading: false,
     })
-    render(
-      <Wrapper>
-        <ArtifactsDrawer runId="run-1" open={true} onClose={vi.fn()} />
-      </Wrapper>,
-    )
+    renderDrawer()
     await waitFor(() => {
       expect(screen.getByText('task1')).toBeInTheDocument()
       expect(screen.getByText('a.txt')).toBeInTheDocument()
@@ -92,11 +81,7 @@ describe('Bug #137 — buildTree 类型错误回归测试', () => {
       }),
       isLoading: false,
     })
-    render(
-      <Wrapper>
-        <ArtifactsDrawer runId="run-1" open={true} onClose={vi.fn()} />
-      </Wrapper>,
-    )
+    renderDrawer()
     await waitFor(() => {
       expect(screen.getByText('task1')).toBeInTheDocument()
       expect(screen.getByText('a.txt')).toBeInTheDocument()
@@ -118,11 +103,7 @@ describe('Bug #137 — buildTree 类型错误回归测试', () => {
       }),
       isLoading: false,
     })
-    render(
-      <Wrapper>
-        <ArtifactsDrawer runId="run-1" open={true} onClose={vi.fn()} />
-      </Wrapper>,
-    )
+    renderDrawer()
     await waitFor(() => {
       expect(screen.getByText('build')).toBeInTheDocument()
       expect(screen.getByText('out.bin')).toBeInTheDocument()
@@ -140,14 +121,10 @@ describe('Bug #137 — buildTree 类型错误回归测试', () => {
       data: makeResponse({ artifacts: [] }),
       isLoading: false,
     })
-    render(
-      <Wrapper>
-        <ArtifactsDrawer runId="run-1" open={true} onClose={vi.fn()} />
-      </Wrapper>,
-    )
+    renderDrawer()
     await waitFor(() => {
-      expect(document.querySelector('.ant-empty')).toBeTruthy()
-      expect(document.querySelector('.ant-tree')).toBeFalsy()
+      expect(screen.getByText('无构建产物')).toBeInTheDocument()
+      expect(screen.queryByRole('tree')).not.toBeInTheDocument()
     })
   })
 
@@ -161,11 +138,7 @@ describe('Bug #137 — buildTree 类型错误回归测试', () => {
       }),
       isLoading: false,
     })
-    render(
-      <Wrapper>
-        <ArtifactsDrawer runId="run-1" open={true} onClose={vi.fn()} />
-      </Wrapper>,
-    )
+    renderDrawer()
     await waitFor(() => {
       expect(screen.getByText('step-1_test')).toBeInTheDocument()
       expect(screen.getByText('output (2).log')).toBeInTheDocument()

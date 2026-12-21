@@ -1,9 +1,19 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
-import { Modal, Tag, Tooltip } from 'antd';
 import { Terminal, Trash2, Square, Clock, Plus, X, FolderClosed, FileText } from 'lucide-react';
 import type { AgentWithConfig } from '@/types';
 import { execCommandStream, type ExecLine, type ExecStatus } from './execStream';
 import { fetchCompletions } from './complete';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { cn } from '@/lib/utils';
 
 interface Props {
   open: boolean;
@@ -109,6 +119,14 @@ function groupBlocks(lines: ExecLine[]): CommandBlock[] {
   return blocks;
 }
 
+/** session 状态点颜色：全部走语义 token（运行=info 呼吸、失败=destructive、完成=success、空闲=muted） */
+function sessionDotClass(status: ExecStatus): string {
+  if (status === 'running') return 'bg-info animate-pulse';
+  if (status === 'error') return 'bg-destructive';
+  if (status === 'done') return 'bg-success';
+  return 'bg-muted-foreground/40';
+}
+
 export default function ReplModal({ open, agent, onClose }: Props) {
   const [sessions, setSessions] = useState<SessionState[]>(() => [
     createSession(agent?.name || agent?.hostname || 'Session 1', ''),
@@ -117,7 +135,6 @@ export default function ReplModal({ open, agent, onClose }: Props) {
 
   // 当前 session 快捷引用
   const activeSession = sessions.find((s) => s.id === activeId) ?? sessions[0];
-  const activeIdx = sessions.findIndex((s) => s.id === activeId);
 
   const [input, setInput] = useState('');
   const [timeout, setTimeoutVal] = useState(DEFAULT_TIMEOUT);
@@ -321,9 +338,13 @@ export default function ReplModal({ open, agent, onClose }: Props) {
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Escape') {
-      // Esc 关闭候选列表，不影响已输入内容
-      e.preventDefault();
-      setCompletion(null);
+      // Esc 关闭候选列表，不影响已输入内容。
+      // v2 (2026-12): 仅在候选打开时阻止冒泡，否则 Esc 应继续交给 Radix Dialog 关闭弹窗。
+      if (completion) {
+        e.preventDefault();
+        e.stopPropagation();
+        setCompletion(null);
+      }
     } else if (e.key === 'Enter') {
       e.preventDefault();
       if (completion && completion.navigated) {
@@ -394,308 +415,255 @@ export default function ReplModal({ open, agent, onClose }: Props) {
   const isRunning = activeSession?.status === 'running';
 
   return (
-    <Modal
+    <Dialog
       open={open}
-      onCancel={onClose}
-      footer={null}
-      width={820}
-      styles={{ body: { padding: 0 } }}
-      title={
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <Terminal size={18} color="#000000" />
-          <span style={{ fontSize: 15, fontWeight: 600 }}>Web REPL</span>
-          {agent && (
-            <>
-              <Tag color={agent.connected ? 'green' : 'default'} style={{ margin: 0 }}>
-                {agent.connected ? '在线' : '离线'}
-              </Tag>
-              <span style={{ fontSize: 12, color: '#999999', fontFamily: 'JetBrains Mono, monospace' }}>
-                {agent.name || agent.hostname || agent.agent_id}
-              </span>
-            </>
-          )}
-        </div>
-      }
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
     >
-      <div style={{ display: 'flex', height: 440, borderTop: '1px solid #E0E0E0' }}>
-        {/* ===== 左侧 session 栏 ===== */}
-        <div style={{
-          width: 150, flexShrink: 0, background: '#FFFFFF', padding: '8px 6px',
-          display: 'flex', flexDirection: 'column', gap: 2, overflowY: 'auto',
-          borderRight: '1px solid #E0E0E0',
-        }}>
-          {sessions.map((s) => (
-            <div
-              key={s.id}
-              role="button"
-              tabIndex={0}
-              onClick={() => switchSession(s.id)}
-              onKeyDown={(e) => { if (e.key === 'Enter') switchSession(s.id); }}
-              style={{
-                display: 'flex', alignItems: 'center', gap: 4, padding: '5px 8px',
-                borderRadius: 4, cursor: 'pointer', fontSize: 12,
-                background: s.id === activeId ? '#FFFFFF' : 'transparent',
-                color: s.id === activeId ? '#000000' : '#666666',
-                fontWeight: s.id === activeId ? 500 : 400,
-                border: s.id === activeId ? '1px solid #CCCCCC' : '1px solid transparent',
-              }}
-            >
-              {/* session 状态点 */}
-              <span style={{
-                width: 6, height: 6, borderRadius: '50%', flexShrink: 0,
-                background: s.status === 'running' ? '#000000'
-                  : s.status === 'error' ? '#333333'
-                  : s.status === 'done' ? '#999999'
-                  : '#CCCCCC',
-              }} />
-              <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                {s.name}
-              </span>
-              {sessions.length > 1 && (
+      <DialogContent className="gap-0 overflow-hidden p-0 sm:max-w-4xl">
+        <DialogHeader className="flex-row flex-wrap items-center gap-2 border-b border-border p-4 pr-10">
+          <DialogTitle className="flex items-center gap-2 text-[17px] leading-6 font-semibold tracking-[-0.015em]">
+            <Terminal className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+            <span>Web REPL</span>
+            {agent && (
+              <span className="inline-flex items-center gap-1.5 text-[12px] leading-4 font-normal text-muted-foreground">
                 <span
-                  role="button"
-                  tabIndex={0}
-                  onClick={(e) => removeSession(s.id, e)}
-                  onKeyDown={(e) => { if (e.key === 'Enter') removeSession(s.id, e as any); }}
-                  style={{
-                    display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                    width: 16, height: 16, borderRadius: 3, cursor: 'pointer', flexShrink: 0,
-                    color: '#999999', opacity: 0, transition: 'opacity 0.1s',
-                  }}
-                  onMouseEnter={(e) => { e.currentTarget.style.opacity = '1'; }}
-                  onMouseLeave={(e) => { e.currentTarget.style.opacity = '0'; }}
-                >
-                  <X size={11} />
-                </span>
-              )}
-            </div>
-          ))}
-          {/* + 按钮 */}
-          <div
-            role="button"
-            tabIndex={0}
-            onClick={addSession}
-            onKeyDown={(e) => { if (e.key === 'Enter') addSession(); }}
-            style={{
-              display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4,
-              padding: '5px 8px', borderRadius: 4, cursor: 'pointer', fontSize: 12,
-              color: '#666666', marginTop: 4, border: '1px dashed #CCCCCC',
-            }}
-          >
-            <Plus size={12} />
-            <span>添加 Session</span>
-          </div>
-        </div>
-
-        {/* ===== 右侧终端区 ===== */}
-        <div style={{ display: 'flex', flexDirection: 'column', flex: 1, padding: '10px 12px' }}>
-          {/* 提示条 */}
-          <div style={{
-            display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, fontSize: 11, color: '#999999',
-          }}>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-              <Clock size={11} />
-              超时
+                  aria-hidden="true"
+                  className={cn(
+                    'size-1.5 rounded-full',
+                    agent.connected ? 'bg-success' : 'bg-muted-foreground/40',
+                  )}
+                />
+                {agent.connected ? '在线' : '离线'}
+              </span>
+            )}
+          </DialogTitle>
+          {agent && (
+            <span className="font-mono text-xs text-muted-foreground">
+              {agent.name || agent.hostname || agent.agent_id}
             </span>
-            <input
-              type="number"
-              min={5}
-              max={600}
-              value={timeout}
-              onChange={(e) => setTimeoutVal(Math.max(5, Math.min(600, Number(e.target.value) || DEFAULT_TIMEOUT)))}
-              style={{
-                width: 50, fontSize: 11, padding: '1px 4px', borderRadius: 3,
-                border: '1px solid #CCCCCC', textAlign: 'center',
-                fontFamily: 'JetBrains Mono, monospace', color: '#333333',
-              }}
-            />
-            <span>秒</span>
-            {activeSession?.cwd && (
-              <>
-                <span style={{ color: '#E0E0E0' }}>|</span>
-                <span style={{ fontFamily: 'JetBrains Mono, monospace', fontSize: 11, color: '#999999' }}>
-                  {activeSession.cwd}
-                </span>
-              </>
-            )}
-            <div style={{ marginLeft: 'auto', display: 'flex', gap: 4 }}>
-              <Tooltip title={isRunning ? '取消执行' : '清屏'}>
-                <span
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => { if (isRunning) cancel(); else clear(); }}
-                  onKeyDown={(e) => { if (e.key === 'Enter') { if (isRunning) cancel(); else clear(); } }}
-                  style={{
-                    display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                    width: 24, height: 24, borderRadius: 4, cursor: 'pointer',
-                    color: isRunning ? '#FFFFFF' : '#999999', transition: 'background 0.15s',
-                  }}
-                  onMouseEnter={(e) => { e.currentTarget.style.background = '#F0F0F0'; }}
-                  onMouseLeave={(e) => { e.currentTarget.style.background = ''; }}
+          )}
+          <DialogDescription className="sr-only">
+            在服务器上执行命令并实时查看输出，支持多会话与命令补全。
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="flex h-[440px] min-h-0">
+          {/* ===== 左侧 session 栏 ===== */}
+          <div className="flex w-36 shrink-0 flex-col gap-1 overflow-y-auto border-r border-border bg-card p-1.5">
+            {sessions.map((s) => (
+              <div
+                key={s.id}
+                className={cn(
+                  'group flex items-center gap-1 rounded-md border px-1.5 py-1 text-xs transition-colors',
+                  s.id === activeId
+                    ? 'border-border bg-accent text-accent-foreground'
+                    : 'border-transparent text-muted-foreground hover:bg-muted/60 hover:text-foreground',
+                )}
+              >
+                {/* session 状态点 */}
+                <button
+                  type="button"
+                  onClick={() => switchSession(s.id)}
+                  aria-current={s.id === activeId ? 'true' : undefined}
+                  className="flex min-w-0 flex-1 items-center gap-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  {isRunning ? <Square size={13} /> : <Trash2 size={13} />}
-                </span>
-              </Tooltip>
-            </div>
-          </div>
-
-          {/* 终端输出区 — VS Code 风格，按命令分组 */}
-          <div
-            ref={outputRef}
-            style={{
-              background: '#000000',
-              borderRadius: 6,
-              padding: '12px 14px',
-              flex: 1,
-              overflow: 'auto',
-              fontFamily: 'JetBrains Mono, SF Mono, Monaco, monospace',
-              fontSize: 12.5,
-              lineHeight: 1.6,
-              border: '1px solid #333333',
-            }}
-          >
-            {(!activeSession || activeSession.lines.length === 0) ? (
-              <span style={{ color: '#999999' }}>
-                输入命令并回车执行。上下箭头浏览历史命令。
-              </span>
-            ) : (() => {
-              const blocks = groupBlocks(activeSession.lines);
-              const lastBlock = blocks.at(-1);
-              return blocks.map((block, bi) => (
-                <div key={bi} style={{ marginBottom: block === lastBlock && isRunning ? 0 : 8 }}>
-                  {/* 命令行 + 结果信息同行 */}
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'baseline' }}>
-                    <span style={{ color: '#FFFFFF', fontWeight: 600, flexShrink: 0, userSelect: 'none' }}>$</span>
-                    <span style={{ color: '#FFFFFF', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
-                      {block.command.content}
-                    </span>
-                    {block.result && (
-                      <span style={{
-                        fontSize: 11, color: '#888888', flexShrink: 0,
-                        display: 'inline-flex', alignItems: 'center', gap: 4,
-                      }}>
-                        {/exit_code:\s*0/.test(block.result) ? (
-                          <span style={{ color: '#FFFFFF' }}>✔</span>
-                        ) : /exit_code:\s*[1-9]/.test(block.result) ? (
-                          <span style={{ color: '#FFFFFF' }}>✘</span>
-                        ) : null}
-                        <span>{block.result}</span>
-                      </span>
-                    )}
-                  </div>
-                  {/* 输出行 */}
-                  {block.outputs.map((line) => (
-                    <div
-                      key={line.seq}
-                      style={{
-                        color: line.type === 'error' ? '#FFFFFF' : '#D4D4D4',
-                        whiteSpace: 'pre-wrap',
-                        wordBreak: 'break-word',
-                        paddingLeft: 20,
-                      }}
-                    >
-                      {line.content}
-                    </div>
-                  ))}
-                </div>
-              ))
-            })()}
-            {isRunning && (
-              <span style={{ color: '#FFFFFF', marginLeft: 4 }}>
-                <span className="animate-pulse">▎</span>
-              </span>
-            )}
-          </div>
-
-          {/* 补全候选下拉（输入框上方弹出，仅多候选时显示） */}
-          {completion && completion.candidates.length > 0 && (
-            <div
-              role="listbox"
-              data-testid="completion-list"
-              style={{
-                position: 'relative',
-                marginTop: 8,
-                marginBottom: -52,
-                zIndex: 10,
-              }}
+                  <span
+                    aria-hidden="true"
+                    className={cn('size-1.5 shrink-0 rounded-full', sessionDotClass(s.status))}
+                  />
+                  <span className="truncate">{s.name}</span>
+                </button>
+                {sessions.length > 1 && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label={`删除会话 ${s.name}`}
+                    className="opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+                    onClick={(e) => removeSession(s.id, e)}
+                  >
+                    <X />
+                  </Button>
+                )}
+              </div>
+            ))}
+            {/* + 按钮 */}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="mt-1 w-full justify-center border-dashed text-muted-foreground hover:text-foreground"
+              onClick={addSession}
             >
-              <div style={{
-                background: '#000000',
-                border: '1px solid #333333',
-                borderRadius: 6,
-                padding: '4px',
-                maxHeight: 180,
-                overflowY: 'auto',
-                boxShadow: '0 4px 12px rgba(0,0,0,0.4)',
-              }}>
-                {completion.candidates.map((c, idx) => {
-                  const isDir = c.endsWith('/');
-                  const isFile = c.includes('/');
-                  const Icon = isDir ? FolderClosed : isFile ? FileText : Terminal;
-                  return (
-                    <div
-                      key={c + idx}
-                      role="option"
-                      aria-selected={idx === completion.selected}
-                      onMouseEnter={() => setCompletion({ ...completion, selected: idx })}
-                      onClick={() => applyCompletion(c, completion.start, completion.cursor)}
-                      style={{
-                        display: 'flex', alignItems: 'center', gap: 8,
-                        padding: '4px 8px', borderRadius: 4, cursor: 'pointer',
-                        fontSize: 12.5, fontFamily: 'JetBrains Mono, monospace',
-                        color: '#D4D4D4',
-                        background: idx === completion.selected ? '#2A2A2A' : 'transparent',
+              <Plus data-icon="inline-start" />
+              添加 Session
+            </Button>
+          </div>
+
+          {/* ===== 右侧终端区 ===== */}
+          <div className="flex min-w-0 flex-1 flex-col gap-2 p-3">
+            {/* 提示条 */}
+            <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+              <span className="inline-flex items-center gap-1">
+                <Clock className="size-3" aria-hidden="true" />
+                超时
+              </span>
+              <Input
+                type="number"
+                min={5}
+                max={600}
+                value={timeout}
+                onChange={(e) => setTimeoutVal(Math.max(5, Math.min(600, Number(e.target.value) || DEFAULT_TIMEOUT)))}
+                aria-label="超时秒数"
+                className="h-6 w-14 px-1.5 text-center font-mono text-xs"
+              />
+              <span>秒</span>
+              {activeSession?.cwd && (
+                <>
+                  <span aria-hidden="true">|</span>
+                  <span className="font-mono">{activeSession.cwd}</span>
+                </>
+              )}
+              <div className="ml-auto flex items-center gap-1">
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={isRunning ? '取消执行' : '清屏'}
+                      onClick={() => {
+                        if (isRunning) cancel();
+                        else clear();
                       }}
                     >
-                      <Icon size={13} color={isDir ? '#999999' : isFile ? '#999999' : '#999999'} />
-                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {c}
-                      </span>
-                    </div>
-                  );
-                })}
+                      {isRunning ? <Square /> : <Trash2 />}
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>{isRunning ? '取消执行' : '清屏'}</TooltipContent>
+                </Tooltip>
               </div>
             </div>
-          )}
-          {/* 命令输入行 */}
-          <div style={{
-            display: 'flex', alignItems: 'center', gap: 8,
-            marginTop: 8, padding: '8px 12px',
-            background: '#000000', borderRadius: 6,
-            border: '1px solid #333333',
-          }}>
-            <span style={{
-              color: agent?.connected ? '#FFFFFF' : '#999999',
-              fontFamily: 'JetBrains Mono, monospace', fontSize: 13,
-              flexShrink: 0, fontWeight: 500,
-            }}>
-              $
-            </span>
-            <input
-              ref={inputRef}
-              type="text"
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={handleKeyDown}
-              disabled={!agent?.connected}
-              placeholder={agent?.connected ? '输入命令…' : 'Agent 离线，无法执行'}
-              style={{
-                flex: 1, background: 'transparent', border: 'none', outline: 'none',
-                color: '#E5E5E5', fontFamily: 'JetBrains Mono, monospace',
-                fontSize: 13, caretColor: '#FFFFFF',
-              }}
-            />
-            {isRunning && (
-              <span style={{
-                fontSize: 10, color: '#FFFFFF', flexShrink: 0,
-                display: 'inline-flex', alignItems: 'center', gap: 3,
-              }}>
-                <span className="animate-pulse">●</span> 执行中
-              </span>
-            )}
+
+            {/* 终端输出区 — 保持深色终端作为视觉锚点，配色与 --terminal token 同步，按命令分组 */}
+            <div
+              ref={outputRef}
+              className="log-viewer min-h-0 flex-1 overflow-auto rounded-lg border border-terminal-border bg-terminal p-3 font-mono text-xs leading-relaxed text-terminal-foreground"
+            >
+              {(!activeSession || activeSession.lines.length === 0) ? (
+                <span className="text-terminal-muted">
+                  输入命令并回车执行。上下箭头浏览历史命令。
+                </span>
+              ) : (() => {
+                const blocks = groupBlocks(activeSession.lines);
+                const lastBlock = blocks.at(-1);
+                return blocks.map((block, bi) => (
+                  <div key={bi} className={block === lastBlock && isRunning ? 'mb-0' : 'mb-2'}>
+                    {/* 命令行 + 结果信息同行 */}
+                    <div className="flex items-baseline gap-2">
+                      <span className="shrink-0 font-semibold text-terminal-foreground select-none">$</span>
+                      <span className="break-words whitespace-pre-wrap text-terminal-foreground">
+                        {block.command.content}
+                      </span>
+                      {block.result && (
+                        <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-terminal-muted">
+                          {/exit_code:\s*0/.test(block.result) ? (
+                            <span className="text-terminal-foreground">✔</span>
+                          ) : /exit_code:\s*[1-9]/.test(block.result) ? (
+                            <span className="text-terminal-foreground">✘</span>
+                          ) : null}
+                          <span>{block.result}</span>
+                        </span>
+                      )}
+                    </div>
+                    {/* 输出行 */}
+                    {block.outputs.map((line) => (
+                      <div
+                        key={line.seq}
+                        className={cn(
+                          'break-words whitespace-pre-wrap pl-5',
+                          line.type === 'error' ? 'text-terminal-foreground' : 'text-terminal-muted',
+                        )}
+                      >
+                        {line.content}
+                      </div>
+                    ))}
+                  </div>
+                ));
+              })()}
+              {isRunning && (
+                <span className="ml-1 inline-block animate-pulse text-terminal-foreground">▎</span>
+              )}
+            </div>
+
+            {/* 补全候选下拉（输入框上方弹出，仅多候选时显示） */}
+            <div className="relative">
+              {completion && completion.candidates.length > 0 && (
+                <div
+                  role="listbox"
+                  data-testid="completion-list"
+                  className="absolute inset-x-0 bottom-full mb-2 max-h-44 overflow-y-auto rounded-lg border border-terminal-border bg-terminal p-1 shadow-lg"
+                >
+                  {completion.candidates.map((c, idx) => {
+                    const isDir = c.endsWith('/');
+                    const isFile = c.includes('/');
+                    const Icon = isDir ? FolderClosed : isFile ? FileText : Terminal;
+                    return (
+                      <div
+                        key={c + idx}
+                        role="option"
+                        aria-selected={idx === completion.selected}
+                        onMouseEnter={() => setCompletion({ ...completion, selected: idx })}
+                        onClick={() => applyCompletion(c, completion.start, completion.cursor)}
+                        className={cn(
+                          'flex cursor-pointer items-center gap-2 rounded px-2 py-1 font-mono text-xs',
+                          idx === completion.selected
+                            ? 'bg-terminal-border text-terminal-foreground'
+                            : 'text-terminal-foreground',
+                        )}
+                      >
+                        <Icon className="size-3.5 shrink-0 text-terminal-muted" aria-hidden="true" />
+                        <span className="truncate">{c}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              {/* 命令输入行 */}
+              <div className="flex items-center gap-2 rounded-lg border border-terminal-border bg-terminal px-3 py-2">
+                <span
+                  className={cn(
+                    'shrink-0 font-mono text-sm font-medium',
+                    agent?.connected ? 'text-terminal-foreground' : 'text-terminal-muted',
+                  )}
+                >
+                  $
+                </span>
+                <input
+                  ref={inputRef}
+                  type="text"
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  onKeyDown={handleKeyDown}
+                  disabled={!agent?.connected}
+                  placeholder={agent?.connected ? '输入命令…' : 'Agent 离线，无法执行'}
+                  aria-label="命令输入"
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="min-w-0 flex-1 border-0 bg-transparent font-mono text-sm text-terminal-foreground caret-terminal-foreground outline-none placeholder:text-terminal-muted disabled:cursor-not-allowed"
+                />
+                {isRunning && (
+                  <span className="inline-flex shrink-0 items-center gap-1 text-[10px] text-terminal-foreground">
+                    <span className="animate-pulse">●</span> 执行中
+                  </span>
+                )}
+              </div>
+            </div>
           </div>
         </div>
-      </div>
-    </Modal>
+      </DialogContent>
+    </Dialog>
   );
 }

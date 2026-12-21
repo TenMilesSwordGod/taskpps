@@ -1,26 +1,53 @@
 import { useState, useMemo, useRef, useEffect, useCallback, Fragment } from 'react';
-import { Select, Input, Empty, Tag, Tooltip } from 'antd';
-import AppButton from '@/components/AppButton';
-import { Trash2, Filter, Layers, Download, Copy, AlertCircle, AlertTriangle, Info, Bug, Terminal, ArrowDownToLine } from 'lucide-react';
+import {
+  Trash2,
+  Filter,
+  Download,
+  Copy,
+  AlertCircle,
+  Terminal,
+  ArrowDownToLine,
+  Search,
+  X,
+  Loader2,
+} from 'lucide-react';
 import { VariableSizeList as List } from 'react-window';
-import type { LogEntry } from './hooks/useSSELogs';
+import { Button } from '@/components/ui/button';
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from '@/components/ui/input-group';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { EmptyState } from '@/components/app/empty-state';
+import { Combobox } from '@/components/app/combobox';
+import { cn } from '@/lib/utils';
+import { measureDisplayCols, predictWrappedLines } from './logWrap';
+import { stripTerminalControl } from './logText';
+import { taskColor } from './taskColors';
+import type { LogEntry, SSEStreamState } from './hooks/useSSELogs';
 
 interface LogViewerProps {
   logs: LogEntry[];
   connected: boolean;
+  /**
+   * v2 (2026-12): SSE 生命周期状态（可选，兼容旧调用方）。
+   * 未传入时按 connected 推导：true=已连接，false=断线重连中，保证既有调用与测试语义不变。
+   */
+  streamState?: SSEStreamState;
+  /**
+   * v2 (2026-12): 运行是否仍在进行。终态运行绝不展示「连接已断开，重连中…」，
+   * 即使日志流恰好中断也改为「日志连接中断，正在重试…」；默认 true 兼容旧调用方。
+   */
+  runActive?: boolean;
   onClear: () => void;
   selectedTaskId?: string | null;
   onClearTaskFilter?: () => void;
   failedCount?: number;
   onCopyLogs?: () => void;
 }
-
-const TASK_COLORS = [
-  '#60a5fa', '#34d399', '#fbbf24', '#f87171',
-  '#a78bfa', '#fb923c', '#2dd4bf', '#f472b6',
-  '#818cf8', '#4ade80', '#facc15', '#fb7185',
-  '#c084fc', '#22d3ee', '#a3e635', '#e879f9',
-];
 
 type LogLevel = 'error' | 'warn' | 'info' | 'debug' | 'unknown';
 
@@ -47,20 +74,157 @@ function isStderr(content: string): boolean {
   return /^\[STDERR\]/.test(content);
 }
 
-const LEVEL_STYLE: Record<LogLevel, { color: string; bg: string; icon: typeof Info; label: string }> = {
-  error: { color: '#fca5a5', bg: 'rgba(239, 68, 68, 0.12)', icon: AlertCircle, label: 'ERROR' },
-  warn: { color: '#fcd34d', bg: 'rgba(245, 158, 11, 0.10)', icon: AlertTriangle, label: 'WARN' },
-  info: { color: '#93c5fd', bg: 'transparent', icon: Info, label: 'INFO' },
-  debug: { color: '#9ca3af', bg: 'transparent', icon: Bug, label: 'DEBUG' },
-  unknown: { color: '#d1d5db', bg: 'transparent', icon: Terminal, label: 'LOG' },
+/**
+ * 终端配色（2026-12 迁移，v8 2026-12 改为语义 token 派生）
+ *
+ * 为什么用 color-mix 而不是写死 hex：
+ * - 终端面板在浅/深主题下都锚定深色 --terminal 底，语义状态色（--destructive/--warning/--info/--success）
+ *   在浅色主题偏深，直接放在深底上对比度不足；以语义 token 为基色向白色方向提亮，既保证深底 ≥4.5:1 可读，
+ *   又让日志级别色跟随时主题 token 演进，不再散落 hard-coded 颜色；
+ * - 只保留 --terminal* 与语义状态 token 两类变量来源，避免在组件里写死 hex。
+ */
+const TERMINAL_COLOR = {
+  error: 'color-mix(in oklab, var(--destructive) 58%, white)',
+  warn: 'color-mix(in oklab, var(--warning) 55%, white)',
+  info: 'color-mix(in oklab, var(--info) 55%, white)',
+  debug: 'var(--terminal-muted)',
+  unknown: 'var(--terminal-foreground)',
+  connected: 'color-mix(in oklab, var(--success) 58%, white)',
+  disconnected: 'color-mix(in oklab, var(--destructive) 58%, white)',
+  connecting: 'color-mix(in oklab, var(--info) 55%, white)',
+  idle: 'var(--terminal-muted)',
+  taskFallback: 'var(--terminal-foreground)',
+  failedBorder: 'color-mix(in oklab, var(--destructive) 45%, transparent)',
+  highlightBg: 'color-mix(in oklab, var(--warning) 65%, white)',
+  highlightFg: 'var(--terminal)',
+  errorBg: 'color-mix(in oklab, var(--destructive) 15%, transparent)',
+} as const;
+
+const LEVEL_STYLE: Record<LogLevel, { color: string; bg: string; border: string; label: string }> = {
+  error: { color: TERMINAL_COLOR.error, bg: TERMINAL_COLOR.errorBg, border: TERMINAL_COLOR.error, label: 'ERROR' },
+  warn: { color: TERMINAL_COLOR.warn, bg: 'transparent', border: 'transparent', label: 'WARN' },
+  info: { color: TERMINAL_COLOR.info, bg: 'transparent', border: 'transparent', label: 'INFO' },
+  debug: { color: TERMINAL_COLOR.debug, bg: 'transparent', border: 'transparent', label: 'DEBUG' },
+  unknown: { color: TERMINAL_COLOR.unknown, bg: 'transparent', border: 'transparent', label: 'LOG' },
+};
+
+/**
+ * v2 (2026-12): 流状态 → 可见反馈。
+ * 为什么单列映射：完成态（done）必须与断线重连（reconnecting）区分，
+ * 否则已完成运行会显示「连接已断开，重连中…」，让用户误以为日志还没跑完。
+ */
+const STREAM_STATUS_META: Record<
+  SSEStreamState,
+  { label: string; color: string; spinning: boolean }
+> = {
+  idle: { label: '未连接', color: TERMINAL_COLOR.idle, spinning: false },
+  connecting: { label: '连接中…', color: TERMINAL_COLOR.connecting, spinning: true },
+  connected: { label: '已连接', color: TERMINAL_COLOR.connected, spinning: false },
+  reconnecting: {
+    label: '连接已断开，重连中…',
+    color: TERMINAL_COLOR.disconnected,
+    spinning: false,
+  },
+  done: { label: '日志已加载完成', color: TERMINAL_COLOR.connected, spinning: false },
+};
+
+/** 终态运行日志连接短暂中断时的文案：不再使用会与「已完成」矛盾的「重连中…」 */
+const FINISHED_STREAM_INTERRUPTED = {
+  label: '日志连接中断，正在重试…',
+  color: TERMINAL_COLOR.warn,
+  spinning: true,
 };
 
 const ALL_LEVELS: LogLevel[] = ['error', 'warn', 'info', 'debug'];
 const ROW_HEIGHT = 20;
+/** 悬浮「滚动到底部」条占用的底部高度：从列表高度中扣除，避免按钮遮住最后一行日志 */
+const SCROLL_BUTTON_RESERVE_PX = 44;
+/** 行上下 padding 合计（style 里的 1px 上下） */
+const ROW_V_PADDING = 2;
+/** 行左侧级别色条宽度（始终占位，避免错误行横向跳动） */
+const ROW_BORDER_PX = 3;
+/** 行左右 padding 合计（style 里的 12px 左右） */
+const ROW_H_PADDING = 24;
+/** 级别列与列间距 */
+const LEVEL_COL_PX = 48;
+const COL_GAP_PX = 8;
+/**
+ * 单个等宽字符的保守像素宽度：13px JetBrains Mono 实际约 7.8px，
+ * 向上取 8px 让列数少算一点 → 行数只会多估不会少估，避免换行叠字。
+ * v11 (2026-12): 正文字号收敛为 12px Geist Mono（约 7.2px/字符），取 7.5px 作为保守上限；
+ *   行高仍保持 ROW_HEIGHT=20px（虚拟列表测试与滚动估算依赖该常量），字号变小后单行容纳更多列，
+ *   换行估算只会偏保守，不会出现旧版叠字。
+ */
+const ROW_FONT_SIZE = 12;
+const MONO_CHAR_PX = 7.5;
+/** 为滚动条/字体回退预留的安全余量 */
+const WIDTH_SAFETY_PX = 16;
+/** 任务名列最大宽度（列数）：超出截断并用 title 展示全名，避免挤扁日志正文 */
+const MAX_TASK_NAME_COLS = 36;
 
+/** 计算任务名列实际占用的列数（含方括号，超长截断） */
+function taskNameCols(taskName: string): number {
+  if (!taskName) return 0;
+  return Math.min(measureDisplayCols(`[${taskName}]`), MAX_TASK_NAME_COLS);
+}
+
+/**
+ * 终端面板内控件统一风格（v8 2026-12）：
+ * v11 (2026-12): 去掉所有手写 dark: 变体（终端面板在浅/深主题下都固定深色，hover/选中统一走
+ *   terminal-foreground 半透明 token），遵循「终端只做最小语义 token 覆盖」规范。
+ * 工具条按钮改用官方 Button 变体，只覆盖配色为终端色板（--terminal-* / terminal-foreground 半透明悬停），
+ * 不再手写 button 元素与白底/蓝底按钮，避免在浅色主题下深色终端里出现发光白块。
+ */
+const TERMINAL_CONTROL_CLASS =
+  'h-8 gap-1.5 rounded-full px-3 text-xs font-normal text-terminal-muted hover:bg-terminal-foreground/10 hover:text-terminal-foreground aria-pressed:bg-terminal-foreground/10 aria-pressed:text-terminal-foreground';
+
+/** 任务筛选 Tag 文案：phase 节点 key `__phase__<scope>__<name>__<phase>` 展示为「<scope> → <name> → <phase>」 */
+function formatTaskFilterLabel(taskId: string): string {
+  return taskId.startsWith('__phase__') ? taskId.split('__').slice(2).join(' → ') : taskId;
+}
+
+/**
+ * 搜索命中高亮：按字面量切分（不做正则转义），未搜索时直接返回原字符串，
+ * 保证普通渲染仍是单个文本节点，不影响复制/选择与既有断言。
+ */
+function renderHighlightedContent(content: string, searchText: string) {
+  if (!searchText) return content;
+  const parts = content.split(searchText);
+  if (parts.length === 1) return content;
+  return parts.map((part, index) => (
+    <Fragment key={index}>
+      {part}
+      {index < parts.length - 1 && (
+        <mark
+          className="rounded-sm px-0.5"
+          style={{ backgroundColor: TERMINAL_COLOR.highlightBg, color: TERMINAL_COLOR.highlightFg }}
+        >
+          {searchText}
+        </mark>
+      )}
+    </Fragment>
+  ));
+}
+
+/**
+ * 日志查看器（终端风格，2026-12 迁移到 shadcn/Tailwind v4）
+ *
+ * 为什么这么写：
+ * - 保留 react-window 可变高虚拟列表：大日志下只渲染可视区，变量高度根据容器宽度估算换行行数；
+ * - 保留「粘底」自动跟随：仅当用户位于底部（距底 < 50px）时新日志到来才滚动到底，
+ *   用户上翻查看历史时不再被强行拽回（Jenkins 式行为）；
+ * - 界面控件从旧版组件库的 Select/Input/空态/Tag/按钮 替换为 foundation 的 Combobox / ToggleGroup /
+ *   InputGroup / EmptyState / Badge / Button；级别多选改用 ToggleGroup（2-7 个选项规则），
+ *   任务筛选改用可搜索 Combobox，原多选下拉的能力不减；
+ * - 面板底色统一走 --terminal token（bg-terminal / border-terminal-border / text-terminal-foreground），
+ *   移除旧的 #111827/#1f2937/#374151 散落内联色；
+ * - 搜索从「仅过滤」增强为「过滤 + 命中高亮」，但过滤语义（区分大小写的子串匹配）与旧实现一致。
+ */
 export default function LogViewer({
   logs,
   connected,
+  streamState,
+  runActive = true,
   onClear,
   selectedTaskId,
   onClearTaskFilter,
@@ -77,20 +241,22 @@ export default function LogViewer({
   const [containerHeight, setContainerHeight] = useState(400);
   const [containerWidth, setContainerWidth] = useState(800);
   const stickyToBottomRef = useRef(true);
+  // 浮动的「滚动到底部」按钮需要参与渲染，因此单独维护状态；ref 仅用于滚动回调里的同步判断
+  const [showJumpToBottom, setShowJumpToBottom] = useState(false);
   const prevSelectedTaskIdRef = useRef<string | null | undefined>(undefined);
-  const taskNames = useMemo(
-    () => [...new Set(logs.map((l) => l.taskName).filter(Boolean))],
+  /**
+   * v2 (2026-12): 渲染前剥离 ANSI 颜色码与控制字符。
+   * 放在过滤/搜索之前，保证搜索关键字、级别判断、行高估算与所见文本一致。
+   */
+  const sanitizedLogs = useMemo(
+    () => logs.map((l) => (l.content ? { ...l, content: stripTerminalControl(l.content) } : l)),
     [logs],
   );
 
-  // Issue #71: 按任务首次出现顺序分配颜色，避免 hash 碰撞导致相邻任务同色
-  const taskColorMap = useMemo(() => {
-    const map = new Map<string, string>();
-    taskNames.forEach((name, i) => {
-      map.set(name, TASK_COLORS[i % TASK_COLORS.length]);
-    });
-    return map;
-  }, [taskNames]);
+  const taskNames = useMemo(
+    () => [...new Set(sanitizedLogs.map((l) => l.taskName).filter(Boolean))],
+    [sanitizedLogs],
+  );
 
   const effectiveFilter = selectedTaskId ?? taskFilter;
 
@@ -104,7 +270,7 @@ export default function LogViewer({
   }, [effectiveFilter]);
 
   const filtered = useMemo(() => {
-    let result: FilteredLogEntry[] = logs.map((l) => ({
+    let result: FilteredLogEntry[] = sanitizedLogs.map((l) => ({
       ...l,
       level: detectLevel(l.content),
       stderr: isStderr(l.content),
@@ -120,17 +286,24 @@ export default function LogViewer({
       result = result.filter((l) => levelFilter.includes(l.level));
     }
     return result;
-  }, [logs, effectiveFilter, phaseFilter, searchText, levelFilter]);
+  }, [sanitizedLogs, effectiveFilter, phaseFilter, searchText, levelFilter]);
 
   const levelStats = useMemo(() => {
     const stats: Record<LogLevel, number> = { error: 0, warn: 0, info: 0, debug: 0, unknown: 0 };
-    const scoped = effectiveFilter ? logs.map((l) => ({ ...l, level: detectLevel(l.content) })) : logs;
+    const scoped = effectiveFilter
+      ? sanitizedLogs.map((l) => ({ ...l, level: detectLevel(l.content) }))
+      : sanitizedLogs;
     for (const l of scoped) {
       const lv = 'level' in l ? (l as FilteredLogEntry).level : detectLevel((l as LogEntry).content);
       stats[lv]++;
     }
     return stats;
-  }, [logs, effectiveFilter]);
+  }, [sanitizedLogs, effectiveFilter]);
+
+  const taskOptions = useMemo(
+    () => taskNames.map((name) => ({ value: name, label: name })),
+    [taskNames],
+  );
 
   useEffect(() => {
     const el = containerRef.current;
@@ -145,49 +318,72 @@ export default function LogViewer({
     return () => obs.disconnect();
   }, []);
 
-  const CHARS_PER_LINE = useMemo(() => {
-    // 13px monospace ≈ 7.8px per char, subtract ~100px for level badge + task name
-    return Math.max(40, Math.floor((containerWidth - 100) / 7.8));
-  }, [containerWidth]);
-
+  /**
+   * v2 (2026-12): 逐行高度估算修复（截图中「乱码/方块」的真实成因）。
+   *
+   * 旧实现用固定 `(容器宽 - 100) / 7.8` 估算每行字符数，未扣除任务名列和 48px 级别列，
+   * 也没有把中文按双倍宽度计入；长命令行实际折成 2 行却只分配 1 行高度，
+   * react-window 把下一行紧接着画在同一位置，文字相互覆盖，看起来像乱码。
+   * 现在按每行真实列宽（任务名宽度、间隙、内边距、滚动条余量）+ 保守列宽估算折行数。
+   */
   const getItemSize = useCallback(
     (index: number) => {
-      const content = filtered[index]?.content || '';
-      const lines = content.split('\n');
-      let totalLines = lines.length;
-      for (const line of lines) {
-        if (line.length > CHARS_PER_LINE) {
-          totalLines += Math.ceil(line.length / CHARS_PER_LINE) - 1;
-        }
-      }
-      return Math.max(ROW_HEIGHT, totalLines * ROW_HEIGHT);
+      const entry = filtered[index];
+      if (!entry) return ROW_HEIGHT + ROW_V_PADDING;
+      const nameWidth = showTaskNames ? taskNameCols(entry.taskName) * MONO_CHAR_PX : 0;
+      const gaps = showTaskNames ? COL_GAP_PX * 2 : COL_GAP_PX;
+      const available =
+        containerWidth -
+        ROW_H_PADDING -
+        ROW_BORDER_PX -
+        LEVEL_COL_PX -
+        gaps -
+        nameWidth -
+        WIDTH_SAFETY_PX;
+      const cols = Math.max(8, Math.floor(Math.max(available, MONO_CHAR_PX * 8) / MONO_CHAR_PX));
+      const lineCount = predictWrappedLines(entry.content || '', cols);
+      return Math.max(ROW_HEIGHT + ROW_V_PADDING, lineCount * ROW_HEIGHT + ROW_V_PADDING);
     },
-    [filtered, CHARS_PER_LINE],
+    [filtered, containerWidth, showTaskNames],
   );
 
-  // 重置大小缓存当过滤条件变化
+  // 重置大小缓存：过滤结果、容器宽度或任务名显示切换都会改变行高
   useEffect(() => {
     listRef.current?.resetAfterIndex(0);
-  }, [filtered]);
+  }, [filtered, containerWidth, showTaskNames]);
 
   // Jenkins 式自动跟随：用 onScroll 检测用户滚动位置，
   // 避免 onItemsRendered 在 render 阶段同步触发导致的新日志竞态（旧代码 bug）
-  const handleScroll = useCallback(({ scrollOffset, scrollUpdateWasRequested }: { scrollOffset: number; scrollUpdateWasRequested: boolean }) => {
-    if (!outerRef.current || scrollUpdateWasRequested) return;
-    const { scrollHeight, clientHeight } = outerRef.current;
-    // 距离底部 < 50px 视为"在底部"，恢复自动跟随
-    stickyToBottomRef.current = scrollHeight - clientHeight - scrollOffset < 50;
-  }, []);
+  const handleScroll = useCallback(
+    ({ scrollOffset, scrollUpdateWasRequested }: { scrollOffset: number; scrollUpdateWasRequested: boolean }) => {
+      if (!outerRef.current || scrollUpdateWasRequested) return;
+      const { scrollHeight, clientHeight } = outerRef.current;
+      // 距离底部 < 50px 视为"在底部"，恢复自动跟随
+      const atBottom = scrollHeight - clientHeight - scrollOffset < 50;
+      stickyToBottomRef.current = atBottom;
+      // 仅在状态变化时触发重渲染，避免滚动过程中高频 setState
+      setShowJumpToBottom((prev) => (prev === !atBottom ? prev : !atBottom));
+    },
+    [],
+  );
 
-  // 新日志到来时自动滚动到底部（仅在用户处于底部时）
+  // v2 (2026-12): 新日志到来或容器尺寸变化后自动滚动到底部（仅在用户处于底部时），
+  // 避免首屏 ResizeObserver 更新行高后停留在顶部却显示「滚动到底部」
   useEffect(() => {
     if (filtered.length === 0 || !stickyToBottomRef.current) return;
-    listRef.current?.scrollToItem(filtered.length - 1, 'end');
-  }, [filtered.length]);
+    // 延后一帧：等 resetAfterIndex 重新计算行高偏移后再贴底，避免首屏停在顶部
+    const frame = requestAnimationFrame(() => {
+      listRef.current?.scrollToItem(filtered.length - 1, 'end');
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [filtered.length, containerHeight, containerWidth]);
 
   // 日志被清空时重置为"在底部"状态
   useEffect(() => {
-    if (filtered.length === 0) stickyToBottomRef.current = true;
+    if (filtered.length === 0) {
+      stickyToBottomRef.current = true;
+      setShowJumpToBottom(false);
+    }
   }, [filtered.length]);
 
   useEffect(() => {
@@ -222,6 +418,25 @@ export default function LogViewer({
     URL.revokeObjectURL(url);
   };
 
+  const scrollToBottom = useCallback(() => {
+    stickyToBottomRef.current = true;
+    setShowJumpToBottom(false);
+    if (filtered.length > 0) listRef.current?.scrollToItem(filtered.length - 1, 'end');
+    // 按钮隐藏后列表高度恢复，下一帧再贴底一次，保证末尾行仍完整可见
+    requestAnimationFrame(() => {
+      if (filtered.length > 0) listRef.current?.scrollToItem(filtered.length - 1, 'end');
+    });
+  }, [filtered.length]);
+
+  // v2 (2026-12): 兼容旧调用方（只传 connected）；新调用方传 streamState 区分完成/重连/连接中
+  const effectiveStreamState: SSEStreamState =
+    streamState ?? (connected ? 'connected' : 'reconnecting');
+  // 终态运行即便日志流异常中断，也不展示「连接已断开，重连中…」（与「成功/7/7」矛盾）
+  const streamMeta =
+    !runActive && effectiveStreamState === 'reconnecting'
+      ? FINISHED_STREAM_INTERRUPTED
+      : STREAM_STATUS_META[effectiveStreamState];
+
   const LogRow = useCallback(
     ({ index, style }: { index: number; style: React.CSSProperties }) => {
       const log = filtered[index];
@@ -232,171 +447,291 @@ export default function LogViewer({
           style={{
             ...style,
             display: 'grid',
-            gridTemplateColumns: showTaskNames ? 'auto auto 1fr' : 'auto 1fr',
-            columnGap: 8,
+            // v2 (2026-12): 级别列固定 48px、正文列 minmax(0,1fr)，与高度估算的宽度口径一致
+            gridTemplateColumns: showTaskNames
+              ? `${LEVEL_COL_PX}px auto minmax(0, 1fr)`
+              : `${LEVEL_COL_PX}px minmax(0, 1fr)`,
+            columnGap: COL_GAP_PX,
             padding: '1px 12px',
-            fontSize: 13,
-            fontFamily: 'monospace',
+            // v11 (2026-12): 12px Geist Mono + 20px 行高，接近 Prefect 3 logs 的阅读密度
+            fontSize: ROW_FONT_SIZE,
             lineHeight: `${ROW_HEIGHT}px`,
             background: showBg ? ls.bg : 'transparent',
-            borderLeft: log.level === 'error' ? '3px solid #ef4444' : log.stderr ? '3px solid #f59e0b' : '3px solid transparent',
+            borderLeft: `${ROW_BORDER_PX}px solid ${log.level === 'error' ? ls.border : log.stderr ? LEVEL_STYLE.warn.border : 'transparent'}`,
+            // 即使估算出现极端偏差也只裁剪，不让文字叠到下一行
+            overflow: 'hidden',
           }}
+          className="font-mono"
           data-task-name={log.taskName || ''}
+          data-log-level={log.level}
         >
-          <Tooltip title={log.stderr ? 'STDERR' : ls.label}>
-            <span style={{ color: ls.color, fontWeight: 600, minWidth: 48, fontSize: 11, paddingTop: 2 }}>
-              {log.stderr ? 'ERR ' : ls.label}
-            </span>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span
+                style={{
+                  color: ls.color,
+                  fontWeight: 600,
+                  width: LEVEL_COL_PX,
+                  fontSize: 10.5,
+                  letterSpacing: '0.02em',
+                }}
+                className="cursor-default whitespace-nowrap"
+              >
+                {log.stderr ? 'ERR ' : ls.label}
+              </span>
+            </TooltipTrigger>
+            <TooltipContent>{log.stderr ? 'STDERR' : ls.label}</TooltipContent>
           </Tooltip>
           {showTaskNames && (
             log.taskName ? (
-              <span style={{ color: taskColorMap.get(log.taskName) || '#d1d5db', fontWeight: 500, minWidth: 0 }}>
+              <span
+                title={log.taskName}
+                style={{
+                  color: taskColor(log.taskName) || TERMINAL_COLOR.taskFallback,
+                  fontWeight: 500,
+                  maxWidth: MAX_TASK_NAME_COLS * MONO_CHAR_PX,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
                 [{log.taskName}]
               </span>
             ) : (
               <span />
             )
           )}
-          <span style={{ color: '#d1d5db', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
-            {log.content}
+          <span className="whitespace-pre-wrap break-words text-terminal-foreground">
+            {renderHighlightedContent(log.content, searchText)}
           </span>
         </div>
       );
     },
-    [filtered, showTaskNames, taskColorMap],
+    [filtered, showTaskNames, searchText],
   );
 
   return (
     // v2 (2026-09, 选区高亮): 挂 log-viewer 类，供 index.css 覆盖深色底上的 ::selection
-    <div className="log-viewer" style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 8,
-          padding: '8px 12px',
-          background: '#1f2937',
-          borderBottom: '1px solid #374151',
-          flexWrap: 'wrap',
-        }}
-      >
-        {selectedTaskId ? (
-          <Tag
-            color="default"
-            closable
-            onClose={onClearTaskFilter}
-            icon={<Filter size={12} style={{ color: '#6b7280' }} />}
-            style={{
-              margin: 0, padding: '2px 8px', display: 'inline-flex',
-              alignItems: 'center', gap: 4, lineHeight: '20px', height: 24,
-              background: '#fff', borderColor: '#d1d5db',
-            }}
+    <div className="log-viewer flex h-full flex-col bg-terminal text-terminal-foreground">
+      {/* v2 (2026-12): 工具栏拆为两行：上行筛选 + 连接状态，下行操作 + 统计；
+          控件统一用终端暗色描边，避免页面白底按钮/蓝色 Toggle 在深色面板里突兀发光 */}
+      {/* v8 (2026-12): 控件统一换成官方 Button/Badge/ToggleGroup/InputGroup/Combobox，
+          颜色覆盖为 --terminal-* 语义变量（terminal-foreground 半透明悬停/选中），
+          浅色主题下不再出现白色按钮/蓝色 Toggle 在黑色终端里发光的问题。 */}
+      {/* v11 (2026-12，参考 Prefect 3 Flow Run Logs + 本轮规格): 工具栏保持两行（筛选/连接状态 +
+          操作/行数），增大内边距与控件间距；所有图标统一 Lucide 1.75 线宽；正文 12px Geist Mono。
+          仍保留 --terminal 固定深色锚点，使终端在浅/深主题下都有稳定的日志阅读面。 */}
+      {/* v10 (2026-12-18，Apple Terminal × Linear 日志面板):
+          用户指出 v9 仍“非常 AI”。工具栏从多组描边 badge/控件收敛为「安静胶囊」：
+          - 第一行：任务过滤 + 级别胶囊轨道（保留多选语义与 aria-pressed，不改成单选而丢功能）+ 胶囊搜索；
+          - 第二行：安静文字按钮（清空/复制/导出/任务名）+ 状态点文字 + 行数，不再使用描边 Badge；
+          - 固定深色 --terminal 锚点在浅/深主题保持一致，语义色只做小点/文字。 */}
+      <div className="flex shrink-0 flex-col gap-2.5 border-b border-terminal-border/80 px-4 py-3">
+        <div className="flex flex-wrap items-center gap-2">
+          {selectedTaskId ? (
+            <span className="inline-flex h-8 max-w-64 items-center gap-1.5 rounded-full bg-terminal-foreground/[0.07] pr-1 pl-2.5 text-xs text-terminal-foreground">
+              <Filter strokeWidth={1.75} className="size-3.5 shrink-0 text-terminal-muted" aria-hidden="true" />
+              <span className="max-w-56 truncate font-mono text-[11px]">{formatTaskFilterLabel(selectedTaskId)}</span>
+              {onClearTaskFilter && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label="清除任务筛选"
+                  title="清除任务筛选"
+                  onClick={onClearTaskFilter}
+                  className="size-6 rounded-full text-terminal-muted hover:bg-terminal-foreground/10 hover:text-terminal-foreground"
+                >
+                  <X strokeWidth={1.75} className="size-3.5" aria-hidden="true" />
+                </Button>
+              )}
+            </span>
+          ) : (
+            <Combobox
+              options={taskOptions}
+              value={taskFilter ?? ''}
+              onChange={(value) => setTaskFilter(value || undefined)}
+              placeholder="按任务过滤"
+              searchPlaceholder="搜索任务名"
+              emptyText="无匹配任务"
+              aria-label="按任务过滤"
+              clearable
+              className="h-8 w-40 rounded-full border-transparent bg-terminal-foreground/[0.06] px-3 text-xs font-normal text-terminal-foreground hover:bg-terminal-foreground/10 hover:text-terminal-foreground [&_span.text-muted-foreground]:text-terminal-muted"
+            />
+          )}
+
+          {/* 多选级别筛选保留 ToggleGroup 语义，视觉上合并为一个胶囊轨道（Apple segmented 语言） */}
+          <ToggleGroup
+            type="multiple"
+            value={levelFilter}
+            onValueChange={(values) => setLevelFilter(values as LogLevel[])}
+            aria-label="按级别过滤"
+            className="flex flex-wrap items-center gap-0.5 rounded-full bg-terminal-foreground/[0.06] p-0.5"
           >
-            <span style={{ fontFamily: 'monospace' }}>{selectedTaskId.startsWith('__phase__') ? selectedTaskId.split('__').slice(2).join(' → ') : selectedTaskId}</span>
-          </Tag>
-        ) : (
-          <Select
-            allowClear
-            placeholder="按任务过滤"
-            value={taskFilter}
-            onChange={setTaskFilter}
-            style={{ width: 180 }}
-            size="small"
-            options={taskNames.map((n) => ({ label: n, value: n }))}
-          />
-        )}
+            {ALL_LEVELS.map((lv) => {
+              const style = LEVEL_STYLE[lv];
+              const count = levelStats[lv];
+              return (
+                <ToggleGroupItem
+                  key={lv}
+                  value={lv}
+                  variant="outline"
+                  size="sm"
+                  className="group/toggle h-7 gap-1.5 rounded-full border-0 bg-transparent px-2.5 font-mono text-[11px] font-medium text-terminal-muted shadow-none hover:bg-terminal-foreground/10 hover:text-terminal-foreground data-[state=on]:bg-terminal-foreground/[0.12] data-[state=on]:text-terminal-foreground"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="size-1.5 rounded-full group-data-[state=off]/toggle:opacity-40"
+                    style={{ backgroundColor: style.color }}
+                  />
+                  {style.label} ({count})
+                </ToggleGroupItem>
+              );
+            })}
+          </ToggleGroup>
 
-        <Select
-          mode="multiple"
-          size="small"
-          value={levelFilter}
-          onChange={setLevelFilter}
-          style={{ minWidth: 220 }}
-          maxTagCount="responsive"
-          placeholder="按级别过滤"
-          options={ALL_LEVELS.map((lv) => {
-            const s = LEVEL_STYLE[lv];
-            const count = levelStats[lv];
-            return { label: `${s.label} (${count})`, value: lv };
-          })}
-        />
+          {/* v10.1: 共享 Input 的 focus-visible:bg-card / hover:bg-secondary 会把终端搜索框变白，
+              这里用 important 覆盖回深色终端面；保留焦点 ring（Apple 蓝）与输入文字对比度 */}
+          <InputGroup className="ml-auto h-8 w-48 rounded-full border-transparent bg-terminal-foreground/[0.06] hover:bg-terminal-foreground/10 has-[[data-slot=input-group-control]:focus-visible]:bg-terminal-foreground/[0.1]!">
+            <InputGroupAddon className="pl-3 text-terminal-muted [&_svg]:size-3.5">
+              <Search strokeWidth={1.75} aria-hidden="true" />
+            </InputGroupAddon>
+            <InputGroupInput
+              placeholder="搜索日志内容"
+              aria-label="搜索日志内容"
+              value={searchText}
+              onChange={(e) => setSearchText(e.target.value)}
+              className="text-xs text-terminal-foreground placeholder:text-terminal-muted hover:bg-transparent! focus-visible:bg-transparent! md:text-xs"
+            />
+            {searchText && (
+              <InputGroupAddon align="inline-end" className="pr-1">
+                <InputGroupButton
+                  type="button"
+                  size="icon-xs"
+                  aria-label="清空搜索"
+                  title="清空搜索"
+                  onClick={() => setSearchText('')}
+                  className="rounded-full text-terminal-muted hover:bg-terminal-foreground/10 hover:text-terminal-foreground"
+                >
+                  <X strokeWidth={1.75} className="size-3.5" aria-hidden="true" />
+                </InputGroupButton>
+              </InputGroupAddon>
+            )}
+          </InputGroup>
+        </div>
 
-        <Input.Search
-          placeholder="搜索日志内容"
-          value={searchText}
-          onChange={(e) => setSearchText(e.target.value)}
-          onSearch={setSearchText}
-          style={{ width: 200 }}
-          size="small"
-          allowClear
-        />
-        <AppButton icon={Trash2} onClick={onClear}>
-          清空
-        </AppButton>
-        {onCopyLogs && (
-          <AppButton icon={Copy} onClick={onCopyLogs} disabled={logs.length === 0}>
-            复制
-          </AppButton>
-        )}
-        <AppButton icon={Download} onClick={handleExport} disabled={filtered.length === 0}>
-          导出
-        </AppButton>
-        <AppButton
-          type={showTaskNames ? 'default' : 'text'}
-          onClick={() => setShowTaskNames((v) => !v)}
-          title={showTaskNames ? '隐藏任务名' : '显示任务名'}
-        >
-          {showTaskNames ? '≡ 任务名' : '≡'}
-        </AppButton>
+        <div className="flex flex-wrap items-center gap-1">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className={TERMINAL_CONTROL_CLASS}
+            onClick={onClear}
+          >
+            <Trash2 strokeWidth={1.75} data-icon="inline-start" aria-hidden="true" />
+            清空
+          </Button>
+          {onCopyLogs && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className={TERMINAL_CONTROL_CLASS}
+              onClick={onCopyLogs}
+              disabled={logs.length === 0}
+            >
+              <Copy strokeWidth={1.75} data-icon="inline-start" aria-hidden="true" />
+              复制
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className={TERMINAL_CONTROL_CLASS}
+            onClick={handleExport}
+            disabled={filtered.length === 0}
+          >
+            <Download strokeWidth={1.75} data-icon="inline-start" aria-hidden="true" />
+            导出
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className={cn(TERMINAL_CONTROL_CLASS)}
+            aria-pressed={showTaskNames}
+            aria-label={showTaskNames ? '隐藏任务名' : '显示任务名'}
+            title={showTaskNames ? '隐藏任务名' : '显示任务名'}
+            onClick={() => setShowTaskNames((v) => !v)}
+          >
+            任务名
+          </Button>
 
-        <div style={{ flex: 1 }} />
+          <div className="min-w-0 flex-1" />
 
-        {failedCount > 0 && (
-          <Tag color="error" style={{ margin: 0, padding: '2px 8px', display: 'inline-flex', alignItems: 'center', gap: 4, lineHeight: '20px', height: 24 }}>
-            <AlertCircle size={12} /> {failedCount} 失败
-          </Tag>
-        )}
-
-        <Tag
-          style={{
-            margin: 0, padding: '2px 8px', display: 'inline-flex',
-            alignItems: 'center', gap: 4, lineHeight: '20px', height: 24,
-          }}
-        >
-          <Layers size={12} /> {filtered.length} / {logs.length} 行
-        </Tag>
-
-        {connected && (
-          <span style={{ color: '#34d399', fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-            ● 已连接
+          {/* v2 (2026-12): 连接状态真实生命周期；v10: 安静状态点/文字取代描边 Badge */}
+          <span
+            role="status"
+            aria-live="polite"
+            className="inline-flex shrink-0 items-center gap-1.5 px-1 text-[11px] text-terminal-muted"
+          >
+            {streamMeta.spinning ? (
+              <Loader2 strokeWidth={1.75} aria-hidden="true" className="size-3 animate-spin" />
+            ) : (
+              <span
+                aria-hidden="true"
+                className="size-1.5 rounded-full"
+                style={{ backgroundColor: streamMeta.color }}
+              />
+            )}
+            <span>{streamMeta.label}</span>
           </span>
-        )}
-        {/* v2 (2026-09, issue #220): 断开时给出明确反馈，避免用户误以为日志已跑完 */}
-        {!connected && (
-          <span style={{ color: '#fca5a5', fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-            ● 连接已断开，重连中…
+
+          {failedCount > 0 && (
+            <span
+              className="inline-flex shrink-0 items-center gap-1 px-1 font-mono text-[11px] tabular-nums"
+              style={{ color: LEVEL_STYLE.error.color }}
+            >
+              <AlertCircle strokeWidth={1.75} className="size-3" aria-hidden="true" />
+              {failedCount} 失败
+            </span>
+          )}
+
+          <span className="shrink-0 px-1 font-mono text-[11px] tabular-nums text-terminal-muted">
+            {filtered.length} / {logs.length} 行
           </span>
-        )}
+        </div>
       </div>
 
       <div
         ref={containerRef}
-        style={{ flex: 1, background: '#111827', minHeight: 120, overflow: 'hidden', position: 'relative' }}
+        className="relative min-h-[120px] flex-1 overflow-hidden bg-terminal"
       >
         {logs.length === 0 ? (
-          <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={<span style={{ color: '#6b7280' }}>暂无日志输出</span>} />
+          <div className="flex h-full items-center justify-center">
+            <EmptyState
+              compact
+              icon={Terminal}
+              title="暂无日志输出"
+              className="text-terminal-foreground [&_[data-slot=empty-icon]]:bg-terminal-foreground/5 [&_[data-slot=empty-icon]]:text-terminal-muted"
+            />
           </div>
         ) : filtered.length === 0 ? (
-          <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={<span style={{ color: '#6b7280' }}>无匹配日志</span>} />
+          <div className="flex h-full items-center justify-center">
+            <EmptyState
+              compact
+              icon={Search}
+              title="无匹配日志"
+              className="text-terminal-foreground [&_[data-slot=empty-icon]]:bg-terminal-foreground/5 [&_[data-slot=empty-icon]]:text-terminal-muted"
+            />
           </div>
         ) : (
-          <Fragment>
+          <>
             <List
               ref={listRef}
               outerRef={outerRef}
-              height={containerHeight}
+              height={Math.max(120, containerHeight - (showJumpToBottom ? SCROLL_BUTTON_RESERVE_PX : 0))}
               itemCount={filtered.length}
               itemSize={getItemSize}
               width="100%"
@@ -404,21 +739,17 @@ export default function LogViewer({
             >
               {LogRow}
             </List>
-            {!stickyToBottomRef.current && filtered.length > 0 && (
-              <div style={{ position: 'absolute', bottom: 16, right: 16, zIndex: 10 }}>
-                <AppButton
-                  variant="primary"
-                  icon={ArrowDownToLine}
-                  onClick={() => {
-                    stickyToBottomRef.current = true;
-                    listRef.current?.scrollToItem(filtered.length - 1, 'end');
-                  }}
-                >
+            {showJumpToBottom && filtered.length > 0 && (
+              <div className="absolute right-3 bottom-2">
+                {/* v8 (2026-12): 悬浮按钮用官方 secondary 变体：浅色主题是纸白、深色主题是石墨，
+                    在固定深色终端上都与背景有足够对比，不再用 primary（浅色主题是纯黑，会融进终端底） */}
+                <Button type="button" variant="secondary" size="sm" className="shadow-md" onClick={scrollToBottom}>
+                  <ArrowDownToLine strokeWidth={1.75} data-icon="inline-start" aria-hidden="true" />
                   滚动到底部
-                </AppButton>
+                </Button>
               </div>
             )}
-          </Fragment>
+          </>
         )}
       </div>
     </div>

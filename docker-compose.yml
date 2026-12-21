@@ -1,0 +1,63 @@
+# Taskpps 审阅环境（单服务 + 命名卷持久化）
+# 用法：
+#   docker compose up -d --build        # 构建并启动（镜像内从 web/ 源码构建新前端）
+#   ./scripts/seed-review-data.sh       # 创建审阅账号/项目/流水线/凭据/Agent/插件并真实执行生成运行数据
+#   docker compose logs -f taskpps      # 查看服务日志
+#   docker compose down                 # 停止容器（保留数据卷）
+#   docker compose down -v              # 停止并清空数据卷（下次启动重新种数据）
+#
+# 端口：宿主 26522 → 容器 8000。避开现有宿主服务 26521（旧 taskpps）、8080 等；
+# 可用环境变量 TASKPPS_REVIEW_PORT 临时改端口，例如 TASKPPS_REVIEW_PORT=26622 docker compose up -d。
+name: taskpps-review
+
+services:
+  taskpps:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        # 构建期镜像源：可按网络环境覆盖。官方源在宿主网络不可达（见 docs/docker-review.md）
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmmirror.com}
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.tuna.tsinghua.edu.cn/simple}
+        GOPROXY: ${GOPROXY:-https://goproxy.cn,direct}
+    image: taskpps-review:latest
+    container_name: taskpps-review
+    restart: unless-stopped
+    # 用 tini 做 PID1，正确转发信号并回收后台 execution-agent 子进程
+    init: true
+    ports:
+      - "${TASKPPS_REVIEW_PORT:-26522}:8000"
+    environment:
+      TASKPPS_SERVER_HOME: /opt/taskpps
+      TASKPPS_CONFIG: /opt/taskpps/taskpps.yaml
+      # 容器内后台拉起真实 execution-agent，连接 ws://127.0.0.1:8000/api/ws/agent
+      TASKPPS_AGENT_ENABLED: "1"
+      TASKPPS_AGENT_ID: local-agent
+      TZ: Asia/Shanghai
+    volumes:
+      # 数据库 state.db / JWT secret / 日志 / 产物 / 附件
+      - taskpps-review-data:/opt/taskpps/.taskpps
+      # 项目数据：pipelines / agents / credentials / tasks / workspace（默认项目 taskpps-demo 及 payments-api）
+      - taskpps-review-projects:/opt/taskpps/projects
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3).status == 200 else 1)"
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    # 限制日志体积，避免长期运行时占满宿主磁盘
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  taskpps-review-data:
+    name: taskpps-review-data
+  taskpps-review-projects:
+    name: taskpps-review-projects

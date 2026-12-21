@@ -3,9 +3,7 @@ import { renderWithProvider } from './test-utils';
 import EditorSubPipelineNode from '../nodes/EditorSubPipelineNode';
 import EditorTaskNode from '../nodes/EditorTaskNode';
 import EditorPostParentNode from '../nodes/EditorPostParentNode';
-import EditorPostChildNode from '../nodes/EditorPostChildNode';
 import EditorStartEndNode from '../nodes/EditorStartEndNode';
-import EditorPipelineNode from '../nodes/EditorPipelineNode';
 
 /**
  * 端口行为测试
@@ -104,29 +102,30 @@ describe('端口存在性与类型', () => {
 });
 
 describe('端口视觉隔离', () => {
-  // React 将 inline style 颜色标准化为 rgb() 格式
-  // #ef4444 → rgb(239, 68, 68), #64748b → rgb(100, 116, 139)
+  // v8 (2026-12): 端口边框色改用 CSS 语义 token（--destructive/--edge），
+  // 不再硬编码十六进制；测试断言 token 而非 rgb 字面量。
+  // v9 (2026-12): 独立 critique W4 后端口统一为 --edge 墨线（端口语义由位置表达），
+  // 不再使用红色/绿色边框，避免编辑模式满屏彩色小圆点。
 
-  it('Post 父容器 in 端口使用红色边框（视觉区分）', () => {
+  it('Post 父容器 in 端口使用中性墨线边框', () => {
     const { container, unmount } = renderWithProvider(
       <EditorPostParentNode data={{ label: 'Post' }} />,
     );
     const inHandle = getHandleByType(container, 'in');
     expect(inHandle).not.toBeNull();
     const style = inHandle!.getAttribute('style') || '';
-    // #ef4444 → rgb(239, 68, 68)
-    expect(style).toContain('239, 68, 68');
+    expect(style).toContain('var(--edge)');
     unmount();
   });
 
-  it('SubPipeline post 端口使用红色边框（标识 Post 连线）', () => {
+  it('SubPipeline post 端口使用中性墨线边框（位置区分 Post 连线）', () => {
     const { container, unmount } = renderWithProvider(
       <EditorSubPipelineNode data={{ label: 'build' }} />,
     );
     const postHandle = getHandleByType(container, 'post');
     expect(postHandle).not.toBeNull();
     const style = postHandle!.getAttribute('style') || '';
-    expect(style).toContain('239, 68, 68');
+    expect(style).toContain('var(--edge)');
     unmount();
   });
 
@@ -140,13 +139,12 @@ describe('端口视觉隔离', () => {
     expect(outHandle).not.toBeNull();
     const inStyle = inHandle!.getAttribute('style') || '';
     const outStyle = outHandle!.getAttribute('style') || '';
-    // #64748b → rgb(100, 116, 139)
-    expect(inStyle).toContain('100, 116, 139');
-    expect(outStyle).toContain('100, 116, 139');
+    expect(inStyle).toContain('var(--edge)');
+    expect(outStyle).toContain('var(--edge)');
     unmount();
   });
 
-  it('Task post 端口使用红色边框，in/out 使用灰色边框', () => {
+  it('Task 的 in/out/post 三个端口统一使用中性墨线边框', () => {
     const { container, unmount } = renderWithProvider(
       <EditorTaskNode data={{ task: { name: 'test', env: {}, retry: 0, depends_on: [] } }} />,
     );
@@ -158,9 +156,9 @@ describe('端口视觉隔离', () => {
     const outStyle = outHandle!.getAttribute('style') || '';
     const postStyle = postHandle!.getAttribute('style') || '';
 
-    expect(inStyle).toContain('100, 116, 139');
-    expect(outStyle).toContain('100, 116, 139');
-    expect(postStyle).toContain('239, 68, 68');
+    expect(inStyle).toContain('var(--edge)');
+    expect(outStyle).toContain('var(--edge)');
+    expect(postStyle).toContain('var(--edge)');
     unmount();
   });
 });

@@ -1,264 +1,383 @@
-import { useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Form, Input, Checkbox, Tabs, App } from 'antd';
-import AppButton from '@/components/AppButton';
-import type { CSSProperties } from 'react';
-import TaskPpsLogo from '@/components/TaskPpsLogo';
-import { useLogin, useRegister } from '@/api/auth';
-import type { RegisterRequest, LoginRequest } from '@/api/auth';
+import { useEffect, useId, useState } from 'react'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { Controller, FormProvider, useForm } from 'react-hook-form'
+import { zodResolver } from '@hookform/resolvers/zod'
+import { z } from 'zod'
+import { toast } from 'sonner'
+import TaskPpsLogo from '@/components/TaskPpsLogo'
+import { ThemeToggle } from '@/components/theme-toggle'
+import { Form } from '@/components/form/form'
+import { FormField } from '@/components/form/form-field'
+import { SubmitButton } from '@/components/app/submit-button'
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Field, FieldLabel } from '@/components/ui/field'
+import { Input } from '@/components/ui/input'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { useLogin, useRegister, type LoginRequest, type RegisterRequest } from '@/api/auth'
 
 /**
- * 登录/注册页（issue #204）。
+ * 登录/注册页（v2 2026-12，shadcn/Tailwind v4 焕新）
  *
- * 设计参考 .debug/issue_204/design-spec.md + v3 全站外观改造（v4 黑白化）：
- * - 全屏近白背景 + 左上角极淡黑灰光晕，居中 400px 卡片（柔和阴影，去边框）。
- * - Tabs 切换登录/注册（line 风格，选中下划线黑色 #1F1F1F）。
- * - 登录表单：用户名 + 密码；注册表单：用户名 + 昵称 + 密码（评论5要求，无邮箱）。
- * - 登录成功 → 跳转 redirect 或 /dashboard；注册成功 → 切登录 Tab + 预填用户名。
+ * 设计决策（为什么这么写）：
+ * - 从 AntD Form 迁移到 react-hook-form + zod：校验规则与错误文案逐条对应旧实现，
+ *   提交入口不变（useLogin/useRegister mutateAsync），避免后端错误分支（401/409/断网）回归；
+ * - 保留「登录 / 注册」双 Tab、注册成功切回登录并预填用户名的既有流程；
+ * - 登录密码框显式 autoComplete="current-password"，不设置 autoComplete="off"，
+ *   保证浏览器密码管理器可用（沿用旧测试契约）。
+ *
+ * v7（2026-12，参考 Vercel / Linear / GitHub 登录的克制形态；替代 v6 的营销式分栏）：
+ * 为什么重做：
+ * - 用户明确反馈 v6 的左栏大标题、DAG 示意框、终端条、能力清单、印刷十字属于“AI 生成的 landing page/AI 味”，
+ *   且其中 CLI 命令是未确认的，违反“不编造产品能力/命令”；
+ * - 参考真实开发者工具登录页：平实底色 + 居中单列 380px，顶部只有品牌 mark + Taskpps 字标，
+ *   一句来自 README 的真实产品描述（“轻量级、可扩展的任务编排系统”），下划线式 登录/注册，
+ *   40px 输入与主按钮，唯一的深墨蓝实心主按钮；暗色下主按钮反相为纸白实心，不再出现亮蓝色块；
+ * - 不做 bg 网格/光晕/卡片投影/假终端/编号/营销栏目；所有颜色走语义 token；
+ * - 表单行为、文案、role/label、测试选择器、redirect 安全校验、记住我语义全部保持与旧实现一致。
+ *
+ * v8（2026-12，用户反馈仍不好看，要求真正按 shadcn 官方 UI 重做，允许推倒旧视觉）：
+ * 为什么重做：
+ * - v7 的“整页白底 + 无卡片居中单列”在 1440×900 下大面积留白，主按钮和 Tabs 是自创压低高度/下划线样式，
+ *   与官方 shadcn 的组件语言不一致；
+ * - 改为官方 login-03 block 模式：`bg-muted` 全屏中性底 + 居中 `max-w-sm` 单列，
+ *   顶部品牌 lockup（官方 primary 瓦片 + Taskpps 字标），中间一张官方 Card（CardHeader 居中标题/描述 +
+ *   CardContent 内 Tabs/表单），Card 下方只留 README 原文的一句真实描述；
+ * - Tabs 用官方 TabsList 默认分段（bg-muted，网格等分「登录 / 注册」）；表单回默认控件高度（h-8）
+ *   与 FormField/Field/FieldLabel/Input 官方间距，主按钮为官方默认 Button 全宽，不再手写 h-10/rounded-md；
+ * - 保留：30天内免登录、注册昵称、401/409/网络错误 toast、注册成功切回登录并预填、redirect 安全校验、
+ *   全部既有 label/role/按钮可访问名与测试选择器；右上角保留唯一的主题切换以便预览深浅色。
+ * v9 (2026-12): 随品牌 mark 重画，顶部品牌 lockup 统一为 36px 圆角瓦片 + 22px 新 TaskPpsLogo + 20px 字标，
+ * 与壳层侧栏品牌区（36px 瓦片 / 22px mark）保持一致的比例与圆角。
  */
 
-/** 卡片样式（design-tokens loginCard）
- * v3 (2026-07): 去 1px 边框，改用柔和多层阴影（elevation 二选一），圆角 16
- */
-const cardStyle: CSSProperties = {
-  width: 'min(400px, calc(100vw - 32px))',
-  padding: 32,
-  background: '#FFFFFF',
-  border: 'none',
-  borderRadius: 16,
-  boxShadow: 'rgba(30, 25, 20, 0.08) 0px 1px 3px, rgba(30, 25, 20, 0.06) 0px 12px 32px',
-};
+/** 用户名正则：字母/数字/下划线/连字符，3-32 位（与后端/旧实现保持一致） */
+const USERNAME_PATTERN = /^[a-zA-Z0-9_-]+$/
 
-/** 全屏背景容器
- * v4 (2026-07): 近白底 + 左上角极淡黑灰径向光晕（黑白主题）
- */
-const wrapperStyle: CSSProperties = {
-  minHeight: '100vh',
-  background:
-    'radial-gradient(800px 480px at 18% -10%, rgba(31, 31, 31, 0.10), transparent 70%), #F5F5F5',
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-};
+const loginSchema = z.object({
+  username: z
+    .string()
+    .min(1, '请输入用户名')
+    .min(3, '长度 3-32 位')
+    .max(32, '长度 3-32 位')
+    .regex(USERNAME_PATTERN, '仅支持字母、数字、下划线、连字符'),
+  password: z
+    .string()
+    .min(1, '请输入密码')
+    .min(6, '长度 6-64 位')
+    .max(64, '长度 6-64 位'),
+  remember_me: z.boolean(),
+})
 
-/** 品牌区样式 */
-const brandStyle: CSSProperties = {
-  display: 'flex',
-  flexDirection: 'column',
-  alignItems: 'center',
-  marginBottom: 24,
-};
+const registerSchema = z.object({
+  username: z
+    .string()
+    .min(1, '请输入用户名')
+    .min(3, '长度 3-32 位')
+    .max(32, '长度 3-32 位')
+    .regex(USERNAME_PATTERN, '仅支持字母、数字、下划线、连字符'),
+  nickname: z.string().min(1, '请输入昵称').max(32, '长度 1-32 位'),
+  password: z
+    .string()
+    .min(1, '请输入密码')
+    .min(6, '长度 6-64 位')
+    .max(64, '长度 6-64 位'),
+})
 
-/** 用户名正则：字母/数字/下划线/连字符，3-32 位 */
-const USERNAME_PATTERN = /^[a-zA-Z0-9_-]+$/;
+type LoginValues = z.infer<typeof loginSchema>
+type RegisterValues = z.infer<typeof registerSchema>
+type AuthTab = 'login' | 'register'
+
+/** 把后端错误映射为可理解的中文提示（401 统一提示防账号枚举） */
+function describeLoginError(err: unknown): string {
+  const status = (err as { response?: { status?: number } })?.response?.status
+  if (status === 401) return '用户名或密码错误'
+  if (!(err as { response?: unknown })?.response) return '网络连接失败，请检查网络后重试'
+  return (err as Error)?.message || '登录失败'
+}
+
+function describeRegisterError(err: unknown): string {
+  const status = (err as { response?: { status?: number } })?.response?.status
+  if (status === 409) return '该用户名已被注册'
+  if (!(err as { response?: unknown })?.response) return '网络连接失败，请检查网络后重试'
+  return (err as Error)?.message || '注册失败'
+}
 
 export default function LoginPage() {
-  const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
-  const { message } = App.useApp();
-  const [activeTab, setActiveTab] = useState<'login' | 'register'>('login');
+  const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const [activeTab, setActiveTab] = useState<AuthTab>('login')
   // 注册成功后预填到登录表单的用户名
-  const [prefillUsername, setPrefillUsername] = useState('');
+  const [prefillUsername, setPrefillUsername] = useState('')
 
-  const loginMutation = useLogin();
-  const registerMutation = useRegister();
+  const loginMutation = useLogin()
+  const registerMutation = useRegister()
 
-  /** 安全跳转：只允许站内路径（防开放重定向） */
+  /**
+   * 安全跳转：只允许站内路径（防开放重定向）
+   * v2 (2026-12): 在原有 startsWith('/') 基础上额外拒绝 '//host' 协议相对地址，
+   * 否则浏览器会把它当跨站地址，构成开放重定向。
+   */
   const safeRedirect = () => {
-    const redirect = searchParams.get('redirect');
-    if (redirect && redirect.startsWith('/')) {
-      navigate(redirect, { replace: true });
+    const redirect = searchParams.get('redirect')
+    if (redirect && redirect.startsWith('/') && !redirect.startsWith('//')) {
+      navigate(redirect, { replace: true })
     } else {
-      navigate('/dashboard', { replace: true });
+      navigate('/dashboard', { replace: true })
     }
-  };
+  }
 
-  /** 登录提交 */
-  const onLogin = async (values: LoginRequest) => {
+  const onLogin = async (values: LoginValues) => {
     try {
-      await loginMutation.mutateAsync(values);
-      message.success('登录成功');
-      safeRedirect();
+      await loginMutation.mutateAsync(values as LoginRequest)
+      toast.success('登录成功')
+      safeRedirect()
     } catch (err: unknown) {
-      // 401 统一显示「用户名或密码错误」（防枚举），其他错误显示后端 detail
-      const status = (err as { response?: { status?: number } })?.response?.status;
-      if (status === 401) {
-        message.error('用户名或密码错误');
-      } else if (!(err as { response?: unknown })?.response) {
-        // v2 (2026-09, issue #222): 无 response 说明请求未到后端（断网/DNS/超时），
-        // 直接透出 "Network Error" 对用户无意义
-        message.error('网络连接失败，请检查网络后重试');
-      } else {
-        const msg = (err as Error)?.message || '登录失败';
-        message.error(msg);
-      }
+      toast.error(describeLoginError(err))
     }
-  };
+  }
 
-  /** 注册提交 */
-  const onRegister = async (values: RegisterRequest) => {
+  const onRegister = async (values: RegisterValues) => {
     try {
-      await registerMutation.mutateAsync(values);
-      message.success('注册成功，请登录');
-      // 注册成功不自动登录（spec 明确）：切登录 Tab + 预填用户名
-      setPrefillUsername(values.username);
-      setActiveTab('login');
+      await registerMutation.mutateAsync(values as RegisterRequest)
+      toast.success('注册成功，请登录')
+      // 注册成功不自动登录（spec 明确）：切回登录 Tab 并预填用户名
+      setPrefillUsername(values.username)
+      setActiveTab('login')
     } catch (err: unknown) {
-      const status = (err as { response?: { status?: number } })?.response?.status;
-      if (status === 409) {
-        message.error('该用户名已被注册');
-      } else {
-        const msg = (err as Error)?.message || '注册失败';
-        message.error(msg);
-      }
+      toast.error(describeRegisterError(err))
     }
-  };
+  }
+
+  const isLogin = activeTab === 'login'
 
   return (
-    <div style={wrapperStyle}>
-      <div style={cardStyle}>
-        {/* 品牌区 */}
-        <div style={brandStyle}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-            <TaskPpsLogo size={32} />
-            <span style={{ fontSize: 20, fontWeight: 500, color: '#262626' }}>TaskPPS</span>
-          </div>
-          <span style={{ fontSize: 13, color: '#8C8C8C' }}>
-            {activeTab === 'login' ? '登录以继续' : '创建你的账号'}
-          </span>
-        </div>
+    <div className="auth-backdrop relative flex min-h-svh flex-col items-center justify-center p-6 md:p-10">
+      {/* v10 (2026-12-18): 参考 Apple 登录页 + Linear/Vercel 的黑白产品：柔和光感壁纸 + 毛玻璃卡片；
+          主按钮黑/白胶囊，蓝色只留给链接/焦点；右上角保留圆形主题切换；不堆插画、假终端或营销内容 */}
+      <div className="absolute top-5 right-5 z-10">
+        <ThemeToggle className="rounded-full text-muted-foreground hover:bg-accent hover:text-foreground" />
+      </div>
 
-        <Tabs
-          activeKey={activeTab}
-          onChange={(key) => setActiveTab(key as 'login' | 'register')}
-          centered
-          items={[
-            {
-              key: 'login',
-              label: '登录',
-              children: (
+      <main className="flex w-full max-w-[420px] flex-col gap-6">
+        {/* 品牌 lockup：反相黑白圆角 T 瓦片 + 17px/600 字标；登录前也可点击回公开的仪表盘 */}
+        <Link
+          to="/dashboard"
+          aria-label="Taskpps 首页"
+          className="flex items-center justify-center gap-2.5 self-center rounded-full focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/30"
+        >
+          <span
+            aria-hidden="true"
+            className="flex size-10 items-center justify-center rounded-[13px] bg-primary text-primary-foreground"
+          >
+            <TaskPpsLogo size={18} />
+          </span>
+          <span className="text-[17px] font-semibold tracking-[-0.025em]">Taskpps</span>
+        </Link>
+
+        <Card className="login-card gap-6 py-0">
+          <CardHeader className="gap-2 px-7 pt-7 text-center">
+            {/* v10: Apple 大标题 + 说明；标题随 Tab 切换，保持既有 h1/标题契约 */}
+            <CardTitle className="text-[28px] font-semibold leading-tight tracking-[-0.032em]">
+              {isLogin ? '欢迎回到 Taskpps' : '创建你的 Taskpps 账号'}
+            </CardTitle>
+            <CardDescription className="text-[14px]">
+              {isLogin ? '登录你的账号以继续' : '填写账号信息，开始使用 Taskpps'}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="px-7 pb-7 pt-0">
+            <Tabs
+              value={activeTab}
+              onValueChange={(value) => setActiveTab(value as AuthTab)}
+              className="gap-6"
+            >
+              <TabsList className="grid w-full grid-cols-2">
+                <TabsTrigger value="login" className="h-8">登录</TabsTrigger>
+                <TabsTrigger value="register" className="h-8">注册</TabsTrigger>
+              </TabsList>
+              <TabsContent value="login">
                 <LoginForm
                   onSubmit={onLogin}
                   loading={loginMutation.isPending}
                   prefillUsername={prefillUsername}
                 />
-              ),
-            },
-            {
-              key: 'register',
-              label: '注册',
-              children: <RegisterForm onSubmit={onRegister} loading={registerMutation.isPending} />,
-            },
-          ]}
-        />
-      </div>
+              </TabsContent>
+              <TabsContent value="register">
+                <RegisterForm onSubmit={onRegister} loading={registerMutation.isPending} />
+              </TabsContent>
+            </Tabs>
+          </CardContent>
+        </Card>
+
+        {/* README 原文产品描述，作为页面唯一的说明句（不编造能力/卖点） */}
+        <p className="text-center text-[12.5px] leading-relaxed text-muted-foreground">
+          轻量级、可扩展的任务编排系统
+        </p>
+      </main>
     </div>
-  );
+  )
 }
 
 // ---------- 登录表单 ----------
 
 interface LoginFormProps {
-  onSubmit: (values: LoginRequest) => void;
-  loading: boolean;
-  prefillUsername: string;
+  onSubmit: (values: LoginValues) => void
+  loading: boolean
+  prefillUsername: string
 }
 
 function LoginForm({ onSubmit, loading, prefillUsername }: LoginFormProps) {
-  const [form] = Form.useForm<LoginRequest>();
+  const rememberId = useId()
+  const form = useForm<LoginValues>({
+    resolver: zodResolver(loginSchema),
+    defaultValues: { username: prefillUsername, password: '', remember_me: false },
+  })
 
-  // 注册成功后预填用户名到登录表单
-  if (prefillUsername && form.getFieldValue('username') !== prefillUsername) {
-    form.setFieldsValue({ username: prefillUsername });
-  }
+  // 注册成功后若登录表单已挂载，也要把用户名同步进去（stay-mounted 场景）
+  useEffect(() => {
+    if (prefillUsername) {
+      form.setValue('username', prefillUsername, { shouldValidate: true })
+    }
+  }, [prefillUsername, form])
 
   return (
-      <Form<LoginRequest>
-        form={form}
-        layout="vertical"
-        onFinish={onSubmit}
-        style={{ marginTop: 8 }}
-      >
-      <Form.Item
-        name="username"
-        label="用户名"
-        rules={[
-          { required: true, message: '请输入用户名' },
-          { min: 3, max: 32, message: '长度 3-32 位' },
-          { pattern: USERNAME_PATTERN, message: '仅支持字母、数字、下划线、连字符' },
-        ]}
-      >
-          <Input placeholder="请输入用户名" autoFocus autoComplete="username" />
-      </Form.Item>
-      <Form.Item
-        name="password"
-        label="密码"
-        rules={[
-          { required: true, message: '请输入密码' },
-          { min: 6, max: 64, message: '长度 6-64 位' },
-        ]}
-      >
-          <Input.Password placeholder="请输入密码" autoComplete="current-password" />
-      </Form.Item>
-      <Form.Item name="remember_me" valuePropName="checked" style={{ marginBottom: 12 }}>
-          <Checkbox>30天内免登录</Checkbox>
-      </Form.Item>
-      <AppButton size="middle" variant="primary" htmlType="submit" block loading={loading}>
-        登录
-      </AppButton>
-    </Form>
-  );
+    <FormProvider {...form}>
+      <Form onSubmit={form.handleSubmit(onSubmit)}>
+        <FormField
+          name="username"
+          label="用户名"
+          required
+          render={({ field, id, invalid, describedBy }) => (
+            <Input
+              id={id}
+              {...field}
+              autoFocus
+              autoComplete="username"
+              placeholder="请输入用户名"
+              aria-invalid={invalid || undefined}
+              aria-describedby={describedBy}
+              className="h-11 rounded-2xl"
+            />
+          )}
+        />
+        <FormField
+          name="password"
+          label="密码"
+          required
+          render={({ field, id, invalid, describedBy }) => (
+            <Input
+              id={id}
+              {...field}
+              type="password"
+              autoComplete="current-password"
+              placeholder="请输入密码"
+              aria-invalid={invalid || undefined}
+              aria-describedby={describedBy}
+              className="h-11 rounded-2xl"
+            />
+          )}
+        />
+        <Controller
+          control={form.control}
+          name="remember_me"
+          render={({ field }) => (
+            <Field orientation="horizontal">
+              <Checkbox
+                id={rememberId}
+                name={field.name}
+                checked={field.value}
+                onCheckedChange={(checked) => field.onChange(checked === true)}
+                onBlur={field.onBlur}
+              />
+              <FieldLabel htmlFor={rememberId} className="font-normal">
+                30天内免登录
+              </FieldLabel>
+            </Field>
+          )}
+        />
+        <SubmitButton type="submit" className="h-11 w-full" pending={loading} pendingText="登录中…">
+          登录
+        </SubmitButton>
+      </Form>
+    </FormProvider>
+  )
 }
 
 // ---------- 注册表单 ----------
 
 interface RegisterFormProps {
-  onSubmit: (values: RegisterRequest) => void;
-  loading: boolean;
+  onSubmit: (values: RegisterValues) => void
+  loading: boolean
 }
 
 function RegisterForm({ onSubmit, loading }: RegisterFormProps) {
+  const form = useForm<RegisterValues>({
+    resolver: zodResolver(registerSchema),
+    defaultValues: { username: '', nickname: '', password: '' },
+  })
+
   return (
-    <Form<RegisterRequest>
-      layout="vertical"
-      onFinish={onSubmit}
-      autoComplete="off"
-      style={{ marginTop: 8 }}
-    >
-      <Form.Item
-        name="username"
-        label="用户名"
-        rules={[
-          { required: true, message: '请输入用户名' },
-          { min: 3, max: 32, message: '长度 3-32 位' },
-          { pattern: USERNAME_PATTERN, message: '仅支持字母、数字、下划线、连字符' },
-        ]}
-      >
-        <Input placeholder="字母/数字/下划线，3-32 位" />
-      </Form.Item>
-      <Form.Item
-        name="nickname"
-        label="昵称"
-        rules={[
-          { required: true, message: '请输入昵称' },
-          { min: 1, max: 32, message: '长度 1-32 位' },
-        ]}
-      >
-        <Input placeholder="显示给他人的名字" />
-      </Form.Item>
-      <Form.Item
-        name="password"
-        label="密码"
-        rules={[
-          { required: true, message: '请输入密码' },
-          { min: 6, max: 64, message: '长度 6-64 位' },
-        ]}
-      >
-        <Input.Password placeholder="至少 6 位" />
-      </Form.Item>
-      <AppButton size="middle" variant="primary" htmlType="submit" block loading={loading} style={{ marginTop: 8 }}>
-        注册
-      </AppButton>
-    </Form>
-  );
+    <FormProvider {...form}>
+      <Form onSubmit={form.handleSubmit(onSubmit)}>
+        <FormField
+          name="username"
+          label="用户名"
+          required
+          render={({ field, id, invalid, describedBy }) => (
+            <Input
+              id={id}
+              {...field}
+              autoComplete="username"
+              placeholder="字母/数字/下划线，3-32 位"
+              aria-invalid={invalid || undefined}
+              aria-describedby={describedBy}
+              className="h-11 rounded-2xl"
+            />
+          )}
+        />
+        <FormField
+          name="nickname"
+          label="昵称"
+          required
+          render={({ field, id, invalid, describedBy }) => (
+            <Input
+              id={id}
+              {...field}
+              autoComplete="nickname"
+              placeholder="显示给他人的名字"
+              aria-invalid={invalid || undefined}
+              aria-describedby={describedBy}
+              className="h-11 rounded-2xl"
+            />
+          )}
+        />
+        <FormField
+          name="password"
+          label="密码"
+          required
+          render={({ field, id, invalid, describedBy }) => (
+            <Input
+              id={id}
+              {...field}
+              type="password"
+              autoComplete="new-password"
+              placeholder="至少 6 位"
+              aria-invalid={invalid || undefined}
+              aria-describedby={describedBy}
+              className="h-11 rounded-2xl"
+            />
+          )}
+        />
+        <SubmitButton type="submit" className="h-11 w-full" pending={loading} pendingText="注册中…">
+          注册
+        </SubmitButton>
+      </Form>
+    </FormProvider>
+  )
 }

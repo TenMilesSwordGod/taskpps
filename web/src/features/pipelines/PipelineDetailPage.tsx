@@ -1,20 +1,41 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
-import { Space, Tooltip, message, Spin, Alert, Modal, Dropdown, Tag } from 'antd';
-import AppButton from '@/components/AppButton';
+import { useParams } from 'react-router-dom';
 import {
-  ExportOutlined,
-  FileImageOutlined,
-  CopyOutlined,
-  PlayCircleOutlined,
-  CodeOutlined,
-  CloseOutlined,
-  EditOutlined,
-  EyeOutlined,
-  SaveOutlined,
-  DownOutlined,
-} from '@ant-design/icons';
-import { usePipelineById, usePipelineByFile, useSavePipelineById, useSavePipelineByFile } from '@/api/pipelines';
+  ChevronDown,
+  Code,
+  Copy,
+  Download,
+  Eye,
+  FileImage,
+  Pencil,
+  Play,
+  Save,
+  TriangleAlert,
+  X,
+} from 'lucide-react';
+import { toast } from 'sonner';
+import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { ConfirmDialog } from '@/components/app/confirm-dialog';
+import { EmptyState } from '@/components/app/empty-state';
+import { PageLoader } from '@/components/app/page-loader';
+import { SubmitButton } from '@/components/app/submit-button';
+import {
+  usePipelineById,
+  usePipelineByFile,
+  useSavePipelineById,
+  useSavePipelineByFile,
+  usePipelines,
+} from '@/api/pipelines';
 import YamlEditor from './YamlEditor';
 import type { YamlEditorRef, VariableHoverData } from './YamlEditor';
 import { HelpPanel } from './HelpPanel';
@@ -35,20 +56,53 @@ import { nodesToYaml } from './workflow/nodesToYaml';
 import { yamlToNodes } from './workflow/yamlToNodes';
 import type { EditorNodeData, EditorEdgeData } from './workflow/yamlToNodes';
 import type { Node, Edge } from '@xyflow/react';
+import { cn } from '@/lib/utils';
 
 // v2 (2026-07): issue #195 补充 — 非法 pipeline 无 definition_id
 // 通过 _file_/* 路由参数获取文件路径，从文件系统加载原始 YAML
 // 画布区域显示错误 banner，编辑器展示原始 YAML 供用户修改
+
+/**
+ * 待确认的高风险动作（2026-12 迁移）
+ *
+ * 为什么改成受控确认状态而不是 AntD Modal.confirm：
+ * - Modal.confirm 是命令式全局单例，React 19 下静态调用不再渲染（旧测试已暴露），
+ *   且销毁时机不受页面卸载控制；改用 foundation 的 ConfirmDialog（AlertDialog）
+ *   后由页面状态统一管理，关闭/取消/确认都走同一套可访问交互。
+ */
+type PendingConfirm = 'exit-edit' | 'discard-yaml' | 'trigger-with-dirty';
+
+const CONFIRM_COPY: Record<
+  PendingConfirm,
+  { title: string; description: string; confirmLabel: string; cancelLabel: string }
+> = {
+  'exit-edit': {
+    title: '未保存的修改',
+    description: '退出编辑模式将丢失所有未保存的修改，确定继续？',
+    confirmLabel: '确定退出',
+    cancelLabel: '继续编辑',
+  },
+  'discard-yaml': {
+    title: '放弃未保存的 YAML 修改？',
+    description: '关闭编辑器将丢失未保存的内容。',
+    confirmLabel: '放弃并关闭',
+    cancelLabel: '继续编辑',
+  },
+  'trigger-with-dirty': {
+    title: '画布存在未保存的修改',
+    description: '本次运行将使用服务器上最近保存的版本，画布中的修改不会被包含。',
+    confirmLabel: '仍要运行',
+    cancelLabel: '返回保存',
+  },
+};
 
 /** 流水线详情页 */
 export default function PipelineDetailPage() {
   const { projectId, definitionId } = useParams<{ projectId: string; definitionId: string }>();
   // React Router v6 splat param：_file_/* 路由的剩余路径
   const splat = useParams<{ '*': string }>()['*'];
-  const navigate = useNavigate();
 
   // 判断是否为文件路径模式：当 URL 匹配 /pipelines/:projectId/_file_/* 时
-  const filePath = splat ? decodeURIComponent(splat) : (definitionId && definitionId !== '_file_' ? undefined : undefined);
   // 额外检测：如果 definitionId 看起来是文件路径（含 .yaml/.yml）且 route 无 splat 时，也用文件模式
   const isFileMode = !!(splat || (definitionId && !definitionId.match(/^[0-9a-fA-F]{8,}$/) && (definitionId.endsWith('.yaml') || definitionId.endsWith('.yml'))));
   const actualFilePath = splat ? decodeURIComponent(splat) : (isFileMode && definitionId ? definitionId : undefined);
@@ -62,9 +116,17 @@ export default function PipelineDetailPage() {
     isFileMode ? projectId : undefined,
     isFileMode ? actualFilePath : undefined,
   );
+  // v12 (2026-12): 第二轮视觉重设计 —— 标题区的元信息（项目名、文件路径、最近运行）
+  // 从列表接口同一行读取：列表响应已含 project_name/file/last_run，且列表页通常已在
+  // React Query 缓存中；匹配不到（直接打开文件路由等）时只回退已真实存在的字段，不编造数据。
+  const { data: pipelineList } = usePipelines();
 
   const graphWrapperRef = useRef<HTMLDivElement>(null);
   const [triggerOpen, setTriggerOpen] = useState(false);
+  // v8 (2026-12): 受控确认弹窗（替代 AntD Modal.confirm）
+  const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
+  // v8 (2026-12): 画布 YAML 错误横幅可手动关闭（对应旧 Alert closable）
+  const [yamlErrorDismissed, setYamlErrorDismissed] = useState(false);
   const helpPanelMinimized = useAppStore((s) => s.helpPanelMinimized);
   const toggleHelpPanel = useAppStore((s) => s.toggleHelpPanel);
 
@@ -146,25 +208,25 @@ export default function PipelineDetailPage() {
     const content = contentOverride ?? yamlText;
     if (!content.trim()) {
       // 旧实现直接 return，点击保存毫无反馈；空内容无法构成流水线，明确报错
-      message.error('YAML 内容为空，无法保存');
+      toast.error('YAML 内容为空，无法保存');
       return;
     }
     // v7 (2026-08): 请求进行中忽略重复触发（Ctrl+S 不受按钮 loading 限制）
     if (saving) return;
     // v5 (2026-09, issue #216): 保存成功后清除未保存标记
     const onSuccess = () => {
-      message.success('已保存');
+      toast.success('已保存');
       setYamlDirty(false);
     };
     if (isFileMode && actualFilePath) {
       saveByFileMutation.mutate({ file: actualFilePath, content }, {
         onSuccess,
-        onError: (err: Error) => message.error(`保存失败: ${err.message}`),
+        onError: (err: Error) => toast.error(`保存失败: ${err.message}`),
       });
     } else if (definitionId) {
       saveByIdMutation.mutate(content, {
         onSuccess,
-        onError: (err: Error) => message.error(`保存失败: ${err.message}`),
+        onError: (err: Error) => toast.error(`保存失败: ${err.message}`),
       });
     }
   }, [yamlText, saving, isFileMode, actualFilePath, definitionId, saveByFileMutation, saveByIdMutation]);
@@ -175,12 +237,12 @@ export default function PipelineDetailPage() {
     if (saving) return;
     const { pipeline: editedPipeline, errors } = nodesToYaml(editNodes, editEdges);
     if (!editedPipeline) {
-      message.error(`保存失败: ${errors.join(', ')}`);
+      toast.error(`保存失败: ${errors.join(', ')}`);
       return;
     }
     const yaml = pipelineToYaml(editedPipeline);
     const onSuccess = () => {
-      message.success('已保存');
+      toast.success('已保存');
       // v4 (2026-07): 保存成功后清除 dirty（保存按钮回到 disabled，离开守卫同步重置）
       workflowEditorRef.current?.markClean();
       setEditorDirty(false);
@@ -188,12 +250,12 @@ export default function PipelineDetailPage() {
     if (isFileMode && actualFilePath) {
       saveByFileMutation.mutate({ file: actualFilePath, content: yaml }, {
         onSuccess,
-        onError: (err: Error) => message.error(`保存失败: ${err.message}`),
+        onError: (err: Error) => toast.error(`保存失败: ${err.message}`),
       });
     } else if (definitionId) {
       saveByIdMutation.mutate(yaml, {
         onSuccess,
-        onError: (err: Error) => message.error(`保存失败: ${err.message}`),
+        onError: (err: Error) => toast.error(`保存失败: ${err.message}`),
       });
     }
   }, [editNodes, editEdges, saving, isFileMode, actualFilePath, definitionId, saveByFileMutation, saveByIdMutation]);
@@ -317,6 +379,11 @@ export default function PipelineDetailPage() {
     return () => window.removeEventListener('beforeunload', handler);
   }, [yamlEditorOpen, yamlDirty]);
 
+  // v8 (2026-12): YAML 错误内容变化时恢复错误横幅（旧 Alert 关闭态随 key/内容失效）
+  useEffect(() => {
+    setYamlErrorDismissed(false);
+  }, [yamlError]);
+
   // 打开/关闭 YAML 编辑器
   // v6 (2026-08): critique P1 — 草稿保护重写切换逻辑：
   //   打开时：有未保存草稿则恢复草稿（不重新生成），仅无文本或已同步时才从 pipeline 生成；
@@ -324,34 +391,8 @@ export default function PipelineDetailPage() {
   const handleToggleEditor = useCallback(() => {
     if (yamlEditorOpen) {
       if (yamlDirty) {
-        Modal.confirm({
-          title: '放弃未保存的 YAML 修改？',
-          content: '关闭编辑器将丢失未保存的内容。',
-          okText: '放弃并关闭',
-          okButtonProps: { danger: true },
-          cancelText: '继续编辑',
-          onOk: () => {
-            // v6 (2026-08): e2e 实测发现仅关面板不清草稿，「放弃」名不副实。
-            // 放弃 = 回到最后一次已保存状态：重新生成 YAML、清除草稿标记
-            if (pipeline) {
-              const yaml = pipelineEditorText(pipeline);
-              setYamlText(yaml);
-              yamlSourceRef.current = yamlSourceKey;
-              setEditedPipeline(null);
-              setYamlError(null);
-            } else if (isFileMode && fileData) {
-              // v7 (2026-08): 文件模式 pipeline 为 undefined，旧实现跳过还原，
-              // 「放弃并关闭」后草稿仍残留；这里显式回到磁盘原文
-              setYamlText(fileData.raw_content);
-              const result = parseYamlToPipeline(fileData.raw_content);
-              setYamlError(result.success ? null : result.error!);
-              setEditedPipeline(null);
-              yamlSourceRef.current = yamlSourceKey;
-            }
-            setYamlDirty(false);
-            setYamlEditorOpen(false);
-          },
-        });
+        // v8 (2026-12): Modal.confirm → 受控 ConfirmDialog；真正的还原逻辑在 handleConfirmAction 中执行
+        setPendingConfirm('discard-yaml');
         return;
       }
       setYamlEditorOpen(false);
@@ -370,7 +411,41 @@ export default function PipelineDetailPage() {
       setYamlDirty(false);
     }
     setYamlEditorOpen(true);
-  }, [yamlEditorOpen, pipeline, yamlDirty, yamlText, yamlSourceKey, isFileMode, fileData, pipelineEditorText]);
+  }, [yamlEditorOpen, pipeline, yamlDirty, yamlText, yamlSourceKey, pipelineEditorText]);
+
+  /**
+   * v8 (2026-12): 确认对话框的确认回调（替代三个 Modal.confirm 的 onOk）
+   *
+   * 为什么集中处理：三种确认共用同一个 ConfirmDialog；
+   * 与旧 Modal.confirm 的行为保持一致——确认后才执行真正动作，取消仅关闭弹窗并保留草稿。
+   */
+  const handleConfirmAction = useCallback(() => {
+    if (pendingConfirm === 'exit-edit') {
+      setEditMode(false);
+    } else if (pendingConfirm === 'trigger-with-dirty') {
+      setTriggerOpen(true);
+    } else if (pendingConfirm === 'discard-yaml') {
+      // v6 (2026-08): e2e 实测发现仅关面板不清草稿，「放弃」名不副实。
+      // 放弃 = 回到最后一次已保存状态：重新生成 YAML、清除草稿标记
+      if (pipeline) {
+        const yaml = pipelineEditorText(pipeline);
+        setYamlText(yaml);
+        yamlSourceRef.current = yamlSourceKey;
+        setEditedPipeline(null);
+        setYamlError(null);
+      } else if (isFileMode && fileData) {
+        // v7 (2026-08): 文件模式 pipeline 为 undefined，旧实现跳过还原，
+        // 「放弃并关闭」后草稿仍残留；这里显式回到磁盘原文
+        setYamlText(fileData.raw_content);
+        const result = parseYamlToPipeline(fileData.raw_content);
+        setYamlError(result.success ? null : result.error!);
+        setEditedPipeline(null);
+        yamlSourceRef.current = yamlSourceKey;
+      }
+      setYamlDirty(false);
+      setYamlEditorOpen(false);
+    }
+  }, [pendingConfirm, pipeline, pipelineEditorText, yamlSourceKey, isFileMode, fileData]);
 
   // YAML 内容变化时解析并更新流程图
   const handleYamlChange = useCallback((text: string) => {
@@ -411,6 +486,32 @@ export default function PipelineDetailPage() {
     if (yamlEditorOpen && editedPipeline) return editedPipeline;
     return pipeline;
   }, [yamlEditorOpen, editedPipeline, pipeline]);
+
+  // v12 (2026-12): 列表行匹配 + 详情元信息聚合。
+  // 为什么放在 displayPipeline 之后：YAML 编辑时的未保存内容也应实时反映任务/子流水线计数。
+  const metaRow = useMemo(() => {
+    const items = pipelineList?.items ?? [];
+    if (isFileMode) {
+      return items.find((it) => it.project_id === projectId && it.file === actualFilePath);
+    }
+    return items.find((it) => it.id === definitionId);
+  }, [pipelineList, isFileMode, projectId, actualFilePath, definitionId]);
+
+  const meta = useMemo(() => {
+    const subPipelines = displayPipeline?.pipelines ?? [];
+    const hasStructure = !!displayPipeline;
+    return {
+      projectName: metaRow?.project_name || projectId || '—',
+      filePath: isFileMode ? actualFilePath : metaRow?.file,
+      subCount: hasStructure ? subPipelines.length : undefined,
+      taskCount: hasStructure
+        ? (displayPipeline?.tasks?.length ?? 0) +
+          subPipelines.reduce((sum, sub) => sum + (sub.tasks?.length ?? 0), 0)
+        : undefined,
+      // v4 (2026-12): 校验态来自真实解析结果/列表摘要，不再用装饰性对勾方块
+      validationFailed: isFileMode || !!yamlError || metaRow?.valid === false,
+    };
+  }, [displayPipeline, metaRow, isFileMode, yamlError, actualFilePath, projectId]);
 
   // YAML 光标所在行 → 画布节点高亮（taskName → 编辑器节点 ID 映射）
   // v3 (2026-07): 查看模式统一为 WorkflowEditor 后节点 ID 使用 __task__<sub>.<task>，
@@ -470,32 +571,35 @@ export default function PipelineDetailPage() {
   const isLoading = isFileMode ? fileLoading : pipelineLoading;
 
   if (isLoading) {
-    return (
-      <div className="flex items-center justify-center h-full">
-        <Spin size="large" />
-      </div>
-    );
+    return <PageLoader label="加载流水线…" className="h-full" />;
   }
 
   // 正常模式：pipeline 未找到
   if (!isFileMode && !pipeline) {
     return (
-      <div className="flex items-center justify-center h-full text-gray-400">
-        流水线未找到
-      </div>
+      <EmptyState
+        className="h-full border-0 bg-transparent"
+        title="流水线未找到"
+        description="请确认链接是否正确，或返回流水线列表重新选择。"
+      />
     );
   }
 
   // 文件模式：文件未找到
   if (isFileMode && !fileData) {
     return (
-      <div className="flex items-center justify-center h-full text-gray-400">
-        文件未找到: {actualFilePath}
-      </div>
+      <EmptyState
+        className="h-full border-0 bg-transparent"
+        title="文件未找到"
+        description={actualFilePath ? `文件未找到: ${actualFilePath}` : '文件未找到'}
+      />
     );
   }
 
   const pageTitle = isFileMode ? (fileData?.name || actualFilePath) : pipeline!.name;
+  // v4 (2026-12): 标题优先跟随编辑器里的实时解析结果（改名/YAML 草稿时同步），
+  // 其余情况退回路由数据源名称；导出文件名仍用 pageTitle 保持稳定。
+  const displayTitle = displayPipeline?.name || pageTitle;
 
   /** 导出 PNG */
   const handleExportPng = async () => {
@@ -503,9 +607,9 @@ export default function PipelineDetailPage() {
     if (!el) return;
     try {
       await exportAsPng(el, `${pageTitle}.png`);
-      message.success('PNG 已导出');
+      toast.success('PNG 已导出');
     } catch {
-      message.error('导出失败');
+      toast.error('导出失败');
     }
   };
 
@@ -515,9 +619,9 @@ export default function PipelineDetailPage() {
     if (!el) return;
     try {
       await exportAsSvg(el, `${pageTitle}.svg`);
-      message.success('SVG 已导出');
+      toast.success('SVG 已导出');
     } catch {
-      message.error('导出失败');
+      toast.error('导出失败');
     }
   };
 
@@ -527,147 +631,282 @@ export default function PipelineDetailPage() {
     if (!el) return;
     try {
       await copyToClipboard(el);
-      message.success('已复制到剪贴板');
+      toast.success('已复制到剪贴板');
     } catch {
-      message.error('复制失败，请尝试导出下载');
+      toast.error('复制失败，请尝试导出下载');
     }
   };
 
+  // v8 (2026-12，回到 shadcn 官方页面语言)：
+  // 页头 = 面包屑 + h1（text-2xl/600 tracking-tight，跟随 YAML 草稿实时更新）+ 一行真实元信息
+  // （项目、mono 文件路径、任务/子流水线计数、校验 Badge、未保存 Badge）；动作组全部官方 Button：
+  // 编辑/查看模式 outline、保存 default（仅编辑 dirty 时可点）、YAML 编辑器/关闭编辑器 outline、
+  // 导出 DropdownMenu ghost、触发运行 default 主操作；主区每个面板都是官方 Card 表面。
+  // v11 (2026-12，第四轮参考产品重设计)：
+  // - 页面统一 p-6 padding 与 56px 顶栏/240px 侧栏的 v9 壳层对齐，主区 gap-4；
+  // - 页头沿用 PageHeader 的 26px/600 tracking -0.025em 标题 + 12px 元信息行（项目/路径/
+  //   任务/子流水线/校验），让详情页与列表页共享同一目录层级；画布高度约 700px。
+  // v12 (2026-12-18，第五轮 Apple × Vercel/Linear 去 AI 感):
+  // - 页头大标题 30px/600、紧凑 tracking；元信息行去掉 icon/分隔符/彩色胶囊，改为点 + 文本 + 中点；
+  // - 校验状态用绿/红小点 + 文本（不再用淡色底胶囊）；未保存用红色小点 + 文本；
+  // - 主区 p-8 / gap-6 与列表页一致；所有动作仍是胶囊按钮（编辑/YAML outline，触发运行黑/白主操作）。
+  const dirtyBadge = !editMode && yamlEditorOpen && yamlDirty;
   return (
-    <div className="flex flex-col h-full">
-      {/* v11 (2026-08): 单行顶栏 —— 面包屑居左、操作居右。
-          旧版面包屑+工具栏两行通栏占 ~90px 且五个等权重按钮成"按钮汤"；
-          合并后垂直空间还给画布，导出三动作收敛为下拉（n8n 顶栏语汇） */}
-      <div
-        className="flex items-center justify-between gap-3 px-4 py-2 border-b bg-white shrink-0"
-        style={{ borderColor: '#E8EBF0' }}
-      >
-        <div className="flex items-center min-w-0 overflow-hidden">
+    <div className="flex h-full min-h-0 flex-col gap-6 overflow-hidden bg-background p-8 [&_svg.lucide]:stroke-[1.75]">
+      <header className="flex shrink-0 flex-col gap-2">
+        {/* v12 (2026-12-18): 页头分三层——面包屑 / 标题+动作 / 元信息整行。
+            为什么把元信息移出左栏：1280×800 下动作组与标题同排后左栏只剩 ~520px，元信息会折成两行、
+            把画布压到 fitView 最小缩放下仍裁切；整行后 1280 也能单行读完项目/路径/任务/校验信息。 */}
+        <div className="flex min-w-0 items-center overflow-hidden text-[12.5px] text-muted-foreground [&_nav]:text-[12.5px] [&_nav_button]:no-underline!">
           <PipelineBreadcrumb
             projectId={projectId!}
+            projectName={metaRow?.project_name ?? undefined}
             definitionId={definitionId}
             pipelineName={pipeline?.name}
             isFileMode={isFileMode}
             filePath={actualFilePath}
           />
         </div>
-
-        <Space className="flex items-center">
-          {/* v1 (2026-07): issue #206 — 编辑/查看模式切换 */}
-          {!isFileMode && (
-              <Tooltip title={editMode ? '退出编辑模式' : '进入编辑模式'} placement="bottom">
-                <AppButton
-                  size="middle"
-                  icon={editMode ? <EyeOutlined /> : <EditOutlined />}
-                  onClick={() => {
-                    // v2 (2026-07): 切换到查看模式前检查未保存修改
-                    if (editMode && workflowEditorRef.current?.isDirty) {
-                      Modal.confirm({
-                        title: '未保存的修改',
-                        content: '退出编辑模式将丢失所有未保存的修改，确定继续？',
-                        okText: '确定退出',
-                        cancelText: '继续编辑',
-                        okButtonProps: { danger: true },
-                        onOk: () => setEditMode(false),
-                      });
-                    } else {
-                      setEditMode((prev) => !prev);
-                    }
-                  }}
-                  type={editMode ? 'primary' : 'default'}
-                >
-                  {editMode ? '查看模式' : '编辑模式'}
-                </AppButton>
-              </Tooltip>
-          )}
-          {editMode && (
-            <Tooltip title="保存 (Ctrl+S)" placement="bottom">
-              <AppButton
-                size="middle"
-                icon={<SaveOutlined />}
-                onClick={handleSaveFromEditor}
-                loading={saving}
-                disabled={!editorDirty}
-                variant="primary"
-              >
-                保存
-              </AppButton>
-            </Tooltip>
-          )}
-          {!editMode && (
-            <>
-              <Tooltip title={yamlEditorOpen ? '关闭 YAML 编辑器' : '打开 YAML 编辑器'} placement="bottom">
-                <AppButton
-                  size="middle"
-                  icon={yamlEditorOpen ? <CloseOutlined /> : <CodeOutlined />}
-                  onClick={handleToggleEditor}
-                  type={yamlEditorOpen ? 'primary' : 'default'}
-                >
-                  {yamlEditorOpen ? '关闭编辑器' : 'YAML 编辑器'}
-                </AppButton>
-                {/* v5 (2026-09, issue #216): 查看模式 YAML 修改后的未保存提示 */}
-                {yamlEditorOpen && yamlDirty && <Tag color="warning">未保存</Tag>}
-              </Tooltip>
-              {!isFileMode && (
-                // v11: 导出三动作（PNG/SVG/复制）收敛为下拉 —— 降低顶栏按钮密度，
-                // 低频动作不与高频动作（编辑模式/YAML）抢占同等视觉权重
-                <Dropdown
-                  placement="bottomRight"
-                  menu={{
-                    items: [
-                      { key: 'png', icon: <FileImageOutlined />, label: '导出 PNG', onClick: handleExportPng },
-                      { key: 'svg', icon: <ExportOutlined />, label: '导出 SVG', onClick: handleExportSvg },
-                      { key: 'copy', icon: <CopyOutlined />, label: '复制图片', onClick: handleCopy },
-                    ],
-                  }}
-                >
-                  <AppButton size="middle" icon={<ExportOutlined />}>
-                    导出 <DownOutlined style={{ fontSize: 10 }} />
-                  </AppButton>
-                </Dropdown>
-              )}
-            </>
-          )}
-          {isFileMode && (
-            <Alert
-              type="warning"
-              showIcon
-              message="YAML 校验失败 — 画布无法渲染，请直接在编辑器中修改"
-              style={{ padding: '4px 12px', fontSize: 13 }}
-            />
-          )}
-          {!isFileMode && (
-            <AppButton
-              size="middle"
-              variant="primary"
-              icon={<PlayCircleOutlined />}
-              // v6 (2026-08): critique P2 — 高风险时机守卫：编辑模式有未保存修改时，
-              // 运行的将是服务器上已保存的旧版本，须让用户显式确认而非静默执行
-              onClick={() => {
-                if (editMode && workflowEditorRef.current?.isDirty) {
-                  Modal.confirm({
-                    title: '画布存在未保存的修改',
-                    content: '本次运行将使用服务器上最近保存的版本，画布中的修改不会被包含。',
-                    okText: '仍要运行',
-                    cancelText: '返回保存',
-                    onOk: () => setTriggerOpen(true),
-                  });
-                  return;
-                }
-                setTriggerOpen(true);
-              }}
+        <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+          <div className="flex min-w-0 items-center gap-2">
+            <h1
+              className="min-w-0 truncate text-[30px] leading-[1.1] font-semibold tracking-[-0.03em] text-foreground"
+              title={displayTitle}
             >
-              触发运行
-            </AppButton>
+              {displayTitle}
+            </h1>
+          {/* v12 (2026-12-18): 未保存用红色小点 + 文本，不再用 warning 胶囊 */}
+          {dirtyBadge && (
+            <span className="inline-flex shrink-0 items-center gap-1.5 text-[12px] font-medium text-destructive">
+              <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-destructive" />
+              未保存
+            </span>
           )}
-        </Space>
-      </div>
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-2.5">
 
-      {/* 主内容区：YAML 编辑器（可选） + DAG 画布/编辑器 + NodePalette */}
-      <div className="flex flex-1 min-h-0 overflow-hidden">
-        {/* YAML 编辑器面板 — 仅查看模式。v5 (2026-08): 容器从深色 #1e1e1e 改白底，与画布 n8n 浅色风格统一 */}
-        {!editMode && yamlEditorOpen && (
-          <div className="flex-shrink-0 border-r border-gray-200 bg-white" style={{ width: isFileMode ? '100%' : '40%', minWidth: 300 }}>
+              {/* v1 (2026-07): issue #206 — 编辑/查看模式切换（outline 次级动作） */}
+              {!isFileMode && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => {
+                        // v2 (2026-07): 切换到查看模式前检查未保存修改
+                        if (editMode && workflowEditorRef.current?.isDirty) {
+                          // v8 (2026-12): Modal.confirm → 受控 ConfirmDialog
+                          setPendingConfirm('exit-edit');
+                        } else {
+                          setEditMode((prev) => !prev);
+                        }
+                      }}
+                    >
+                      {editMode ? (
+                        <Eye data-icon="inline-start" aria-hidden="true" />
+                      ) : (
+                        <Pencil data-icon="inline-start" aria-hidden="true" />
+                      )}
+                      {editMode ? '查看模式' : '编辑模式'}
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent side="bottom">
+                    {editMode ? '退出编辑模式' : '进入编辑模式'}
+                  </TooltipContent>
+                </Tooltip>
+              )}
+              {editMode && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    {/* v8 (2026-12): 保存是编辑模式的唯一实心主按钮，只有 dirty 时才可点 */}
+                    <SubmitButton
+                      type="button"
+                      pending={saving}
+                      disabled={!editorDirty}
+                      onClick={handleSaveFromEditor}
+                    >
+                      {!saving && <Save data-icon="inline-start" aria-hidden="true" />}
+                      保存
+                    </SubmitButton>
+                  </TooltipTrigger>
+                  <TooltipContent side="bottom">保存 (Ctrl+S)</TooltipContent>
+                </Tooltip>
+              )}
+              {!editMode && (
+                <>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        aria-pressed={yamlEditorOpen}
+                        onClick={handleToggleEditor}
+                      >
+                        {yamlEditorOpen ? (
+                          <X data-icon="inline-start" aria-hidden="true" />
+                        ) : (
+                          <Code data-icon="inline-start" aria-hidden="true" />
+                        )}
+                        {yamlEditorOpen ? '关闭编辑器' : 'YAML 编辑器'}
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent side="bottom">
+                      {yamlEditorOpen ? '关闭 YAML 编辑器' : '打开 YAML 编辑器'}
+                    </TooltipContent>
+                  </Tooltip>
+                  {!isFileMode && (
+                    // v11: 导出三动作（PNG/SVG/复制）收敛为下拉 —— 降低顶栏按钮密度，
+                    // 低频动作不与高频动作（编辑模式/YAML）抢占同等视觉权重
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button type="button" variant="ghost">
+                          <Download data-icon="inline-start" aria-hidden="true" />
+                          导出
+                          <ChevronDown
+                            data-icon="inline-end"
+                            aria-hidden="true"
+                            className="opacity-60"
+                          />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent className="[&_svg.lucide]:stroke-[1.75]" align="end">
+                        <DropdownMenuGroup>
+                          <DropdownMenuItem onSelect={handleExportPng}>
+                            <FileImage aria-hidden="true" />
+                            导出 PNG
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onSelect={handleExportSvg}>
+                            <Download aria-hidden="true" />
+                            导出 SVG
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onSelect={handleCopy}>
+                            <Copy aria-hidden="true" />
+                            复制图片
+                          </DropdownMenuItem>
+                        </DropdownMenuGroup>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  )}
+                </>
+              )}
+              {!isFileMode && (
+                <Button
+                  type="button"
+                  // v6 (2026-08): critique P2 — 高风险时机守卫：编辑模式有未保存修改时，
+                  // 运行的将是服务器上已保存的旧版本，须让用户显式确认而非静默执行
+                  onClick={() => {
+                    if (editMode && workflowEditorRef.current?.isDirty) {
+                      setPendingConfirm('trigger-with-dirty');
+                      return;
+                    }
+                    setTriggerOpen(true);
+                  }}
+                >
+                  <Play data-icon="inline-start" aria-hidden="true" />
+                  触发运行
+                </Button>
+              )}
+          </div>
+        </div>
+          <div
+            data-testid="pipeline-meta"
+            className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-[12.5px] text-muted-foreground"
+          >
+            <span className="inline-flex shrink-0 items-center gap-1">
+              项目
+              <span className="font-medium text-foreground/85">{meta.projectName}</span>
+            </span>
+            {meta.filePath && (
+              <>
+                <span aria-hidden="true" className="text-border">·</span>
+                <span className="inline-flex min-w-0 max-w-[320px] items-center">
+                  <span
+                    className="truncate font-mono text-[12px] text-muted-foreground"
+                    title={meta.filePath}
+                  >
+                    {meta.filePath}
+                  </span>
+                </span>
+              </>
+            )}
+            {meta.taskCount !== undefined && (
+              <>
+                <span aria-hidden="true" className="text-border">·</span>
+                <span className="shrink-0 tabular-nums">
+                  <span className="font-mono text-foreground/85">{meta.taskCount}</span> 个任务
+                </span>
+              </>
+            )}
+            {meta.subCount !== undefined && (
+              <>
+                <span aria-hidden="true" className="text-border">·</span>
+                <span className="shrink-0 tabular-nums">
+                  <span className="font-mono text-foreground/85">{meta.subCount}</span> 条子流水线
+                </span>
+              </>
+            )}
+            <span aria-hidden="true" className="text-border">·</span>
+            <span
+              className={cn(
+                'inline-flex shrink-0 items-center gap-1.5',
+                meta.validationFailed ? 'text-destructive' : 'text-success',
+              )}
+            >
+              <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-current" />
+              {meta.validationFailed ? 'YAML 校验失败' : 'YAML 校验通过'}
+            </span>
+          </div>
+      </header>
+
+      {/* v8 (2026-12): 主区用官方 Card 承载 YAML 编辑器 / 画布 / 帮助面板：
+          rounded-xl + ring-1 ring-foreground/10 + bg-card，替代旧自创 rounded-lg border 平直卡片；
+          画布 Card 自带 bg-canvas 且不加内边距，让 WorkflowEditor 的 fitView 用满可用面积
+          （1440×900 下画布高约 700px，不产生页面溢出）。 */}
+      <div className="flex min-h-0 flex-1 gap-4 overflow-hidden">
+        {isFileMode && (
+          <Card
+            role="region"
+            aria-label="YAML 编辑器面板"
+            className="min-h-0 min-w-0 flex-1 gap-0 overflow-hidden py-0"
+          >
+            <Alert className="shrink-0 rounded-none border-0 border-b border-warning/25 bg-warning/[0.06] px-5 py-2.5 text-warning">
+              <TriangleAlert aria-hidden="true" />
+              <AlertTitle>YAML 校验失败 — 画布无法渲染，请直接在编辑器中修改</AlertTitle>
+            </Alert>
+            {yamlEditorOpen ? (
+              <div className="min-h-0 flex-1 overflow-hidden">
+                <YamlEditor
+                  ref={yamlEditorRef}
+                  value={yamlText}
+                  onChange={handleYamlChange}
+                  error={yamlError}
+                  onCursorTaskChange={handleCursorTaskChange}
+                  onSave={handleSave}
+                  saving={saving}
+                  variableHover={variableHover}
+                  fileLabel={meta.filePath}
+                />
+              </div>
+            ) : (
+              <div className="flex flex-1 items-center justify-center p-6">
+                <EmptyState
+                  compact
+                  title="YAML 编辑器已关闭"
+                  description="从页头重新打开 YAML 编辑器以继续修改该文件。"
+                />
+              </div>
+            )}
+          </Card>
+        )}
+
+        {/* YAML 编辑器面板 — 仅查看模式；与画布并排的官方 Card */}
+        {!isFileMode && !editMode && yamlEditorOpen && (
+          <Card
+            role="region"
+            aria-label="YAML 编辑器面板"
+            className="min-h-0 min-w-0 shrink-0 gap-0 overflow-hidden py-0"
+            style={{ width: '40%', minWidth: 320 }}
+          >
             <YamlEditor
               ref={yamlEditorRef}
               value={yamlText}
@@ -677,35 +916,51 @@ export default function PipelineDetailPage() {
               onSave={handleSave}
               saving={saving}
               variableHover={variableHover}
+              fileLabel={meta.filePath}
             />
-          </div>
+          </Card>
         )}
 
-        {/* DAG 画布 — 文件模式下隐藏，仅查看模式
-            v3 (2026-07): 查看模式复用 WorkflowEditor（readOnly），与编辑模式同一套
-            图模型/布局/节点视觉，删除旧只读 PipelineGraph 双轨渲染。 */}
+        {/* DAG 画布 — 文件模式下隐藏，仅查看模式；复用 WorkflowEditor（readOnly） */}
         {!isFileMode && !editMode && (
-          <div ref={graphWrapperRef} className="flex-1 min-w-0 overflow-hidden flex flex-col">
+          <div
+            ref={graphWrapperRef}
+            role="region"
+            aria-label="流水线画布"
+            className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-canvas"
+          >
+            {/* v10.2 (2026-12-18，Impeccable nested-cards + Linear “Structure should be felt not seen”)：
+                画布是工作台表面而不是内容 Card；去外框圆角/描边/阴影，避免与节点卡形成 Card 套 Card。
+                画布本身用整块 bg-canvas 与页面区分，节点卡保持轻浮层。 */}
             {/* v1 (2026-07): issue #195 — 画布错误态横幅 */}
-            {yamlEditorOpen && yamlError && (
+            {yamlEditorOpen && yamlError && !yamlErrorDismissed && (
               <Alert
-                type="error"
-                showIcon
-                banner
-                message="当前 YAML 非法，画布展示的是上一次有效版本"
-                description={
-                  <span className="text-xs">
-                    {yamlError.path ? `${yamlError.path}: ` : ''}
-                    {yamlError.line != null ? `行 ${yamlError.line}` : ''}
-                    {yamlError.column != null ? `:${yamlError.column} ` : ' '}
-                    — {yamlError.message}
-                  </span>
-                }
-                style={{ margin: 0, flexShrink: 0 }}
-                closable
-              />
+                variant="destructive"
+                className="shrink-0 rounded-none border-x-0 border-t-0 px-5 py-2.5"
+              >
+                <TriangleAlert aria-hidden="true" />
+                <AlertTitle>当前 YAML 非法，画布展示的是上一次有效版本</AlertTitle>
+                <AlertDescription className="font-mono text-xs">
+                  {yamlError.path ? `${yamlError.path}: ` : ''}
+                  {yamlError.line != null ? `行 ${yamlError.line}` : ''}
+                  {yamlError.column != null ? `:${yamlError.column} ` : ' '}
+                  — {yamlError.message}
+                </AlertDescription>
+                {/* v8 (2026-12): 旧 Alert closable 的关闭能力用 AlertAction 保留 */}
+                <AlertAction>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label="关闭 YAML 错误提示"
+                    onClick={() => setYamlErrorDismissed(true)}
+                  >
+                    <X aria-hidden="true" />
+                  </Button>
+                </AlertAction>
+              </Alert>
             )}
-            <div className="flex-1 min-h-0">
+            <div className="min-h-0 flex-1 overflow-hidden">
               <WorkflowEditor
                 pipeline={displayPipeline}
                 selectedNodeId={selectedTaskId}
@@ -716,19 +971,26 @@ export default function PipelineDetailPage() {
           </div>
         )}
 
-        {/* 编辑模式 — 可编辑画布 + 右侧节点面板 */}
+        {/* 编辑模式 — 可编辑画布 + 右侧节点面板（NodePalette/PropertyPanel 由 workflow 域维护） */}
         {!isFileMode && editMode && (
           <>
-            <div className="flex-1 min-w-0 overflow-hidden">
-              <WorkflowEditor
-                ref={workflowEditorRef}
-                pipeline={displayPipeline}
-                selectedNodeId={selectedTaskId}
-                onNodeSelect={handleEditorNodeSelect}
-                onGraphChange={handleGraphChange}
-                onDirtyChange={setEditorDirty}
-                readOnly={!editMode}
-              />
+            {/* v10.2 (Impeccable nested-cards)：编辑画布同样是工作台表面（无卡片外框），节点/组框不再嵌套卡片。 */}
+            <div
+              role="region"
+              aria-label="流水线画布"
+              className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-canvas"
+            >
+              <div className="min-h-0 flex-1 overflow-hidden">
+                <WorkflowEditor
+                  ref={workflowEditorRef}
+                  pipeline={displayPipeline}
+                  selectedNodeId={selectedTaskId}
+                  onNodeSelect={handleEditorNodeSelect}
+                  onGraphChange={handleGraphChange}
+                  onDirtyChange={setEditorDirty}
+                  readOnly={!editMode}
+                />
+              </div>
             </div>
             <NodePalette />
             <PropertyPanel
@@ -744,7 +1006,7 @@ export default function PipelineDetailPage() {
           </>
         )}
 
-        {/* 帮助面板 */}
+        {/* 帮助面板：40px 竖条 tab（收起）/ 320px 官方 Card 侧栏（展开） */}
         <HelpPanel
           minimized={helpPanelMinimized}
           onToggleMinimized={toggleHelpPanel}
@@ -760,6 +1022,20 @@ export default function PipelineDetailPage() {
           pipelineData={pipeline!}
         />
       )}
+
+      {/* v8 (2026-12): 受控确认弹窗（替代 AntD Modal.confirm） */}
+      <ConfirmDialog
+        open={pendingConfirm !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingConfirm(null);
+        }}
+        title={pendingConfirm ? CONFIRM_COPY[pendingConfirm].title : ''}
+        description={pendingConfirm ? CONFIRM_COPY[pendingConfirm].description : ''}
+        confirmLabel={pendingConfirm ? CONFIRM_COPY[pendingConfirm].confirmLabel : '确认'}
+        cancelLabel={pendingConfirm ? CONFIRM_COPY[pendingConfirm].cancelLabel : '取消'}
+        destructive
+        onConfirm={handleConfirmAction}
+      />
     </div>
   );
 }

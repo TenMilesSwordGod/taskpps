@@ -1,10 +1,24 @@
 import { useState } from 'react';
-import { Modal, Spin, Tag, Alert, Empty } from 'antd';
-import AppButton from '@/components/AppButton';
 import {
-  Cpu, MemoryStick, HardDrive, Server, Activity, AlertCircle, RefreshCw,
+  Cpu, MemoryStick, HardDrive, AlertCircle, RefreshCw,
   MonitorSmartphone, ChevronDown, ChevronRight,
 } from 'lucide-react';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Separator } from '@/components/ui/separator';
+import { EmptyState } from '@/components/app/empty-state';
+import { ErrorState } from '@/components/app/error-state';
+import { PageLoader } from '@/components/app/page-loader';
+import { DetailList } from '@/components/app/detail-list';
+import { cn } from '@/lib/utils';
 import type { AgentWithConfig, DiskInfo } from '@/types';
 import { useAgentHostInfo } from '@/api/agents';
 
@@ -27,11 +41,23 @@ function getOsShortLabel(osRelease: string, system: string): string {
   return '—';
 }
 
-function getPercentColor(p: number): string {
-  if (p < 0) return '#8C8C8C';
-  if (p < 60) return '#10b981';
-  if (p < 85) return '#f59e0b';
-  return '#ef4444';
+/**
+ * 使用率语义色（2026-12 迁移：原来返回 hex，现返回 Tailwind 语义 token class）
+ *
+ * 为什么这么写：使用率属于状态语义，阈值映射保持与旧版一致（<60 正常 / <85 警告 / 其余危险），
+ * 但颜色全部交给 --success / --warning / --destructive token，暗色模式自动适配。
+ */
+function percentTextClass(p: number): string {
+  if (p < 0) return 'text-muted-foreground';
+  if (p < 60) return 'text-success';
+  if (p < 85) return 'text-warning';
+  return 'text-destructive';
+}
+
+function percentBgClass(p: number): string {
+  if (p < 60) return 'bg-success';
+  if (p < 85) return 'bg-warning';
+  return 'bg-destructive';
 }
 
 /** 分区标题：小标签 + 右侧可选附加，下方 hairline 分隔 */
@@ -39,26 +65,13 @@ function SectionHeader({
   icon, label, extra,
 }: { icon: React.ReactNode; label: string; extra?: React.ReactNode }) {
   return (
-    <div
-      style={{
-        display: 'flex', alignItems: 'center', gap: 8,
-        marginTop: 16, marginBottom: 8, paddingBottom: 6,
-        borderBottom: '1px solid #E0E0E0',
-      }}
-    >
-      <span style={{ display: 'inline-flex', color: '#8C8C8C' }}>{icon}</span>
-      <span style={{ fontSize: 12, fontWeight: 600, color: '#262626', letterSpacing: 0.3 }}>{label}</span>
-      <span style={{ marginLeft: 'auto' }}>{extra}</span>
-    </div>
-  );
-}
-
-/** 系统信息行：label + value 紧凑双列 */
-function InfoRow({ label, value }: { label: string; value: React.ReactNode }) {
-  return (
-    <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, padding: '4px 0', fontSize: 12 }}>
-      <span style={{ color: '#8C8C8C', width: 72, flexShrink: 0 }}>{label}</span>
-      <span style={{ color: '#262626', fontFamily: 'JetBrains Mono, monospace', wordBreak: 'break-word', minWidth: 0 }}>{value}</span>
+    <div className="mt-4 flex flex-col gap-1.5">
+      <div className="flex items-center gap-2">
+        <span className="inline-flex text-muted-foreground">{icon}</span>
+        <span className="text-xs font-semibold tracking-wide text-foreground">{label}</span>
+        {extra && <span className="ml-auto">{extra}</span>}
+      </div>
+      <Separator />
     </div>
   );
 }
@@ -67,31 +80,31 @@ function InfoRow({ label, value }: { label: string; value: React.ReactNode }) {
 function DiskRow({ disk }: { disk: DiskInfo }) {
   const pct = disk.percent < 0 ? 0 : disk.percent;
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '5px 0' }}>
+    <div className="flex items-center gap-2.5 py-1.5">
       <span
         title={disk.mount}
-        style={{
-          fontFamily: 'JetBrains Mono, monospace', fontSize: 12, color: '#262626',
-          width: 120, flexShrink: 0, whiteSpace: 'nowrap',
-          overflow: 'hidden', textOverflow: 'ellipsis',
-        }}
+        className="w-[120px] shrink-0 truncate font-mono text-xs text-foreground"
       >
         {disk.mount}
       </span>
       {/* 使用率细条 */}
-      <div style={{ flex: 1, height: 6, background: '#F5F5F5', borderRadius: 3, overflow: 'hidden', minWidth: 60 }}>
+      <div
+        role="progressbar"
+        aria-label={`${disk.mount} 使用率`}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={pct}
+        className="h-1.5 min-w-16 flex-1 overflow-hidden rounded-full bg-muted"
+      >
         <div
-          style={{
-            width: `${pct}%`, height: '100%',
-            background: getPercentColor(pct), borderRadius: 3,
-            transition: 'width 0.2s',
-          }}
+          className={cn('h-full rounded-full transition-[width] duration-200', percentBgClass(pct))}
+          style={{ width: `${pct}%` }}
         />
       </div>
-      <span style={{ fontFamily: 'JetBrains Mono, monospace', fontSize: 11, color: '#8C8C8C', flexShrink: 0, textAlign: 'right' }}>
-        {disk.used} / {disk.size}
+      <span className="shrink-0 text-right font-mono text-[11px] text-muted-foreground">
+        {`${disk.used} / ${disk.size}`}
       </span>
-      <span style={{ fontSize: 11, width: 34, flexShrink: 0, textAlign: 'right', color: getPercentColor(pct) }}>
+      <span className={cn('w-9 shrink-0 text-right text-[11px]', percentTextClass(pct))}>
         {disk.percent >= 0 ? `${pct}%` : '—'}
       </span>
     </div>
@@ -99,7 +112,9 @@ function DiskRow({ disk }: { disk: DiskInfo }) {
 }
 
 export default function HostInfoModal({ open, agent, onClose }: Props) {
-  const { data, isLoading, isError, refetch, isRefetching } = useAgentHostInfo(open ? agent?.agent_id ?? null : null);
+  const { data, isLoading, isError, refetch, isRefetching } = useAgentHostInfo(
+    open ? agent?.agent_id ?? undefined : undefined,
+  );
   const [diskExpanded, setDiskExpanded] = useState(false);
 
   const sourceLabel = data?.source === 'ssh' ? 'SSH 探测' : data?.source === 'agent' ? 'Agent 上报' : '本地';
@@ -113,168 +128,214 @@ export default function HostInfoModal({ open, agent, onClose }: Props) {
   const hiddenCount = allDisks.length - DISK_COLLAPSE_SHOW;
 
   return (
-    <Modal
+    <Dialog
       open={open}
-      onCancel={onClose}
-      footer={null}
-      width={680}
-      title={
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <Server size={18} color="#8C8C8C" />
-          <span style={{ fontSize: 15, fontWeight: 600 }}>主机详情</span>
-          {agent && (
-            <Tag color={agent.connected ? 'green' : 'default'} style={{ marginLeft: 4 }}>
-              {agent.connected ? '在线' : '离线'}
-            </Tag>
-          )}
-          <Tag style={{ marginLeft: 0 }}>{sourceLabel}</Tag>
-        </div>
-      }
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
     >
-      {isLoading && (
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 60 }}>
-          <Spin size="large" tip="探测中…">
-            <div style={{ padding: 40 }} />
-          </Spin>
-        </div>
-      )}
+      <DialogContent className="sm:max-w-2xl">
+        <DialogHeader className="gap-2">
+          {/* v10 (2026-12-18): 去图标 + 去彩色 Badge；标题 20px/600，在线/来源以状态点+安静文字呈现 */}
+          <DialogTitle className="text-[20px] leading-[1.2] font-semibold tracking-[-0.02em] text-foreground">
+            主机详情
+          </DialogTitle>
+          <DialogDescription className="sr-only">
+            查看主机的系统、CPU、内存与磁盘探测信息。
+          </DialogDescription>
+          {agent && (
+            <div
+              className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px] leading-4 text-muted-foreground"
+              aria-label="主机状态"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'size-1.5 rounded-full',
+                    agent.connected ? 'bg-success' : 'bg-muted-foreground/40',
+                  )}
+                />
+                {agent.connected ? '在线' : '离线'}
+              </span>
+              <span aria-hidden="true" className="text-border">·</span>
+              <span>{sourceLabel}</span>
+            </div>
+          )}
+        </DialogHeader>
 
-      {isError && (
-        <Alert
-          type="warning"
-          showIcon
-          message="主机信息暂不可用"
-          description="后端探测失败，请稍后重试或联系管理员。"
-          action={<AppButton onClick={() => refetch()}>重试</AppButton>}
-        />
-      )}
+        <div className="flex max-h-[65vh] min-h-0 flex-col gap-1 overflow-y-auto pr-1">
+          {isLoading && <PageLoader label="探测中…" className="py-12" />}
 
-      {data && !isLoading && (
-        <>
-          {data.error && (
-            <Alert
-              type="warning"
-              showIcon
-              icon={<AlertCircle size={16} />}
-              message="部分信息不可用"
-              description={data.error}
-              style={{ marginBottom: 12 }}
+          {isError && (
+            <ErrorState
+              title="主机信息暂不可用"
+              description="后端探测失败，请稍后重试或联系管理员。"
+              onRetry={() => refetch()}
             />
           )}
 
-          {/* 系统信息 — 双列紧凑布局 */}
-          <SectionHeader icon={<MonitorSmartphone size={14} />} label="系统" />
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0 24px' }}>
-            <div>
-              <InfoRow label="发行版" value={getOsShortLabel(data.os_release, data.kernel.split(' ')[0] || '')} />
-              <InfoRow label="内核" value={data.kernel || '—'} />
-              <InfoRow label="运行时间" value={data.uptime || '—'} />
-            </div>
-            <div>
-              <InfoRow label="主机名" value={data.hostname || '—'} />
-              <InfoRow label="Agent ID" value={data.agent_id} />
-              {agent && (
-                <InfoRow label="连接地址" value={`${agent.host}:${agent.port}`} />
-              )}
-            </div>
-          </div>
-
-          {/* CPU */}
-          <SectionHeader
-            icon={<Cpu size={14} />}
-            label="CPU"
-            extra={data.cpu.threads > 0 ? (
-              <Tag color="blue" style={{ margin: 0 }}>
-                {data.cpu.cores > 0 ? `${data.cpu.cores} 核 / ` : ''}{data.cpu.threads} 线程
-              </Tag>
-            ) : null}
-          />
-          <div style={{ fontSize: 12, color: '#262626', fontFamily: 'JetBrains Mono, monospace', wordBreak: 'break-word', padding: '4px 0' }}>
-            {data.cpu.model || '—'}
-          </div>
-
-          {/* 内存 */}
-          <SectionHeader
-            icon={<MemoryStick size={14} />}
-            label="内存"
-            extra={data.memory.percent >= 0 ? (
-              <Tag color="purple" style={{ margin: 0 }}>{data.memory.percent}% 已用</Tag>
-            ) : null}
-          />
-          {data.memory.percent >= 0 ? (
-            <div style={{ padding: '4px 0' }}>
-              <div style={{ height: 6, background: '#F5F5F5', borderRadius: 3, overflow: 'hidden' }}>
-                <div
-                  style={{
-                    width: `${data.memory.percent}%`, height: '100%',
-                    background: getPercentColor(data.memory.percent), borderRadius: 3,
-                  }}
-                />
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: '#8C8C8C', marginTop: 4, fontFamily: 'JetBrains Mono, monospace' }}>
-                <span>已用 {data.memory.used || '—'}</span>
-                <span>可用 {data.memory.free || '—'}</span>
-                <span>总计 {data.memory.total || '—'}</span>
-              </div>
-            </div>
-          ) : (
-            <div style={{ height: 6, background: '#F5F5F5', borderRadius: 3, margin: '4px 0' }} />
-          )}
-
-          {/* 磁盘 */}
-          <SectionHeader
-            icon={<HardDrive size={14} />}
-            label="磁盘"
-            extra={<Tag style={{ margin: 0 }}>{allDisks.length} 个挂载点</Tag>}
-          />
-          {allDisks.length === 0 ? (
-            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="无磁盘信息" />
-          ) : (
+          {data && !isLoading && (
             <>
-              {visibleDisks.map((d, i) => <DiskRow key={i} disk={d} />)}
-              {hasManyDisks && !diskExpanded && (
-                <button
-                  onClick={() => setDiskExpanded(true)}
-                  style={{
-                    display: 'flex', alignItems: 'center', gap: 4,
-                    marginTop: 4, padding: '4px 0',
-                    background: 'none', border: 'none', cursor: 'pointer',
-                    color: '#1F1F1F', fontSize: 12,
-                  }}
-                >
-                  <ChevronRight size={12} />
-                  展开剩余 {hiddenCount} 个挂载点
-                </button>
+              {data.error && (
+                <Alert className="mb-3">
+                  <AlertCircle aria-hidden="true" />
+                  <AlertTitle>部分信息不可用</AlertTitle>
+                  <AlertDescription>{data.error}</AlertDescription>
+                </Alert>
               )}
-              {hasManyDisks && diskExpanded && (
-                <button
-                  onClick={() => setDiskExpanded(false)}
-                  style={{
-                    display: 'flex', alignItems: 'center', gap: 4,
-                    marginTop: 4, padding: '4px 0',
-                    background: 'none', border: 'none', cursor: 'pointer',
-                    color: '#1F1F1F', fontSize: 12,
-                  }}
-                >
-                  <ChevronDown size={12} />
-                  收起
-                </button>
+
+              {/* 系统信息 — 双列紧凑布局 */}
+              <SectionHeader icon={<MonitorSmartphone className="size-3.5" />} label="系统" />
+              <DetailList
+                columns={2}
+                items={[
+                  {
+                    label: '发行版',
+                    value: (
+                      <span className="font-mono text-xs">
+                        {getOsShortLabel(data.os_release, data.kernel.split(' ')[0] || '')}
+                      </span>
+                    ),
+                  },
+                  {
+                    label: '内核',
+                    value: <span className="font-mono text-xs">{data.kernel || '—'}</span>,
+                  },
+                  {
+                    label: '运行时间',
+                    value: <span className="font-mono text-xs">{data.uptime || '—'}</span>,
+                  },
+                  {
+                    label: '主机名',
+                    value: <span className="font-mono text-xs">{data.hostname || '—'}</span>,
+                  },
+                  {
+                    label: 'Agent ID',
+                    value: <span className="font-mono text-xs">{data.agent_id}</span>,
+                  },
+                  ...(agent
+                    ? [
+                        {
+                          label: '连接地址',
+                          value: (
+                            <span className="font-mono text-xs">{`${agent.host}:${agent.port}`}</span>
+                          ),
+                        },
+                      ]
+                    : []),
+                ]}
+              />
+
+              {/* CPU */}
+              <SectionHeader
+                icon={<Cpu className="size-3.5" />}
+                label="CPU"
+                extra={data.cpu.threads > 0 ? (
+                  <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                    {`${data.cpu.cores > 0 ? `${data.cpu.cores} 核 / ` : ''}${data.cpu.threads} 线程`}
+                  </span>
+                ) : null}
+              />
+              <div className="min-w-0 py-1 font-mono text-xs break-words text-foreground">
+                {data.cpu.model || '—'}
+              </div>
+
+              {/* 内存 */}
+              <SectionHeader
+                icon={<MemoryStick className="size-3.5" />}
+                label="内存"
+                extra={data.memory.percent >= 0 ? (
+                  <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                    {`${data.memory.percent}% 已用`}
+                  </span>
+                ) : null}
+              />
+              {data.memory.percent >= 0 ? (
+                <div className="flex flex-col gap-1 py-1">
+                  <div
+                    role="progressbar"
+                    aria-label="内存使用率"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={data.memory.percent}
+                    className="h-1.5 overflow-hidden rounded-full bg-muted"
+                  >
+                    <div
+                      className={cn('h-full rounded-full', percentBgClass(data.memory.percent))}
+                      style={{ width: `${data.memory.percent}%` }}
+                    />
+                  </div>
+                  <div className="flex justify-between font-mono text-[11px] text-muted-foreground">
+                    <span>已用 {data.memory.used || '—'}</span>
+                    <span>可用 {data.memory.free || '—'}</span>
+                    <span>总计 {data.memory.total || '—'}</span>
+                  </div>
+                </div>
+              ) : (
+                <div className="my-1 h-1.5 rounded-full bg-muted" />
+              )}
+
+              {/* 磁盘 */}
+              <SectionHeader
+                icon={<HardDrive className="size-3.5" />}
+                label="磁盘"
+                extra={
+                  <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                    {`${allDisks.length} 个挂载点`}
+                  </span>
+                }
+              />
+              {allDisks.length === 0 ? (
+                <EmptyState compact icon={HardDrive} title="无磁盘信息" />
+              ) : (
+                <>
+                  {visibleDisks.map((d, i) => <DiskRow key={i} disk={d} />)}
+                  {hasManyDisks && !diskExpanded && (
+                    <Button
+                      type="button"
+                      variant="link"
+                      size="sm"
+                      className="mt-1 w-fit px-0"
+                      onClick={() => setDiskExpanded(true)}
+                    >
+                      <ChevronRight data-icon="inline-start" />
+                      {`展开剩余 ${hiddenCount} 个挂载点`}
+                    </Button>
+                  )}
+                  {hasManyDisks && diskExpanded && (
+                    <Button
+                      type="button"
+                      variant="link"
+                      size="sm"
+                      className="mt-1 w-fit px-0"
+                      onClick={() => setDiskExpanded(false)}
+                    >
+                      <ChevronDown data-icon="inline-start" />
+                      收起
+                    </Button>
+                  )}
+                </>
               )}
             </>
           )}
+        </div>
 
-          {/* 底部操作 */}
-          <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 12, paddingTop: 8, borderTop: '1px solid #E0E0E0' }}>
-            <AppButton
-              icon={isRefetching ? <Activity size={14} className="animate-spin" /> : <RefreshCw size={14} />}
+        {data && !isLoading && (
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
               onClick={() => refetch()}
-              loading={isRefetching}
+              disabled={isRefetching}
             >
+              <RefreshCw data-icon="inline-start" className={cn(isRefetching && 'animate-spin')} />
               重新探测
-            </AppButton>
-          </div>
-        </>
-      )}
-    </Modal>
+            </Button>
+          </DialogFooter>
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }

@@ -16,6 +16,22 @@ export interface TaskStatusUpdate {
   status: TaskStatus;
 }
 
+/**
+ * v2 (2026-12): SSE 流的真实生命周期状态。
+ *
+ * 为什么不再只用 connected 布尔值：
+ * - 运行结束（done 事件）时服务端主动结束流，旧逻辑把 connected 置 false 后
+ *   界面仍显示「连接已断开，重连中…」，对已完成运行是误导（实际不会重连）；
+ * - 初始建连与断线重连也需要区分，否则首屏会短暂展示错误的断开文案；
+ * - connected 继续保留给既有调用与测试，streamState 只补充语义。
+ */
+export type SSEStreamState =
+  | 'idle'
+  | 'connecting'
+  | 'connected'
+  | 'reconnecting'
+  | 'done';
+
 /** 日志最大行数（DOM 性能保护） */
 const MAX_LOG_LINES = 50000;
 
@@ -30,6 +46,10 @@ const RECONNECT_MAX_DELAY = 10000;
 export function useSSELogs(runId: string | undefined) {
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [connected, setConnected] = useState(false);
+  // v2 (2026-12): 初始有 runId 视为即将建连，避免首帧短暂显示断开
+  const [streamState, setStreamState] = useState<SSEStreamState>(
+    runId ? 'connecting' : 'idle',
+  );
   const [taskStatusMap, setTaskStatusMap] = useState<Record<string, TaskStatus>>({});
   const eventSourceRef = useRef<EventSource | null>(null);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -40,6 +60,8 @@ export function useSSELogs(runId: string | undefined) {
   const connect = useCallback(() => {
     const currentRunId = runIdRef.current;
     if (!currentRunId) return;
+
+    setStreamState('connecting');
 
     // 清理旧连接
     if (eventSourceRef.current) {
@@ -52,6 +74,7 @@ export function useSSELogs(runId: string | undefined) {
 
     es.onopen = () => {
       setConnected(true);
+      setStreamState('connected');
       reconnectAttemptRef.current = 0;
     };
 
@@ -110,12 +133,16 @@ export function useSSELogs(runId: string | undefined) {
 
     es.addEventListener('done', () => {
       setConnected(false);
+      // done 是服务端正常结束（运行已终态），不是断线：记录为 done 供 UI 展示真实状态
+      setStreamState('done');
       es.close();
       eventSourceRef.current = null;
     });
 
     es.onerror = () => {
       setConnected(false);
+      // 只有异常断开才进入重连流程，UI 据此展示「连接已断开，重连中…」
+      setStreamState('reconnecting');
       es.close();
       eventSourceRef.current = null;
 
@@ -163,11 +190,12 @@ export function useSSELogs(runId: string | undefined) {
       eventSourceRef.current = null;
     }
     setConnected(false);
+    setStreamState(runIdRef.current ? 'connecting' : 'idle');
     setLogs([]);
     setTaskStatusMap({});
     reconnectAttemptRef.current = 0;
     connect();
   }, [connect]);
 
-  return { logs, connected, clearLogs, taskStatusMap, reconnect };
+  return { logs, connected, streamState, clearLogs, taskStatusMap, reconnect };
 }

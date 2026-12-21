@@ -1,5 +1,6 @@
 import type { Node } from '@xyflow/react';
 import type { EditorNodeData } from './yamlToNodes';
+import { WORKFLOW_NODE_SIZES } from './nodeMetrics';
 
 /**
  * 容器折叠/展开工具
@@ -13,8 +14,8 @@ import type { EditorNodeData } from './yamlToNodes';
  * 避免点击"布局"把折叠容器撑开。
  */
 
-/** 折叠态紧凑尺寸 */
-export const COLLAPSED_SIZE = { width: 140, height: 48 };
+/** 折叠态紧凑尺寸（v9 2026-12: 140→220 宽，容纳图标/名称/任务摘要/展开按钮） */
+export const COLLAPSED_SIZE = WORKFLOW_NODE_SIZES.collapsed;
 
 /** 沿 parentId 链判断 node 是否为 containerId 的后代 */
 function isDescendantOf<N extends Node>(
@@ -41,6 +42,16 @@ export function applyCollapse<N extends Node>(
   collapse: boolean,
 ): N[] {
   const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+  // v9 (2026-12): 折叠时把后代任务数写入 data.childrenCount，折叠卡片才能显示真实摘要
+  // （旧实现只读 data.childrenCount，但 yamlToNodes 从不写入，真实流水线折叠后永远没有计数）。
+  // 为什么不用节点组件里数：折叠后后代已 hidden，组件侧拿不到稳定子树；在折叠动作发生时一次性计算最可靠。
+  const descendantTaskCount = collapse
+    ? nodes.filter(
+        (n) =>
+          isDescendantOf(n, containerId, nodeMap) &&
+          (n.type === 'editorTask' || n.type === 'editorPostChild'),
+      ).length
+    : 0;
   return nodes.map((n) => {
     if (n.id === containerId) {
       const data = { ...(n.data as Record<string, unknown> | undefined) };
@@ -49,9 +60,15 @@ export function applyCollapse<N extends Node>(
         // 保存折叠前尺寸，供展开恢复
         data.__expandedStyle = n.style;
         data.collapsed = true;
+        if (descendantTaskCount > 0) data.childrenCount = descendantTaskCount;
+        else delete data.childrenCount;
+        // 旧 data 里可能来自测试的占位计数不再可信，统一清理
+        delete data.atomicCount;
       } else {
         delete data.__expandedStyle;
         data.collapsed = false;
+        delete data.childrenCount;
+        delete data.atomicCount;
       }
       return {
         ...n,

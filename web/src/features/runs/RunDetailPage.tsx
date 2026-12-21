@@ -1,23 +1,60 @@
 import { useMemo, useState, useRef, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { Breadcrumb, Space, Spin, message, Popconfirm, Splitter, Tooltip, Tag, Progress, Alert, Popover } from 'antd';
-import AppButton from '@/components/AppButton';
-import { XCircle, RefreshCw, Clock, AlertCircle, Loader2, Bug, Package, PanelLeftOpen } from 'lucide-react';
+import {
+  XCircle,
+  RefreshCw,
+  AlertCircle,
+  Loader2,
+  Bug,
+  Package,
+  PanelLeftOpen,
+  X,
+} from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
 import { useRun, useCancelRun, useRunConsole, usePipelineSnapshot, useRetryVersions, useResultPage } from '@/api/runs';
-import StatusTag from '@/components/StatusTag';
+import {
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbLink,
+  BreadcrumbList,
+  BreadcrumbPage,
+  BreadcrumbSeparator,
+} from '@/components/ui/breadcrumb';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader } from '@/components/ui/card';
+import { Progress } from '@/components/ui/progress';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import {
+  ResizableHandle,
+  ResizablePanel,
+  ResizablePanelGroup,
+} from '@/components/ui/resizable';
+import { Spinner } from '@/components/ui/spinner';
+import { StatusBadge } from '@/components/app/status-badge';
+import { ConfirmDialog } from '@/components/app/confirm-dialog';
+import { EmptyState } from '@/components/app/empty-state';
+import { ErrorState } from '@/components/app/error-state';
 import LogViewer from './LogViewer';
 import TaskTree from './TaskTree';
 import RunStagePanel from './RunStagePanel';
 import ResultViewer from './ResultViewer';
-import { STATUS_COLOR } from '@/features/pipelines/nodes/nodeTokens';
 import RetryModal from './RetryModal';
 import RetryVersionsDrawer from './RetryVersionsDrawer';
 import ArtifactsDrawer from './ArtifactsDrawer';
 import { useSSELogs } from './hooks/useSSELogs';
 import { mergePhaseAndTaskLogs, parsePhaseLogEntries } from './consoleLog';
+import { stripTerminalControl } from './logText';
 import type { RunResponse, TaskStatus, TaskYAML } from '@/types';
 import type { LogEntry } from './hooks/useSSELogs';
+import { cn } from '@/lib/utils';
 
 /** 计算任务进度 */
 function calcProgress(run: RunResponse | undefined) {
@@ -67,6 +104,20 @@ function formatDuration(ms: number): string {
   return h > 0 ? `${pad(h)}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
 }
 
+/**
+ * 运行时间的本地可读格式（v11 2026-12 新增）
+ *
+ * 为什么新增：
+ * - 页头元信息参考 Prefect/Vercel 明细页展示完整的开始时间（YYYY-MM-DD HH:mm:ss），
+ *   让用户不必悬浮 tooltip 也能读出时间；使用本地时区与 24 小时制，补齐前导零。
+ */
+function formatRunTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
 /** 运行详情页面 */
 export default function RunDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -82,6 +133,8 @@ export default function RunDetailPage() {
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [debugVisible, setDebugVisible] = useState(false);
   const [artifactsOpen, setArtifactsOpen] = useState(false);
+  // v2 (2026-12): Alert 不再自带 closable，失败横幅关闭状态由页面持有；run.error 变化时重新展示
+  const [errorBannerDismissed, setErrorBannerDismissed] = useState(false);
 
   // Issue #154: 结果页状态 — pipeline 完成后自动拉取
   const [resultViewVisible, setResultViewVisible] = useState(false);
@@ -150,6 +203,11 @@ export default function RunDetailPage() {
     }
   }, [isLive, run]);
 
+  // v2 (2026-12): 失败原因变化（新的失败信息）时重新展示横幅，避免沿用上一次的关闭状态
+  useEffect(() => {
+    setErrorBannerDismissed(false);
+  }, [run?.error]);
+
   // Debug 模式：拉取 console.log 并合并 phase 日志
   const { data: consoleData } = useRunConsole(debugVisible ? id : undefined, 500);
 
@@ -178,10 +236,10 @@ export default function RunDetailPage() {
     if (!id) return;
     try {
       await cancelRun.mutateAsync(id);
-      message.success('已取消运行');
+      toast.success('已取消运行');
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : '取消失败';
-      message.error(msg);
+      toast.error(msg);
     }
   };
 
@@ -191,98 +249,232 @@ export default function RunDetailPage() {
 
   const handleCopyLogs = async () => {
     if (logs.length === 0) {
-      message.warning('暂无日志可复制');
+      toast.warning('暂无日志可复制');
       return;
     }
-    const text = logs.map((l) => (l.taskName ? `[${l.taskName}] ${l.content}` : l.content)).join('\n');
+    // v2 (2026-12): 复制内容与终端所见一致（剥离 ANSI / 控制字符），避免把乱码带给用户
+    const text = logs
+      .map((l) => {
+        const content = stripTerminalControl(l.content);
+        return l.taskName ? `[${l.taskName}] ${content}` : content;
+      })
+      .join('\n');
     try {
       await navigator.clipboard.writeText(text);
-      message.success(`已复制 ${logs.length} 行日志`);
+      toast.success(`已复制 ${logs.length} 行日志`);
     } catch {
-      message.error('复制失败，请检查浏览器权限');
+      toast.error('复制失败，请检查浏览器权限');
     }
   };
 
   if (runLoading) {
+    // v8 (2026-12): 首屏加载改用官方 Skeleton 拼出页头 + 双面板骨形，避免居中转圈造成布局跳动
     return (
-      <div className="flex items-center justify-center h-full">
-        <Spin size="large" />
+      <div className="flex h-full flex-col gap-6 bg-background p-8" aria-busy="true">
+        <div className="flex flex-col gap-2">
+          <Skeleton className="h-4 w-36" />
+          <Skeleton className="h-8 w-64" />
+        </div>
+        <div className="flex min-h-0 flex-1 gap-3">
+          <Skeleton className="hidden h-full w-60 shrink-0 rounded-2xl sm:block" />
+          <Skeleton className="h-full min-h-0 flex-1 rounded-2xl" />
+        </div>
+        <span className="sr-only">加载运行详情…</span>
       </div>
     );
   }
-  if (!run) return <div className="p-4">运行不存在</div>;
+  if (!run) return <div className="p-8 text-sm text-muted-foreground">运行不存在</div>;
 
   const canCancel = run.status === 'running' || run.status === 'pending';
 
+  // v8 (2026-12): 日志/结果面板在两个布局分支（树收起/展开）复用同一份 JSX，避免重复传参与样式漂移
+  const logPanel =
+    resultViewVisible && resultPage ? (
+      <ResultViewer data={resultPage} />
+    ) : (
+      <LogViewer
+        logs={logs}
+        connected={connected}
+        streamState={sseResult.streamState}
+        runActive={isLive}
+        onClear={clearLogs}
+        selectedTaskId={selectedTaskId}
+        onClearTaskFilter={() => setSelectedTaskId(null)}
+        failedCount={progress.failed}
+        onCopyLogs={handleCopyLogs}
+      />
+    );
+
   return (
-    <div className="flex flex-col h-full p-4 gap-3 bg-gray-50">
-      {/* 顶部信息卡片 */}
-      <div className="shrink-0 bg-white rounded-lg border border-gray-200 px-4 py-3 shadow-sm">
-        <Breadcrumb
-          items={[
-            { title: <Link to="/runs">运行历史</Link> },
-            // v2 (2026-09): 面包屑展示所属流水线，运行名留给 h1，避免两个名字都无标签地并排
-            { title: <Tooltip title={run.id}>{run.pipeline_name}</Tooltip> },
-          ]}
-          style={{ marginBottom: 8 }}
-        />
+    <div className="flex h-full flex-col gap-6 bg-background p-8">
+      {/* v3 (2026-12): 页头去掉大卡片边框，改为平直页头（面包屑 + mono 运行名 + 状态/进度/耗时 + 右侧操作） */}
+      {/* v8 (2026-12): 标题/间距对齐 PageHeader 刻度（text-2xl/600 + tracking-tight）；标题行需同时容纳
+          状态、进度与耗时徽标，因此保留自定义标题行结构，动作纽与 PageHeader 一致右置。 */}
+      <div className="shrink-0">
+        <Breadcrumb className="mb-3">
+          <BreadcrumbList className="text-[13px] text-muted-foreground">
+            <BreadcrumbItem>
+              <BreadcrumbLink asChild className="text-muted-foreground transition-colors hover:text-foreground">
+                <Link to="/runs">运行历史</Link>
+              </BreadcrumbLink>
+            </BreadcrumbItem>
+            <BreadcrumbSeparator />
+            {/* v2 (2026-09): 面包屑展示所属流水线，运行名留给 h1，避免两个名字都无标签地并排 */}
+            <BreadcrumbItem>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <BreadcrumbPage className="cursor-default text-muted-foreground">
+                    {run.pipeline_name}
+                  </BreadcrumbPage>
+                </TooltipTrigger>
+                <TooltipContent>{run.id}</TooltipContent>
+              </Tooltip>
+            </BreadcrumbItem>
+          </BreadcrumbList>
+        </Breadcrumb>
         {/* Issue #113: 常用操作收拢到标题左侧图标区 */}
         {/* v2 (2026-09): 头部重排 — 标题优先（左），操作区右置；切换按钮固定文案+aria-pressed，消除宽度抖动 */}
         {/* v3 (2026-09): 任务树开关移入树面板头部（控制项靠近被控对象）；Debug 保留在此，因其同时影响树与日志两个面板 */}
-        <div className="flex items-start justify-between flex-wrap gap-x-4 gap-y-2">
-          <div className="flex items-center gap-3 min-w-0 flex-wrap">
-            <h1 className="text-lg font-semibold truncate" style={{ margin: 0 }} title={run.id}>
-              {run.display_name || run.id.slice(0, 8)}
-            </h1>
-            <StatusTag status={run.status} error={run.error} />
-            <ProgressBadge
-              done={progress.done}
-              total={progress.total}
-              failed={progress.failed}
-              running={progress.running}
-              // v3 (2026-09): Issue #113 的 stage 执行图改为进度徽标悬浮内容，头部不再常驻占位
-              detail={pipeline ? <RunStagePanel pipeline={pipeline} taskRuns={run.tasks} /> : undefined}
-            />
-            {durationMs != null && run.started_at && (
-              <Tooltip title={`开始: ${new Date(run.started_at).toLocaleString('zh-CN')}${run.finished_at ? `\n结束: ${new Date(run.finished_at).toLocaleString('zh-CN')}` : ''}`}>
-                <Tag icon={<Clock size={12} />} color="default" style={{ margin: 0, padding: '2px 8px', display: 'inline-flex', alignItems: 'center', gap: 4, lineHeight: '20px', height: 24 }}>
-                  {formatDuration(durationMs)}
-                </Tag>
-              </Tooltip>
-            )}
+        {/* v11 (2026-12，参考 Prefect Flow Run 详情 + Vercel/Linear 明细页):
+            为什么重排：
+            - 第一行只保留 mono 运行名 + 状态徽标（26px / tracking -0.02em），让运行标识成为唯一主标题；
+            - 第二行用 12px 元信息承载进度、耗时、开始时间、任务数（图标 1.75 Lucide 线性），
+              对应 Prefect 头部「状态 + 时间 + 任务数」的信息顺序，减轻徽标墙；
+            - 右侧动作仍保持刷新 icon / Debug / Artifacts / 运行中取消，DOM 顺序仍在标题之后，
+              保留全部 aria、工具提示与测试契约。 */}
+        <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
+          <div className="flex min-w-0 flex-col gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5">
+              <h1
+                className="truncate font-mono text-[28px] leading-none font-semibold tracking-[-0.025em] text-foreground"
+                title={run.id}
+              >
+                {run.display_name || run.id.slice(0, 8)}
+              </h1>
+              <StatusBadge status={run.status} error={run.error} />
+            </div>
+            {/* v10 (2026-12-18，Apple × Vercel/Linear): 元信息收敛为 12.5px muted 文本，不再放图标/彩色胶囊；
+                进度条改为细线 + 数字，耗时/开始时间/任务数用间隔点对齐；保留全部工具提示与可访问名称。 */}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[12.5px] leading-5 text-muted-foreground">
+              <ProgressBadge
+                done={progress.done}
+                total={progress.total}
+                failed={progress.failed}
+                running={progress.running}
+                // v3 (2026-09): Issue #113 的 stage 执行图改为进度徽标悬浮内容，头部不再常驻占位
+                detail={pipeline ? <RunStagePanel pipeline={pipeline} taskRuns={run.tasks} /> : undefined}
+              />
+              {durationMs != null && run.started_at && (
+                <>
+                  <span aria-hidden="true" className="text-muted-foreground/35">·</span>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <span
+                        tabIndex={0}
+                        className="inline-flex items-center gap-1.5 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                      >
+                        <span>耗时</span>
+                        <span className="font-mono tabular-nums text-foreground/80">
+                          {formatDuration(durationMs)}
+                        </span>
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipContent>
+                      {`开始: ${new Date(run.started_at).toLocaleString('zh-CN')}${run.finished_at ? `\n结束: ${new Date(run.finished_at).toLocaleString('zh-CN')}` : ''}`}
+                    </TooltipContent>
+                  </Tooltip>
+                </>
+              )}
+              {run.started_at && (
+                <>
+                  <span aria-hidden="true" className="text-muted-foreground/35">·</span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span>开始于</span>
+                    <span
+                      className="font-mono tabular-nums text-foreground/80"
+                      title={new Date(run.started_at).toLocaleString('zh-CN')}
+                    >
+                      {formatRunTime(run.started_at)}
+                    </span>
+                  </span>
+                </>
+              )}
+              {progress.total > 0 && (
+                <>
+                  <span aria-hidden="true" className="text-muted-foreground/35">·</span>
+                  <span>{progress.total} 个任务</span>
+                </>
+              )}
+            </div>
           </div>
-          <Space size={8} wrap align="center">
-            <Tooltip title="手动刷新运行状态">
-              <AppButton icon={RefreshCw} onClick={handleRefresh}>
-                刷新
-              </AppButton>
+          <div className="flex flex-wrap items-center gap-2">
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  onClick={handleRefresh}
+                  aria-label="刷新"
+                  className="rounded-full text-muted-foreground hover:bg-accent hover:text-foreground"
+                >
+                  <RefreshCw aria-hidden="true" strokeWidth={1.75} />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>手动刷新运行状态</TooltipContent>
             </Tooltip>
-            <Tooltip title={debugVisible ? '关闭 Debug' : 'Debug'}>
-              <AppButton
-                icon={Bug}
-                type={debugVisible ? 'primary' : 'default'}
-                aria-pressed={debugVisible}
-                onClick={() => setDebugVisible((v) => !v)}
-              >
-                Debug
-              </AppButton>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant={debugVisible ? 'default' : 'outline'}
+                  aria-pressed={debugVisible}
+                  onClick={() => setDebugVisible((v) => !v)}
+                >
+                  <Bug data-icon="inline-start" aria-hidden="true" strokeWidth={1.75} />
+                  Debug
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{debugVisible ? '关闭 Debug' : 'Debug'}</TooltipContent>
             </Tooltip>
-            <Tooltip title="Artifacts 下载">
-              <AppButton
-                icon={Package}
-                onClick={() => setArtifactsOpen(true)}
-              >
-                Artifacts
-              </AppButton>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setArtifactsOpen(true)}
+                >
+                  <Package data-icon="inline-start" aria-hidden="true" strokeWidth={1.75} />
+                  Artifacts
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>Artifacts 下载</TooltipContent>
             </Tooltip>
             {canCancel && (
-              <Popconfirm title="确认取消运行？" onConfirm={handleCancel}>
-                <AppButton variant="danger" icon={XCircle} loading={cancelRun.isPending}>
-                  取消运行
-                </AppButton>
-              </Popconfirm>
+              <ConfirmDialog
+                title="确认取消运行？"
+                description="取消后本次运行会停止执行，且无法恢复。"
+                confirmLabel="确认取消"
+                cancelLabel="取消"
+                destructive
+                trigger={
+                  <Button type="button" variant="destructive">
+                    {cancelRun.isPending && (
+                      <Spinner
+                        data-icon="inline-start"
+                        role="presentation"
+                        aria-label={undefined}
+                        aria-hidden="true"
+                      />
+                    )}
+                    <XCircle data-icon="inline-start" aria-hidden="true" strokeWidth={1.75} />
+                    取消运行
+                  </Button>
+                }
+                onConfirm={handleCancel}
+              />
             )}
-          </Space>
+          </div>
         </div>
         {/* Issue #113: 右侧新增执行节点顺序面板 */}
         {/* v2 (2026-09): 执行节点面板移到标题下方整行，给 stage 图更宽的展示空间 */}
@@ -290,62 +482,60 @@ export default function RunDetailPage() {
       </div>
 
       {/* 失败原因横幅 */}
-      {run.error && (run.status === 'failed' || run.status === 'partial') && (
-        <Alert
-          type="error"
-          showIcon
-          icon={<AlertCircle size={16} />}
-          message="失败原因"
-          description={run.error}
-          style={{ borderRadius: 8 }}
-          closable
-        />
+      {run.error && (run.status === 'failed' || run.status === 'partial') && !errorBannerDismissed && (
+        <Alert variant="destructive" className="shrink-0">
+          <AlertCircle strokeWidth={1.75} aria-hidden="true" />
+          <AlertTitle>失败原因</AlertTitle>
+          <AlertDescription>{run.error}</AlertDescription>
+          <AlertAction>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="关闭失败原因"
+              onClick={() => setErrorBannerDismissed(true)}
+            >
+              <X strokeWidth={1.75} aria-hidden="true" />
+            </Button>
+          </AlertAction>
+        </Alert>
       )}
 
       {/* 主内容区：树 + 日志/结果页（可拖拽调整） */}
-      <div className="flex flex-1 min-h-0 gap-2">
+      <div className="flex min-h-0 flex-1 gap-4">
         {/* v3 (2026-09): 树收起后在同位置保留窄栏展开入口，开关不跑到别处 */}
+        {/* v8 (2026-12): 收起态也使用官方 Card 外框，和展开态左树面板同一语言 */}
         {treeCollapsed && (
-          <div className="shrink-0 w-8 bg-white rounded-lg border border-gray-200 shadow-sm flex flex-col items-center gap-2 pt-2">
-            <Tooltip title="显示任务树" placement="right">
-              <AppButton
-                variant="text"
-                aria-label="显示任务树"
-                icon={<PanelLeftOpen size={15} />}
-                onClick={() => setTreeCollapsed(false)}
-              />
+          <Card className="flex w-11 shrink-0 flex-col items-center gap-2 py-2">
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="显示任务树"
+                  onClick={() => setTreeCollapsed(false)}
+                >
+                  <PanelLeftOpen strokeWidth={1.75} aria-hidden="true" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="right">显示任务树</TooltipContent>
             </Tooltip>
-            <span className="text-xs text-gray-500 select-none" style={{ writingMode: 'vertical-rl' }}>任务树</span>
-          </div>
+            {/* v8 (2026-12): 收起态只保留官方 icon 按钮 + Tooltip（与 Sidebar 折叠态一致）；
+                原先的 vertical-rl 竖排文字在当前字体下会叠字，已移除，可访问名称由按钮 aria-label 提供 */}
+          </Card>
         )}
         {treeCollapsed ? (
           // 树隐藏时，日志占满
-          <div className="flex-1 min-h-0 rounded-lg overflow-hidden border border-gray-200 shadow-sm">
-            {resultViewVisible && resultPage ? (
-              <ResultViewer data={resultPage} />
-            ) : (
-              <LogViewer
-                logs={logs}
-                connected={connected}
-                onClear={clearLogs}
-                selectedTaskId={selectedTaskId}
-                onClearTaskFilter={() => setSelectedTaskId(null)}
-                failedCount={progress.failed}
-                onCopyLogs={handleCopyLogs}
-              />
-            )}
-          </div>
+          <Card className="flex min-h-0 flex-1 flex-col gap-0 overflow-hidden py-0">
+            <CardContent className="min-h-0 flex-1 overflow-hidden p-0">{logPanel}</CardContent>
+          </Card>
         ) : (
-          <Splitter
-            className="flex-1 min-h-0"
-            style={{ borderRadius: 8, overflow: 'hidden' }}
-          >
-            <Splitter.Panel
-              defaultSize={240}
-              min={180}
-              max={420}
-              className="bg-white border border-gray-200 shadow-sm rounded-lg overflow-hidden"
-            >
+          // v2 (2026-12): AntD Splitter → shadcn Resizable（react-resizable-panels）
+          // v4 (2026-12): 按参考收敛回 240px 平直任务树面板（任务名 13px + 状态点 + 耗时并排）
+          // v8 (2026-12): 左树与右终端各自用官方 Card 包裹（TaskTree 自带 Card）；终端 Card 内保留深色 --terminal 主题
+          <ResizablePanelGroup orientation="horizontal" className="min-h-0 flex-1">
+            <ResizablePanel defaultSize={248} minSize={208} maxSize={420}>
               {pipeline ? (
                 <TaskTree
                   pipeline={pipeline}
@@ -369,32 +559,45 @@ export default function RunDetailPage() {
                   resultSelected={resultViewVisible}
                   onCollapse={() => setTreeCollapsed(true)}
                 />
-              ) : snapshotLoading ? (
-                <div className="p-3 text-gray-400 text-sm">加载历史快照中…</div>
-              ) : snapshotError ? (
-                <div className="p-3 text-orange-500 text-sm">历史快照加载失败</div>
               ) : (
-                <div className="p-3 text-gray-400 text-sm">暂无快照</div>
+                // v8 (2026-12): 快照未就绪时同样用 Card 占位：加载用 Skeleton、失败用官方 Alert(ErrorState)、
+                // 空快照用官方 Empty，不再用一行纯文本撑满 240px 面板。
+                <Card className="flex h-full min-h-0 flex-col gap-0 overflow-hidden py-0">
+                  <CardHeader className="flex shrink-0 flex-row items-center gap-2 px-4 py-3.5">
+                    <span className="truncate text-sm font-semibold tracking-[-0.01em] text-foreground">
+                      {run.pipeline_name || '任务树'}
+                    </span>
+                  </CardHeader>
+                  <CardContent className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3">
+                    {snapshotLoading ? (
+                      <>
+                        <span className="text-sm text-muted-foreground">加载历史快照中…</span>
+                        <Skeleton className="h-5 w-3/4" />
+                        <Skeleton className="h-5 w-2/3" />
+                        <Skeleton className="h-5 w-4/5" />
+                        <Skeleton className="h-5 w-1/2" />
+                      </>
+                    ) : snapshotError ? (
+                      <ErrorState
+                        title="历史快照加载失败"
+                        description={
+                          snapshotError instanceof Error ? snapshotError.message : '请稍后重试'
+                        }
+                      />
+                    ) : (
+                      <EmptyState compact title="暂无快照" description="该运行没有可用的流水线快照。" />
+                    )}
+                  </CardContent>
+                </Card>
               )}
-            </Splitter.Panel>
-            <Splitter.Panel className="min-w-0">
-              <div className="h-full rounded-lg overflow-hidden border border-gray-200 shadow-sm">
-                {resultViewVisible && resultPage ? (
-                  <ResultViewer data={resultPage} />
-                ) : (
-                  <LogViewer
-                    logs={logs}
-                    connected={connected}
-                    onClear={clearLogs}
-                    selectedTaskId={selectedTaskId}
-                    onClearTaskFilter={() => setSelectedTaskId(null)}
-                    failedCount={progress.failed}
-                    onCopyLogs={handleCopyLogs}
-                  />
-                )}
-              </div>
-            </Splitter.Panel>
-          </Splitter>
+            </ResizablePanel>
+            <ResizableHandle withHandle className="mx-0 bg-border" />
+            <ResizablePanel className="min-w-0">
+              <Card className="flex h-full min-h-0 flex-col gap-0 overflow-hidden py-0">
+                <CardContent className="min-h-0 flex-1 overflow-hidden p-0">{logPanel}</CardContent>
+              </Card>
+            </ResizablePanel>
+          </ResizablePanelGroup>
         )}
       </div>
 
@@ -442,25 +645,30 @@ export default function RunDetailPage() {
   );
 }
 
-/** 任务进度徽标：mini 圆形 Progress + 文字 + 状态图标
+/**
+ * v10 (2026-12-18): 进度条不再套彩色描边胶囊；细线用前景/语义色，只保留一个安静的 meta 读数。
+ * 失败=destructive、完成=foreground、运行中=info、空闲=muted-foreground，均来自语义 token。
+ */
+/** 任务进度徽标：mini Progress + 文字 + 状态图标
  * v3 (2026-09): 支持 detail 悬浮内容 — 有流水线快照时用 Popover 展示 stage 执行图，
  *   把"进度数字"和"卡在哪一步"就近关联；trigger 含 focus 以保证键盘可达。
+ * v4 (2026-12): AntD Progress/Tooltip/Popover 替换为 shadcn Progress/Tooltip/Popover；
+ *   有 detail 时使用 Popover（浅底语义 token 表面适合承载 stage 面板），无 detail 时用轻量 Tooltip。
  */
 function ProgressBadge({ done, total, failed, running, detail }: { done: number; total: number; failed: number; running: number; detail?: React.ReactNode }) {
+  const [popoverOpen, setPopoverOpen] = useState(false);
   const safeTotal = Math.max(total, 1);
   const percent = Math.min(100, Math.round((done / safeTotal) * 100));
   const isFailed = failed > 0;
   const isDone = total > 0 && done === total;
 
-  // 颜色与状态：失败红 / 完成绿 / 进行中蓝（v2: 统一引用 nodeTokens STATUS_COLOR）
-  const color = isFailed ? STATUS_COLOR.failed : isDone ? STATUS_COLOR.success : STATUS_COLOR.running;
-  const status: 'success' | 'exception' | 'active' | 'normal' = isFailed
-    ? 'exception'
+  const barClass = isFailed
+    ? '[&_[data-slot=progress-indicator]]:bg-destructive'
     : isDone
-      ? 'success'
+      ? '[&_[data-slot=progress-indicator]]:bg-foreground'
       : running > 0
-        ? 'active'
-        : 'normal';
+        ? '[&_[data-slot=progress-indicator]]:bg-info'
+        : '[&_[data-slot=progress-indicator]]:bg-muted-foreground/60';
 
   // 失败优先显示失败数，否则显示完成比例
   const label = isFailed ? `${failed} 失败` : `${done}/${total}`;
@@ -473,60 +681,80 @@ function ProgressBadge({ done, total, failed, running, detail }: { done: number;
       ? `已完成 ${done} / ${total}`
       : `进行中：已处理 ${done} / ${total}（${percent}%）${running > 0 ? `，运行中 ${running}` : ''}`;
 
+  // v10 (2026-12-18): Apple/Linear 式安静进度读数——1px 细线 + 数字，不用边框/浅底/彩色胶囊；
+  // 失败时数字用 destructive 文字，运行中加微型 spinner，其余保持 muted。
   const badge = (
+    <span className="inline-flex items-center gap-2 text-[12.5px] text-muted-foreground">
+      <Progress
+        value={isDone ? 100 : percent}
+        aria-label={`运行进度 ${percent}%`}
+        className={cn('h-1 w-14 bg-muted', barClass)}
+      />
+      <span
+        className={cn(
+          'font-medium tabular-nums',
+          isFailed ? 'text-destructive' : isDone ? 'text-foreground/80' : 'text-muted-foreground',
+        )}
+      >
+        {label}
+      </span>
+      {running > 0 ? (
+        <Loader2 strokeWidth={1.75} aria-hidden="true" className="size-3 animate-spin" />
+      ) : isFailed ? (
+        <AlertCircle strokeWidth={1.75} aria-hidden="true" className="size-3 text-destructive" />
+      ) : null}
+    </span>
+  );
+
+  const trigger = (
     <div
       data-testid="progress-badge"
-      style={{
-        display: 'inline-flex',
-        alignItems: 'center',
-        gap: 6,
-        padding: '2px 8px 2px 6px',
-        margin: 0,
-        height: 24,
-        lineHeight: '20px',
-        fontSize: 12,
-        background: '#fff',
-        border: `1px solid ${color}`,
-        borderRadius: 12,
-        color: isFailed ? '#b91c1c' : isDone ? '#047857' : '#1d4ed8',
-        whiteSpace: 'nowrap',
-      }}
+      role="img"
+      tabIndex={0}
+      aria-label={`运行进度 ${label}`}
+      className="inline-flex cursor-default rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
     >
-      <Progress
-        type="circle"
-        percent={isDone ? 100 : percent}
-        size={16}
-        strokeWidth={14}
-        showInfo={false}
-        strokeColor={color}
-        status={status === 'normal' ? 'normal' : status}
-      />
-      <span style={{ fontWeight: 500 }}>{label}</span>
-      {/* v2 (2026-09): 成功态不再附加对勾 — 与 StatusTag 的"成功"语义重复；仅保留运行中/失败的过程提示 */}
-      {running > 0 ? (
-        <Loader2 size={11} color={color} className="animate-spin" />
-      ) : isFailed ? (
-        <AlertCircle size={11} color={color} />
-      ) : null}
+      {badge}
     </div>
   );
 
   // 无悬浮详情时退化为纯文字提示
   if (!detail) {
-    return <Tooltip title={tooltipText}>{badge}</Tooltip>;
+    return (
+      <Tooltip>
+        <TooltipTrigger asChild>{trigger}</TooltipTrigger>
+        <TooltipContent>{tooltipText}</TooltipContent>
+      </Tooltip>
+    );
   }
 
   return (
-    <Popover
-      title={tooltipText}
-      content={detail}
-      placement="bottomLeft"
-      trigger={['hover', 'focus']}
-    >
-      {/* tabIndex 让 keyboard 用户也能打开悬浮窗（防止仅有 hover 可达） */}
-      <div tabIndex={0} aria-label={`运行进度 ${label}`} style={{ display: 'inline-flex', borderRadius: 12 }}>
-        {badge}
-      </div>
+    <Popover open={popoverOpen} onOpenChange={setPopoverOpen}>
+      <PopoverTrigger asChild>
+        <div
+          data-testid="progress-badge"
+          role="img"
+          tabIndex={0}
+          aria-label={`运行进度 ${label}`}
+          onPointerEnter={() => setPopoverOpen(true)}
+          onPointerLeave={() => setPopoverOpen(false)}
+          onFocus={() => setPopoverOpen(true)}
+          onBlur={() => setPopoverOpen(false)}
+          className="inline-flex cursor-default rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+        >
+          {badge}
+        </div>
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        side="bottom"
+        className="w-auto max-w-[560px]"
+        onOpenAutoFocus={(e) => e.preventDefault()}
+        onCloseAutoFocus={(e) => e.preventDefault()}
+      >
+        <div className="text-xs font-medium text-muted-foreground">{tooltipText}</div>
+        {detail}
+      </PopoverContent>
     </Popover>
   );
 }

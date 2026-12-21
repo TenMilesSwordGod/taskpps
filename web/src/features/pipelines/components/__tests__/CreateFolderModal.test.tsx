@@ -1,55 +1,66 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
-import { App as AntdApp } from 'antd'
+import { screen, waitFor, renderWithProviders, userEvent } from '@/test/render'
 import CreateFolderModal from '../CreateFolderModal'
 
-const mockUseProjects = vi.fn()
+const mocks = vi.hoisted(() => ({
+  useProjects: vi.fn(),
+  usePipelines: vi.fn(),
+  createFolder: vi.fn(),
+}))
+
 vi.mock('@/api/projects', () => ({
-  useProjects: () => mockUseProjects(),
+  useProjects: () => mocks.useProjects(),
 }))
-
-const mockUsePipelines = vi.fn()
-const mockCreateFolder = vi.fn()
 vi.mock('@/api/pipelines', () => ({
-  usePipelines: () => mockUsePipelines(),
-  useCreateFolder: () => ({ mutateAsync: mockCreateFolder, isPending: false }),
+  usePipelines: () => mocks.usePipelines(),
+  useCreateFolder: () => ({ mutateAsync: mocks.createFolder, isPending: false }),
 }))
 
-function Wrapper({ children }: { children: React.ReactNode }) {
-  return <AntdApp>{children}</AntdApp>
-}
+beforeEach(() => {
+  mocks.useProjects.mockReset()
+  mocks.usePipelines.mockReset()
+  mocks.createFolder.mockReset()
+  mocks.useProjects.mockReturnValue({ data: [{ id: 'p1', name: 'Proj1', workdir: '/x', created_at: '', updated_at: '' }] })
+  mocks.usePipelines.mockReturnValue({ data: { items: [], folders: [] } })
+})
 
 describe('<CreateFolderModal /> v3', () => {
-  beforeEach(() => {
-    mockUseProjects.mockReset()
-    mockUsePipelines.mockReset()
-    mockCreateFolder.mockReset()
-    mockUseProjects.mockReturnValue({ data: [{ id: 'p1', name: 'Proj1', workdir: '/x' }] })
-    mockUsePipelines.mockReturnValue({ data: { items: [], folders: [] } })
-  })
-
-  it('创建多级文件夹：去掉首尾斜杠后调用接口', async () => {
-    mockCreateFolder.mockResolvedValue({ status: 'ok', folder: 'debug/prod' })
+  it('单一项目自动选中；去掉首尾斜杠后调用创建接口并关闭', async () => {
+    mocks.createFolder.mockResolvedValue({ status: 'ok', folder: 'debug/prod' })
     const onClose = vi.fn()
     const user = userEvent.setup()
-    render(<CreateFolderModal open onClose={onClose} />, { wrapper: Wrapper })
+    renderWithProviders(<CreateFolderModal open onClose={onClose} />)
 
-    // AutoComplete 的 placeholder 渲染为 span 而非 input 属性，按 combobox 顺序取文件夹输入框
-    const combos = screen.getAllByRole('combobox')
-    await user.type(combos[1], '/debug/prod/')
-    await user.click(screen.getByRole('button', { name: /创\s*建/ }))
+    // 单一项目在 effect 中自动选中，直接输入文件夹路径即可
+    await user.type(screen.getByPlaceholderText(/deploy\/prod/), '/debug/prod/')
+    await user.click(screen.getByRole('button', { name: '创建' }))
 
-    await waitFor(() => expect(mockCreateFolder).toHaveBeenCalledTimes(1))
-    expect(mockCreateFolder).toHaveBeenCalledWith({ projectId: 'p1', folder: 'debug/prod' })
+    await waitFor(() => expect(mocks.createFolder).toHaveBeenCalledTimes(1))
+    expect(mocks.createFolder).toHaveBeenCalledWith({ projectId: 'p1', folder: 'debug/prod' })
     expect(onClose).toHaveBeenCalled()
   })
 
-  it('文件夹为空时阻止提交', async () => {
+  it('文件夹为空时阻止提交并展示校验错误', async () => {
     const user = userEvent.setup()
-    render(<CreateFolderModal open onClose={vi.fn()} />, { wrapper: Wrapper })
+    renderWithProviders(<CreateFolderModal open onClose={vi.fn()} />)
+    await user.click(screen.getByRole('button', { name: '创建' }))
+    expect(await screen.findByText('请输入文件夹路径')).toBeInTheDocument()
+    expect(mocks.createFolder).not.toHaveBeenCalled()
+  })
 
-    await user.click(screen.getByRole('button', { name: /创\s*建/ }))
-    expect(mockCreateFolder).not.toHaveBeenCalled()
+  it('包含 .. 的路径被校验拦截', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<CreateFolderModal open onClose={vi.fn()} />)
+    await user.type(screen.getByPlaceholderText(/deploy\/prod/), '../escape')
+    await user.click(screen.getByRole('button', { name: '创建' }))
+    expect(await screen.findByText('文件夹路径不能包含 ..')).toBeInTheDocument()
+    expect(mocks.createFolder).not.toHaveBeenCalled()
+  })
+
+  it('无注册项目时提示先注册并禁用项目选择', () => {
+    mocks.useProjects.mockReturnValue({ data: [] })
+    renderWithProviders(<CreateFolderModal open onClose={vi.fn()} />)
+    expect(screen.getByText('暂无可选项目，请先注册项目目录')).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: /所属项目/ })).toBeDisabled()
   })
 })

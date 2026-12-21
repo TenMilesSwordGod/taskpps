@@ -1,6 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { screen, fireEvent, waitFor } from '@testing-library/react';
+import { renderWithProviders } from '@/test/render';
 import WorkflowEditor from '../WorkflowEditor';
+import { findContextMenuItem } from './test-utils';
 import type { PipelineDetail } from '@/types';
 
 /**
@@ -31,23 +33,10 @@ function makeSubPipelineData(): PipelineDetail {
   };
 }
 
-function findMenuItem(container: HTMLElement, text: string): HTMLElement | null {
-  const fixedContainers = container.querySelectorAll('div[style*="position: fixed"]');
-  for (const fixedDiv of fixedContainers) {
-    if (fixedDiv.getAttribute('style')?.includes('width: 0') ||
-        fixedDiv.getAttribute('style')?.includes('height: 0')) continue;
-    for (const child of fixedDiv.children) {
-      if (child instanceof HTMLElement && child.textContent?.trim() === text) {
-        return child;
-      }
-    }
-  }
-  return null;
-}
 
 describe('右键菜单 — 画布空白右键', () => {
   it('右击画布空白 → 菜单弹出 → 包含"添加 SubPipeline"', async () => {
-    const { container, unmount } = render(
+    const { container, unmount } = renderWithProviders(
       <WorkflowEditor
         pipeline={makeSubPipelineData()}
         selectedNodeId={null}
@@ -64,7 +53,7 @@ describe('右键菜单 — 画布空白右键', () => {
     fireEvent.contextMenu(pane!, { clientX: 250, clientY: 250 });
 
     await waitFor(() => {
-      const menuItem = findMenuItem(container, '添加 SubPipeline');
+      const menuItem = findContextMenuItem('添加 SubPipeline');
       expect(menuItem).not.toBeNull();
     });
 
@@ -72,7 +61,7 @@ describe('右键菜单 — 画布空白右键', () => {
   });
 
   it('右击画布空白 → 菜单包含"添加 Task"和"添加 Post 父容器"', async () => {
-    const { container, unmount } = render(
+    const { container, unmount } = renderWithProviders(
       <WorkflowEditor
         pipeline={{ name: 'empty-ctx' }}
         selectedNodeId={null}
@@ -88,8 +77,8 @@ describe('右键菜单 — 画布空白右键', () => {
     fireEvent.contextMenu(pane!, { clientX: 200, clientY: 200 });
 
     await waitFor(() => {
-      const addTask = findMenuItem(container, '添加 Task');
-      const addPost = findMenuItem(container, '添加 Post 父容器');
+      const addTask = findContextMenuItem('添加 Task');
+      const addPost = findContextMenuItem('添加 Post 父容器');
       expect(addTask).not.toBeNull();
       expect(addPost).not.toBeNull();
     });
@@ -98,7 +87,7 @@ describe('右键菜单 — 画布空白右键', () => {
   });
 
   it('默认 pipeline 已有 Start/End → 菜单中"添加 Start/End" disabled', async () => {
-    const { container, unmount } = render(
+    const { container, unmount } = renderWithProviders(
       <WorkflowEditor
         pipeline={{ name: 'has-start-end' }}
         selectedNodeId={null}
@@ -115,10 +104,9 @@ describe('右键菜单 — 画布空白右键', () => {
 
     await waitFor(() => {
       // "添加 Start/End（已存在）" 或 disabled 标签
-      const startEndItem = Array.from(
-        container.querySelectorAll('div[style*="position: fixed"] div'),
-      ).find(el => el.textContent?.includes('已存在'));
+      const startEndItem = findContextMenuItem('添加 Start/End（已存在）');
       expect(startEndItem).not.toBeNull();
+      expect(startEndItem).toHaveAttribute('aria-disabled', 'true');
     });
 
     unmount();
@@ -127,7 +115,7 @@ describe('右键菜单 — 画布空白右键', () => {
 
 describe('右键菜单 — 节点右键', () => {
   it('右击 SubPipeline 节点 → 菜单弹出 → 包含"折叠""删除""属性"', async () => {
-    const { container, unmount } = render(
+    const { container, unmount } = renderWithProviders(
       <WorkflowEditor
         pipeline={makeSubPipelineData()}
         selectedNodeId={null}
@@ -144,9 +132,9 @@ describe('右键菜单 — 节点右键', () => {
     fireEvent.contextMenu(subNode!, { clientX: 350, clientY: 250 });
 
     await waitFor(() => {
-      const foldItem = findMenuItem(container, '折叠');
-      const delItem = findMenuItem(container, '删除');
-      const propItem = findMenuItem(container, '属性');
+      const foldItem = findContextMenuItem('折叠');
+      const delItem = findContextMenuItem('删除');
+      const propItem = findContextMenuItem('属性');
       expect(foldItem).not.toBeNull();
       expect(delItem).not.toBeNull();
       expect(propItem).not.toBeNull();
@@ -156,7 +144,7 @@ describe('右键菜单 — 节点右键', () => {
   });
 
   it('右击 SubPipeline 节点 → 菜单包含"添加 Task"（仅容器节点）', async () => {
-    const { container, unmount } = render(
+    const { container, unmount } = renderWithProviders(
       <WorkflowEditor
         pipeline={makeSubPipelineData()}
         selectedNodeId={null}
@@ -173,7 +161,7 @@ describe('右键菜单 — 节点右键', () => {
 
     // SubPipeline 容器节点右键菜单应包含"添加 Task"
     await waitFor(() => {
-      const addTask = findMenuItem(container, '添加 Task');
+      const addTask = findContextMenuItem('添加 Task');
       expect(addTask).not.toBeNull();
     });
 
@@ -182,7 +170,7 @@ describe('右键菜单 — 节点右键', () => {
 
   it('点击节点直接触发 onNodeSelect（不通过右键菜单）', async () => {
     const onNodeSelect = vi.fn();
-    const { container, unmount } = render(
+    const { container, unmount } = renderWithProviders(
       <WorkflowEditor
         pipeline={makeSubPipelineData()}
         selectedNodeId={null}
@@ -216,7 +204,7 @@ describe('右键菜单 — 节点右键', () => {
 
 describe('右键菜单 — 只读模式', () => {
   it('只读模式下右击画布不弹出菜单', () => {
-    const { container, unmount } = render(
+    const { container, unmount } = renderWithProviders(
       <WorkflowEditor
         pipeline={makeSubPipelineData()}
         selectedNodeId={null}
@@ -231,7 +219,7 @@ describe('右键菜单 — 只读模式', () => {
   });
 
   it('只读模式下右击节点不弹出菜单', async () => {
-    const { container, unmount } = render(
+    const { container, unmount } = renderWithProviders(
       <WorkflowEditor
         pipeline={makeSubPipelineData()}
         selectedNodeId={null}
@@ -248,9 +236,56 @@ describe('右键菜单 — 只读模式', () => {
     expect(subNode).not.toBeNull();
     fireEvent.contextMenu(subNode!, { clientX: 200, clientY: 200 });
 
-    const foldItem = findMenuItem(container, '折叠');
+    const foldItem = findContextMenuItem('折叠');
     expect(foldItem).toBeNull();
 
+    unmount();
+  });
+});
+
+describe('右键菜单 — Radix 菜单可访问性', () => {
+  it('菜单渲染为 role=menu，菜单项为 role=menuitem', async () => {
+    const { container, unmount } = renderWithProviders(
+      <WorkflowEditor
+        pipeline={makeSubPipelineData()}
+        selectedNodeId={null}
+        onNodeSelect={() => {}}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector('.react-flow')).toBeInTheDocument();
+    });
+
+    const pane = container.querySelector('[class*="react-flow__pane"]');
+    fireEvent.contextMenu(pane!, { clientX: 120, clientY: 140 });
+
+    expect(await screen.findByRole('menu')).toBeInTheDocument();
+    expect(findContextMenuItem('添加 SubPipeline')).not.toBeNull();
+    unmount();
+  });
+
+  it('按 Escape 关闭右键菜单', async () => {
+    const { container, unmount } = renderWithProviders(
+      <WorkflowEditor
+        pipeline={makeSubPipelineData()}
+        selectedNodeId={null}
+        onNodeSelect={() => {}}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector('.react-flow')).toBeInTheDocument();
+    });
+
+    const pane = container.querySelector('[class*="react-flow__pane"]');
+    fireEvent.contextMenu(pane!, { clientX: 120, clientY: 140 });
+    const menu = await screen.findByRole('menu');
+
+    fireEvent.keyDown(menu, { key: 'Escape' });
+    await waitFor(() => {
+      expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    });
     unmount();
   });
 });

@@ -1,20 +1,13 @@
-/**
- * issue #204 路由守卫测试（TC-W178 ~ TC-W181）。
- *
- * 覆盖维度：交互 — 未登录跳 login / 根路径重定向 / dashboard 公开 / redirect 参数。
- *
- * v2 (2026-09, QA 审计)：旧实现自行复制了一份路由表 + 组件，测试的是「副本」而非真实
- * routes.tsx，且 createMemoryRouter 在 jsdom 下产生 AbortSignal unhandled rejection，
- * 导致 TC-W178/180 长期红。现改为渲染真实 <App />（useRoutes）+ MemoryRouter，
- * 仅 mock 页面组件与 token，保证测的是真实路由配置。
- */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router-dom'
-import { App as AntdApp } from 'antd'
+import { screen, renderWithProviders } from '@/test/render'
 import type { ReactNode } from 'react'
 
+/**
+ * issue #204 路由守卫测试（TC-W178 ~ TC-W181）
+ *
+ * v3 (2026-12): 适配 shadcn 主题与测试渲染器；仍渲染真实 routes.tsx + App 组件，
+ * 只 mock 懒加载页面与 token，保证测的是真实路由配置。
+ */
 const mocks = vi.hoisted(() => ({
   getToken: vi.fn<() => string | null>(() => null),
 }))
@@ -26,12 +19,26 @@ vi.mock('@/api/client', () => ({
   default: { get: vi.fn(), post: vi.fn() },
 }))
 
-// 页面组件 mock 为占位；LoginPage 额外暴露 redirect 查询参数供断言
 vi.mock('@/features/dashboard/DashboardPage', () => ({
   default: () => <div data-testid="dashboard-page">Dashboard</div>,
 }))
 vi.mock('@/features/pipelines/PipelineListPage', () => ({
   default: () => <div data-testid="pipelines-page">Pipelines</div>,
+}))
+vi.mock('@/features/pipelines/PipelineDetailPage', () => ({
+  default: () => <div data-testid="pipeline-detail-page">PipelineDetail</div>,
+}))
+vi.mock('@/features/runs/RunListPage', () => ({
+  default: () => <div data-testid="runs-page">Runs</div>,
+}))
+vi.mock('@/features/runs/RunDetailPage', () => ({
+  default: () => <div data-testid="run-detail-page">RunDetail</div>,
+}))
+vi.mock('@/features/servers/ServersPage', () => ({
+  default: () => <div data-testid="servers-page">Servers</div>,
+}))
+vi.mock('@/features/plugins/PluginListPage', () => ({
+  default: () => <div data-testid="plugins-page">Plugins</div>,
 }))
 vi.mock('@/pages/LoginPage', async () => {
   const React = await import('react')
@@ -48,22 +55,15 @@ vi.mock('@/pages/LoginPage', async () => {
   return { default: LoginPageMock }
 })
 vi.mock('@/layouts/AppLayout', () => ({
-  default: ({ children }: { children: ReactNode }) => <div data-testid="app-layout">{children}</div>,
+  default: ({ children }: { children: ReactNode }) => (
+    <div data-testid="app-layout">{children}</div>
+  ),
 }))
 
 const App = (await import('@/App')).default
 
-function renderApp(initialEntries: string[]) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
-  return render(
-    <QueryClientProvider client={qc}>
-      <AntdApp>
-        <MemoryRouter initialEntries={initialEntries}>
-          <App />
-        </MemoryRouter>
-      </AntdApp>
-    </QueryClientProvider>,
-  )
+function renderApp(initialEntry: string) {
+  return renderWithProviders(<App />, { route: initialEntry })
 }
 
 describe('RouteGuard (issue #204)', () => {
@@ -74,8 +74,7 @@ describe('RouteGuard (issue #204)', () => {
 
   it('TC-W178: 未登录访问受保护路由 /pipelines 跳 /login 且携带 redirect', async () => {
     mocks.getToken.mockReturnValue(null)
-    renderApp(['/pipelines'])
-
+    renderApp('/pipelines')
     const login = await screen.findByTestId('login-page')
     expect(login.getAttribute('data-search')).toContain('redirect=%2Fpipelines')
     expect(screen.queryByTestId('pipelines-page')).not.toBeInTheDocument()
@@ -83,21 +82,32 @@ describe('RouteGuard (issue #204)', () => {
 
   it('TC-W180: 根路径 / 重定向到 /dashboard', async () => {
     mocks.getToken.mockReturnValue(null)
-    renderApp(['/'])
+    renderApp('/')
     expect(await screen.findByTestId('dashboard-page')).toBeInTheDocument()
   })
 
   it('TC-W181: dashboard 公开无需登录', async () => {
     mocks.getToken.mockReturnValue(null)
-    renderApp(['/dashboard'])
+    renderApp('/dashboard')
     expect(await screen.findByTestId('dashboard-page')).toBeInTheDocument()
     expect(screen.queryByTestId('login-page')).not.toBeInTheDocument()
   })
 
   it('TC-W178b: 已登录访问 /pipelines 正常显示', async () => {
     mocks.getToken.mockReturnValue('valid-token')
-    renderApp(['/pipelines'])
+    renderApp('/pipelines')
     expect(await screen.findByTestId('pipelines-page')).toBeInTheDocument()
     expect(screen.queryByTestId('login-page')).not.toBeInTheDocument()
+  })
+
+  it('已登录访问动态详情路由按真实路由表匹配，不再暴露 /e2e 测试路由', async () => {
+    mocks.getToken.mockReturnValue('valid-token')
+    renderApp('/pipelines/demo/deploy')
+    expect(await screen.findByTestId('pipeline-detail-page')).toBeInTheDocument()
+
+    renderApp('/e2e/workflow-editor')
+    // 旧 e2e 专用路由已移除：受保护路由守卫接管并跳登录（无 token 情况见下）；
+    // 这里 token 有效但没有匹配 /e2e，React Router 回退到根布局，不渲染旧测试页
+    expect(screen.queryByText('WorkflowEditor')).not.toBeInTheDocument()
   })
 })

@@ -2,10 +2,10 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { ConfigProvider, App as AntdApp } from 'antd'
-import zhCN from 'antd/locale/zh_CN'
 import App from './App'
-import antdTheme from './theme/antd'
+import { ThemeProvider } from '@/components/theme-provider'
+import { TooltipProvider } from '@/components/ui/tooltip'
+import { Toaster } from '@/components/ui/sonner'
 import './index.css'
 
 // 全局 React Query 配置：
@@ -29,16 +29,27 @@ const queryClient = new QueryClient({
   },
 })
 
+/**
+ * 应用入口（v2 2026-12，移除 AntD ConfigProvider/AntdApp）
+ *
+ * 为什么这么写：
+ * - ThemeProvider 提供 light/dark/system 三态主题与 .dark class，必须在 Toaster 之前，
+ *   让 sonner 通知跟随当前主题；
+ * - TooltipProvider 在根部只挂一次（Radix Tooltip 需要共享延迟/跳过状态），
+ *   各业务组件/Storybook/测试渲染器都不再各自提供；
+ * - Toaster 跟随主题并挂载一次；BrowserRouter 放在最内层业务 Provider 之后。
+ */
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <ConfigProvider locale={zhCN} theme={antdTheme}>
-        <AntdApp>
+      <ThemeProvider>
+        <TooltipProvider delayDuration={200}>
           <BrowserRouter>
             <App />
           </BrowserRouter>
-        </AntdApp>
-      </ConfigProvider>
+          <Toaster position="top-right" />
+        </TooltipProvider>
+      </ThemeProvider>
     </QueryClientProvider>
   </StrictMode>,
 )

@@ -12,6 +12,12 @@ dist
 dist-ssr
 *.local
 
+# 测试与文档构建产物（2026-12 迁移新增：Playwright / Vitest coverage / Storybook）
+test-results
+playwright-report
+coverage
+storybook-static
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

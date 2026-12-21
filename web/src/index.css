@@ -1,223 +1,457 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/geist-mono";
+@plugin "@tailwindcss/typography";
 
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * Taskpps 设计系统
+ * 演进：v5 轻量浅色 SaaS → v6（2026-12，曾用“冷纸+墨印”的自创编辑式包装，被用户明确反馈“AI 味过重/像编造的 landing page”）
+ * → v7（2026-12，参考基线见 docs/review/references.md 与 .debug/references/）。
+ *
+ * v7 为什么这么改：
+ * - 方向改为真实开发者控制台的克制单色体系，直接参考 Vercel Deployments / Linear / Render / Railway / GitHub Actions：
+ *   中性近白纸面（#f9fafb）与纯白面板、1px 发丝线、小圆角（控件 6px / 卡片面板表格 8px / 弹层 12px / 徽章 4–6px）、
+ *   静置卡片零阴影（阴影只留给弹层）；唯一强调色是深墨蓝近黑（#1e2e47 左右），只做链接/焦点/当前导航指示/图表与主操作；
+ * - 去掉自创的编辑式装饰（kicker 大写小字、01–05 编号、墨印瓦片、印刷十字、网格、营销栏目），层级交给字号/字重/间距/发丝线；
+ * - 暗色为中性石墨（#0e0f12 背景、#16171a 卡片、#0b0c0f 侧栏），主操作按钮用纸白反相实心（--action），不再是亮蓝大块；
+ * - 所有旧语义 token 名与组件 API 保留，只新增 --action / --action-foreground（实心动作）与 --overlay（弹层遮罩）。
+ */
+/*
+ * v9 (2026-12-17，第四轮「参考真实产品研究级重设计」)：
+ * 用户指出 v8 仍“很怪、图标像 AI、设计不对”，要求直接研究 Linear / Vercel / Jenkins / Airflow / Prefect 等优秀 UI/UX。
+ * 方向：Prefect Cloud 的深蓝灰操作台 + Linear 的密度与细边框 + Vercel 的浅色清晰度 + Airflow/Prefect 的编排信息架构。
+ * 为了让明暗两套主题拥有一致的产品气质（不再纯黑/纯白割裂），token 如下：
+ * - 单一强调色 cobalt/royal blue：主操作、链接、焦点、选中导航、图表主线；语义状态色只表达状态；
+ * - Light（Vercel 清洁感）：#f6f7f9 冷灰底 + #fff 卡 + #0f172a 墨字 + #e2e8f0 边 + #2952cc 主蓝；
+ * - Dark（Prefect Cloud/Linear 深蓝灰）：#0b1220 底 + #111a2b 卡 + #172235 弹层 + #e6edf7 字 + rgba 白 10% 边 + #2f60e8 主蓝；
+ * - 字体保持 Vercel 参考的 Geist Variable + Geist Mono 本地打包，中文回退系统黑体；
+ * - 圆角基准 0.5rem（lg 8 / xl 11.2 / 2xl 14.4px）：卡片 11–12px、控件 8px、弹层 12px，接近 Linear/Vercel 的克制几何；
+ * - 领域 token（terminal / canvas / edge / success / warning / info / skipped / overlay / action 别名）保留供业务组件使用。
+ */
+/*
+ * v10 (2026-12-18，第五轮「Apple × Vercel/Linear 去 AI 感组件级重设计」)：
+ * 用户指出 v9 “还是非常 AI”，要求参考 Apple 的设计风格，做 Vercel / Linear 这样的产品样式，并允许改后端/客户端。
+ * 研究证据（docs/review/round5-audit.md）：Apple.com / Mac / macOS 27 / HIG 实拍：大号紧字距标题、黑白、胶囊 CTA、胶囊分段控件、留白；
+ * Linear 设计刷新原文：侧栏比内容“暗几档”、更小的图标、去掉彩色图标背景、减少分隔线/边界、把冷蓝灰改成更暖的中性灰；
+ * Vercel：黑白主操作胶囊、黑白三角、极简产品页。v9 的失败不在换色，而在“彩色 icon 瓦片 + 多彩徽章 + 多栏 KPI/侧卡 + 数字时钟”的通用 AI 后台结构。
+ * v10 token 方向：
+ * - 视觉只做三件事：inverted 黑白主操作（--primary）、Apple system blue 仅用于 link/focus/selected（--link/--ring）、暖中性灰表面；
+ * - Light：#f6f6f5 暖纸白底 + #ffffff 卡 + #1d1d1f 墨字 + #6e6e73 次级；Dark：#09090a 近黑底 + #131314 卡 + #1c1c1e 弹层 + #f5f5f7 字；
+ * - 圆角基准 0.75rem（lg 12 / xl 16.8 / 2xl 21.6 / 3xl 26.4px）：卡片 20–22px、控件 12–16px、胶囊按钮/分段控件；
+ * - 状态色只做小圆点/文字（success/warning/destructive/info/skipped），不再做满屏彩色底徽章与彩色 icon 瓦片；
+ * - 领域 token（terminal / canvas / edge / overlay / action）保留，供日志终端、工作流画布、浮层使用。
+ */
 :root {
-  /* 暖橙工作台（Warm Orange Workbench）设计 token — v3 (2026-07, 全站外观改造)
-   * 由「工程蓝图（Engineering Schematic）」替换为 n8n 浅色暖调风格：
-   * 中性灰阶 + 黑色主色 #1F1F1F（v4 黑白化：原为暖橙 #FF6D5A）。保留旧 token 名作为别名，避免大规模 CSS 更新。 */
-  --taskpps-bg: #F5F5F5;
-  --taskpps-bg-soft: #FAFAFA;
-  --taskpps-surface: #FFFFFF;
-  --taskpps-ink: #262626;
-  --taskpps-ink-soft: #525252;
-  --taskpps-ink-muted: #8C8C8C;
-  --taskpps-accent: #1F1F1F;
-  --taskpps-accent-hover: #3A3A3A;
-  --taskpps-accent-soft: #F0F0F0;
-  --taskpps-line: #E0E0E0;
-  --taskpps-line-soft: #E8E8E8;
-  --taskpps-radius-sm: 6px;
-  --taskpps-radius-md: 8px;
-  --taskpps-radius-lg: 12px;
-  --taskpps-shadow: rgba(30, 25, 20, 0.06) 0px 1px 2px, rgba(30, 25, 20, 0.04) 0px 2px 8px;
-  --taskpps-shadow-hover: rgba(30, 25, 20, 0.10) 0px 4px 16px;
-  --taskpps-easing: cubic-bezier(0.76, 0, 0.24, 1);
-  --taskpps-duration-micro: 220ms;
+  --radius: 0.75rem;
 
-  /* 保留旧 token 名作为别名（v2 起的兼容层，指向新 token 值） */
-  --schematic-bg: var(--taskpps-bg);
-  --schematic-bg-soft: var(--taskpps-surface);
-  --schematic-ink: var(--taskpps-ink);
-  --schematic-ink-soft: var(--taskpps-ink-soft);
-  --schematic-ink-muted: var(--taskpps-ink-muted);
-  --schematic-accent: var(--taskpps-accent);
-  --schematic-line: var(--taskpps-line);
-  --schematic-radius-sm: var(--taskpps-radius-sm);
-  --schematic-radius-md: var(--taskpps-radius-md);
-  --schematic-radius-lg: var(--taskpps-radius-lg);
-  --schematic-shadow: var(--taskpps-shadow);
-  --schematic-shadow-hover: var(--taskpps-shadow-hover);
-  --schematic-easing: var(--taskpps-easing);
-  --schematic-duration-micro: var(--taskpps-duration-micro);
+  /* --- 暖中性色（Light）：Apple label + Linear warmer gray --- */
+  --background: #f6f6f5;
+  --foreground: #1d1d1f;
+  --card: #ffffff;
+  --card-foreground: #1d1d1f;
+  --popover: #ffffff;
+  --popover-foreground: #1d1d1f;
+  --primary: #1d1d1f;
+  --primary-foreground: #ffffff;
+  --primary-hover: #000000;
+  --secondary: #efefee;
+  --secondary-foreground: #1d1d1f;
+  --muted: #f2f2f1;
+  /* v10.1 (2026-12-18，Impeccable 低对比修复)：原 #6e6e73 在 secondary #efefee 上仅 4.4:1；
+     微调为 #636368 后在白/卡片/次要底上均 ≥5.19:1，更接近 Apple 的可读次级色。 */
+  --muted-foreground: #636368;
+  --accent: oklch(0 0 0 / 0.048);
+  --accent-foreground: #1d1d1f;
+  --destructive: #d70015;
+  --destructive-foreground: #ffffff;
+  --border: oklch(0 0 0 / 0.09);
+  --input: oklch(0 0 0 / 0.12);
+  --ring: #0071e3;
+  --link: #0071e3;
+  --link-hover: #0077ed;
 
-  --column-bg: var(--taskpps-bg);
-  --column-bg-soft: var(--taskpps-bg-soft);
-  --column-ink: var(--taskpps-ink);
-  --column-ink-soft: var(--taskpps-ink-soft);
-  --column-accent: var(--taskpps-accent);
-  --column-line: var(--taskpps-line);
-  --column-radius-sm: var(--taskpps-radius-sm);
-  --column-radius-md: var(--taskpps-radius-md);
-  --column-radius-lg: var(--taskpps-radius-lg);
-  --column-shadow: var(--taskpps-shadow);
-  --column-shadow-hover: var(--taskpps-shadow-hover);
-  --column-easing: var(--taskpps-easing);
-  --column-duration-micro: var(--taskpps-duration-micro);
+  /* v10.1：原 #248a3d 在白/纸面上 4.1–4.4:1；改为更深一档的绿，保证成功状态文字达到 WCAG AA。 */
+  --success: #1e7a34;
+  --success-foreground: #ffffff;
+  --warning: #b25000;
+  --warning-foreground: #ffffff;
+  --info: #0071e3;
+  --info-foreground: #ffffff;
+  --skipped: #8e8e93;
+  --skipped-foreground: #ffffff;
+  --overlay: oklch(0.2 0 0 / 0.28);
+  --action: var(--primary);
+  --action-foreground: var(--primary-foreground);
 
-  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
-  line-height: 1.5;
-  font-weight: 400;
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-}
+  /* 图表：主趋势线只用墨色（Apple/Vercel 的克制）；蓝/绿/橙/红只表达特殊点或少量分类 */
+  --chart-1: #1d1d1f;
+  --chart-2: #0071e3;
+  --chart-3: #1e7a34;
+  --chart-4: #b25000;
+  --chart-5: #d70015;
 
-/* 确保 html/body/root 占满视口 */
-html,
-body,
-#root {
-  height: 100%;
-  margin: 0;
-  padding: 0;
-  overflow: hidden;
-}
+  /* 侧栏：暖白玻璃，选中只用中性 wash，不再用蓝色 pill */
+  --sidebar: #f6f6f5;
+  --sidebar-foreground: #1d1d1f;
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: oklch(0 0 0 / 0.055);
+  --sidebar-accent-foreground: #1d1d1f;
+  --sidebar-border: oklch(0 0 0 / 0.08);
+  --sidebar-ring: var(--ring);
 
-body {
-  background: var(--taskpps-bg);
-  color: var(--taskpps-ink);
+  /* 终端 / 画布 / 连线 */
+  --terminal: #111112;
+  --terminal-foreground: #f5f5f7;
+  --terminal-muted: #98989d;
+  --terminal-border: oklch(1 0 0 / 0.10);
+  --canvas: #fbfbfb;
+  --canvas-dot: oklch(0 0 0 / 0.10);
+  --edge: #b8b8bd;
+
+  --shadow-soft: 0 1px 2px 0 rgb(0 0 0 / 0.03), 0 8px 24px -12px rgb(0 0 0 / 0.10);
+  --shadow-float: 0 24px 60px -24px rgb(0 0 0 / 0.22), 0 2px 6px 0 rgb(0 0 0 / 0.05);
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* 中性滚动条（macOS 透明 + WebKit 细条统一为中性灰） */
-* {
-  scrollbar-width: thin;
-  scrollbar-color: var(--taskpps-line) transparent;
-}
-::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
-}
-::-webkit-scrollbar-thumb {
-  background: var(--taskpps-line);
-  border-radius: 6px;
-  border: 2px solid transparent;
-  background-clip: content-box;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: var(--taskpps-ink-muted);
-  background-clip: content-box;
-}
-::-webkit-scrollbar-track {
-  background: transparent;
+.dark {
+  /* --- 近黑（Linear/Vercel）+ Apple 深色材质 --- */
+  --background: #09090a;
+  --foreground: #f5f5f7;
+  --card: #131314;
+  --card-foreground: #f5f5f7;
+  --popover: #1c1c1e;
+  --popover-foreground: #f5f5f7;
+  --primary: #f5f5f7;
+  --primary-foreground: #0a0a0a;
+  --primary-hover: #ffffff;
+  --secondary: #1c1c1e;
+  --secondary-foreground: #f5f5f7;
+  --muted: #202022;
+  --muted-foreground: #98989d;
+  --accent: oklch(1 0 0 / 0.07);
+  --accent-foreground: #f5f5f7;
+  --destructive: #ff453a;
+  --destructive-foreground: #ffffff;
+  --border: oklch(1 0 0 / 0.09);
+  --input: oklch(1 0 0 / 0.14);
+  --ring: #2997ff;
+  --link: #2997ff;
+  --link-hover: #4aa8ff;
+
+  --success: #30d158;
+  --success-foreground: #06210d;
+  --warning: #ffb340;
+  --warning-foreground: #2a1800;
+  --info: #2997ff;
+  --info-foreground: #041a2e;
+  --skipped: #98989d;
+  --skipped-foreground: #111112;
+  --overlay: oklch(0 0 0 / 0.64);
+  --action: var(--primary);
+  --action-foreground: var(--primary-foreground);
+
+  --chart-1: #f5f5f7;
+  --chart-2: #2997ff;
+  --chart-3: #30d158;
+  --chart-4: #ffb340;
+  --chart-5: #ff453a;
+
+  --sidebar: #0a0a0b;
+  --sidebar-foreground: #f5f5f7;
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: oklch(1 0 0 / 0.07);
+  --sidebar-accent-foreground: #f5f5f7;
+  --sidebar-border: oklch(1 0 0 / 0.08);
+  --sidebar-ring: var(--ring);
+
+  --terminal: #0e0e0f;
+  --terminal-foreground: #f5f5f7;
+  --terminal-muted: #98989d;
+  --terminal-border: oklch(1 0 0 / 0.10);
+  --canvas: #101011;
+  --canvas-dot: oklch(1 0 0 / 0.09);
+  --edge: #55555a;
+
+  --shadow-soft: 0 1px 2px 0 rgb(0 0 0 / 0.35), 0 12px 32px -16px rgb(0 0 0 / 0.5);
+  --shadow-float: 0 28px 70px -28px rgb(0 0 0 / 0.7), 0 2px 8px 0 rgb(0 0 0 / 0.4);
 }
 
-/* 文本选区统一为黑灰 */
-::selection {
-  background: rgba(31, 31, 31, 0.25);
+@theme inline {
+  /* v7 (2026-12): 本地 IBM Plex Sans（替换 Inter）；中文回退系统字体；技术标识/数据用 JetBrains Mono */
+  /* v10 (2026-12-18): 以 Inter Variable 近似 SF Pro（Apple/Linear 的 sans 与紧 tracking），
+     显式回退 -apple-system / SF Pro / 中文系统字体；等宽保留 Geist Mono。 */
+  --font-sans: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Display",
+    "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei",
+    ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", "Geist Mono", "JetBrains Mono Variable", ui-monospace,
+    SFMono-Regular, Menlo, Consolas, "Noto Sans Mono CJK SC", "WenQuanYi Zen Hei Mono", monospace;
+  --font-heading: var(--font-sans);
+  --color-link: var(--link);
+  --color-primary-hover: var(--primary-hover);
+
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-overlay: var(--overlay);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-info: var(--info);
+  --color-info-foreground: var(--info-foreground);
+  --color-skipped: var(--skipped);
+  --color-skipped-foreground: var(--skipped-foreground);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-action-foreground: var(--action-foreground);
+  --color-action: var(--action);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --color-foreground: var(--foreground);
+  --color-background: var(--background);
+
+  --color-terminal: var(--terminal);
+  --color-terminal-foreground: var(--terminal-foreground);
+  --color-terminal-muted: var(--terminal-muted);
+  --color-terminal-border: var(--terminal-border);
+  --color-canvas: var(--canvas);
+  --color-canvas-dot: var(--canvas-dot);
+  --color-edge: var(--edge);
+
+  --shadow-soft: var(--shadow-soft);
+  --shadow-float: var(--shadow-float);
+
+  /* v8 (2026-12): 采用 shadcn 官方圆角公式（--radius = 0.625rem） */
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-/* v2 (2026-09, 选区高亮): 深色日志面板上的选区覆盖。
- * 全局黑灰半透明选区在 #111827 深色底上对比度接近 0，用户复制日志时看不到选中的范围；
- * 日志面板用亮色半透明选区，文字色 #d1d5db 在亮灰底上仍可读。 */
-.log-viewer ::selection {
-  background: rgba(255, 255, 255, 0.3);
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+    margin: 0;
+    line-height: 1.5;
+    font-synthesis: none;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    font-kerning: normal;
+    letter-spacing: -0.006em;
+    font-feature-settings: "cv11", "ss01";
+  }
+
+  ::selection {
+    background: color-mix(in oklch, var(--ring) 24%, transparent);
+  }
+
+  /* 中性滚动条：细、低对比、悬浮加深，避免抢占内容注意力 */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in oklch, var(--muted-foreground) 30%, transparent) transparent;
+  }
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: color-mix(in oklch, var(--muted-foreground) 28%, transparent);
+    border-radius: 999px;
+    border: 3px solid transparent;
+    background-clip: content-box;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: color-mix(in oklch, var(--muted-foreground) 50%, transparent);
+    background-clip: content-box;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  /* 数字对比场景统一等宽数字，避免表格/统计跳动 */
+  .tabular-nums,
+  [data-slot="table"] td,
+  [data-slot="table"] th {
+    font-variant-numeric: tabular-nums;
+  }
 }
 
-/* ProLayout 内容区域高度传递 */
-.ant-pro-layout {
-  height: 100%;
-}
-.ant-pro-layout .ant-pro-layout-content {
-  height: 100% !important;
-  overflow: hidden !important;
-}
-.ant-pro-layout .ant-pro-layout-children-content-wrap {
-  height: 100%;
-}
+@layer components {
+  /*
+   * Markdown 内容（插件说明、运行结果）：把 typography 的颜色全部桥接到语义 token，
+   * 这样暗色模式下无需在调用点散落 dark: 覆盖。
+   */
+  .prose {
+    --tw-prose-body: var(--foreground);
+    --tw-prose-headings: var(--foreground);
+    --tw-prose-lead: var(--muted-foreground);
+    --tw-prose-links: var(--primary);
+    --tw-prose-bold: var(--foreground);
+    --tw-prose-counters: var(--muted-foreground);
+    --tw-prose-bullets: var(--border);
+    --tw-prose-hr: var(--border);
+    --tw-prose-quotes: var(--foreground);
+    --tw-prose-quote-borders: var(--border);
+    --tw-prose-captions: var(--muted-foreground);
+    --tw-prose-kbd: var(--foreground);
+    --tw-prose-kbd-shadows: 0 0 0;
+    --tw-prose-code: var(--foreground);
+    --tw-prose-pre-code: var(--terminal-foreground);
+    --tw-prose-pre-bg: var(--terminal);
+    --tw-prose-th-borders: var(--border);
+    --tw-prose-td-borders: var(--border);
+  }
 
-/* 黑白主题：ProLayout sidebar / header 边框 + 头部柔和阴影 */
-.ant-layout-sider {
-  border-right: 1px solid var(--taskpps-line);
-}
-.ant-pro-layout .ant-layout-header,
-.ant-layout-header {
-  border-bottom: 1px solid var(--taskpps-line);
-  background: var(--taskpps-surface);
-}
-/* 注意(2026-07, 全站外观改造): ProLayout 的 sider/menu 走自己的默认 token，
- * 不会继承 ConfigProvider 的 Menu/Layout 组件 token（实测选中态为 ProLayout 默认灰）。
- * 这里用 CSS 显式覆盖，保证「白侧栏 + 暖橙激活态」的设计落地。 */
-.ant-pro-sider {
-  background: var(--taskpps-surface) !important;
-  border-right: 1px solid var(--taskpps-line) !important;
-}
-.ant-pro-sider .ant-menu-item-selected {
-  background: rgba(31, 31, 31, 0.10);
-  color: var(--taskpps-ink);
-}
-.ant-pro-sider .ant-menu-item-selected .anticon {
-  color: var(--taskpps-accent);
-}
-.ant-pro-sider .ant-menu-item:not(.ant-menu-item-selected):hover {
-  background: rgba(31, 31, 31, 0.06);
-}
-.ant-layout-header {
-  background: var(--taskpps-surface) !important;
-}
-/* logo 区：下边框 + 品牌橙 hover */
-.ant-pro-layout .ant-pro-layout-logo {
-  border-bottom: 1px solid var(--taskpps-line);
-  padding: 0 16px;
-}
-/* menu 项字重 */
-.ant-menu-item {
-  font-weight: 500;
-}
+  .prose :where(code):not(:where([class~="not-prose"] *))::before,
+  .prose :where(code):not(:where([class~="not-prose"] *))::after {
+    content: none;
+  }
 
-/* 卡片统一去边框 + 柔和阴影（elevation 声明一次：选阴影） */
-.ant-card {
-  border-color: transparent;
-  box-shadow: var(--taskpps-shadow);
+  .prose :where(code):not(:where(pre *)) {
+    border-radius: calc(var(--radius) * 0.5);
+    background: var(--muted);
+    padding: 0.125rem 0.35rem;
+    font-weight: 500;
+  }
+
+  /* 终端日志深色面板：深浅主题都保持深色锚点，选区在深底上清晰可见 */
+  .log-viewer ::selection {
+    background: oklch(1 0 0 / 0.28);
+  }
 }
 
 /*
- * Issue #60: 运行历史表格进入时不显示滚动条
- * antd Table 设置 scroll.y 后会对 .ant-table-body 设置 overflow-y: scroll，
- * 导致即使内容不足也会一直显示滚动条轨道。改为 auto，仅在内容溢出时显示。
- * 同理 overflow-x: scroll 也会一直显示横向滚动条轨道，改为 auto。
+ * v10 (2026-12-18): 登录氛围背景（Apple 登录页/Linear 深色产品页的极轻光感，不再使用蓝图网格）
+ * 为什么去掉网格：v9 的 48px 网格 + 蓝光被用户视为“AI 生成 SaaS 模板”；Apple 的登录/产品页只用
+ * 极干净的表面与很轻的光照层次。浅色=暖纸白 + 两个 4–7% 的低饱和光斑；深色=纯黑 + 极轻顶部白光与冷蓝氛围。
  */
-.runs-table-container .ant-table-body {
-  overflow-y: auto !important;
-  overflow-x: auto !important;
+.auth-backdrop {
+  background-color: var(--background);
+  background-image:
+    radial-gradient(ellipse 70% 55% at 50% -12%, rgb(255 255 255 / 0.95), transparent 72%),
+    radial-gradient(ellipse 42% 36% at 88% 12%, color-mix(in oklch, var(--link) 7%, transparent), transparent 72%),
+    radial-gradient(ellipse 40% 34% at 8% 88%, color-mix(in oklch, var(--chart-5) 4%, transparent), transparent 72%);
+  background-repeat: no-repeat;
+}
+/* v10.1 (2026-12-18，Impeccable radial-halo)：深色登录页不再用彩色径向光晕（AI 生成感来源），
+   改为纯黑 + 极轻的中性顶部线性光；玻璃卡片本身提供层次，符合 Apple/Vercel 的克制深色表面。 */
+.dark .auth-backdrop {
+  background-color: #000000;
+  background-image: linear-gradient(180deg, rgb(255 255 255 / 0.055), transparent 42%);
+  background-repeat: no-repeat;
 }
 
-/* React Flow 画布占满父容器 */
+/*
+ * v10 (2026-12-18): 登录毛玻璃卡片（Apple/Linear 的玻璃面板）
+ * 为什么用独立 class：Card 基础仍保持普通产品的白色不透明表面；登录页在柔光背景上需要半透明 + blur，
+ * 用不带 @layer 的类覆盖 Tailwind utility，避免与 bg-card/border 的生成顺序不确定。
+ */
+.login-card {
+  background-color: color-mix(in oklch, var(--card) 82%, transparent);
+  border-color: color-mix(in oklch, var(--foreground) 7%, transparent);
+  box-shadow: var(--shadow-float);
+  -webkit-backdrop-filter: blur(28px) saturate(140%);
+  backdrop-filter: blur(28px) saturate(140%);
+}
+.dark .login-card {
+  background-color: oklch(1 0 0 / 0.045);
+  border-color: oklch(1 0 0 / 0.10);
+}
+
+/* React Flow 画布与控件：使用语义 token，跟随主题 */
 .react-flow {
   width: 100%;
   height: 100%;
+  --xy-background-color: var(--canvas);
+  --xy-edge-stroke-default: var(--edge);
+  --xy-edge-stroke-selected: var(--primary);
 }
-
-/* 画布控件（Controls/MiniMap）统一为暖灰圆角 */
 .react-flow__controls {
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   overflow: hidden;
-  box-shadow: var(--taskpps-shadow);
+  box-shadow: var(--shadow-float);
+  border: 1px solid var(--border);
 }
 .react-flow__controls button {
-  background: var(--taskpps-surface);
-  border-bottom: 1px solid var(--taskpps-line);
-  color: var(--taskpps-ink);
+  background: var(--card);
+  border-bottom: 1px solid var(--border);
+  color: var(--foreground);
 }
 .react-flow__controls button:hover {
-  background: var(--taskpps-accent-soft);
+  background: var(--accent);
+}
+.react-flow__controls button:last-child {
+  border-bottom: none;
 }
 .react-flow__minimap {
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   overflow: hidden;
-  box-shadow: var(--taskpps-shadow);
+  box-shadow: var(--shadow-float);
+  border: 1px solid var(--border);
 }
 .react-flow__handle {
-  border-color: var(--taskpps-surface);
+  border-color: var(--card);
 }
-
-/* 连接线工具态颜色（React Flow 未连上时的临时连线） */
 .react-flow__edge.animated path {
   stroke-dasharray: 6 4;
 }
 
-/* 键盘焦点可见性（a11y，不依赖 antd 默认） */
-:focus-visible {
-  outline: 2px solid var(--taskpps-accent);
-  outline-offset: 1px;
+/* 尊重系统减少动效偏好：全局收敛过渡/动画，不改变布局 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

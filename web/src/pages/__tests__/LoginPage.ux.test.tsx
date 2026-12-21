@@ -1,109 +1,80 @@
 /**
- * LoginPage UX 补测（2026-09，QA 审计）。
- *
- * 覆盖维度：提交防重反馈 / 网络异常文案。
- * 背景：现有用例覆盖 Tab 切换、401/409、空字段校验与 redirect；
- * 「请求进行中是否明确 loading」「网络层异常是否给出可理解的中文提示」无覆盖。
- *
- * `it.fails` = 已确认缺陷（Network Error 原样透出；修复后改回 it）。
- * v2 (2026-09, issue #222): 网络异常已映射为中文提示，用例已转为常规断言。
+ * 登录页提交防重与网络异常 UX 测试（v2 2026-12 重写，真实 React Query pending 状态）
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor, fireEvent } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { screen, waitFor, renderWithProviders, userEvent } from '@/test/render'
+import LoginPage from '@/pages/LoginPage'
 
-const mockLoginMutate = vi.fn()
-const mockLoginIsPending = vi.fn(() => false)
-const mockMessageError = vi.fn()
-const mockMessageSuccess = vi.fn()
-
-vi.mock('@/api/auth', () => ({
-  useLogin: () => ({ mutateAsync: mockLoginMutate, isPending: mockLoginIsPending() }),
-  useRegister: () => ({ mutateAsync: vi.fn(), isPending: false }),
+const client = vi.hoisted(() => ({
+  post: vi.fn(),
+  get: vi.fn(),
+  getToken: vi.fn<() => string | null>(() => null),
   setToken: vi.fn(),
   clearToken: vi.fn(),
-  getToken: vi.fn(() => null),
 }))
 
-vi.mock('@/components/TaskPpsLogo', () => ({
-  default: () => <div data-testid="taskpps-logo">logo</div>,
+vi.mock('@/api/client', () => ({
+  default: { post: client.post, get: client.get },
+  getToken: client.getToken,
+  setToken: client.setToken,
+  clearToken: client.clearToken,
 }))
 
-vi.mock('antd', async () => {
-  const actual = await vi.importActual<typeof import('antd')>('antd')
-  const AppComponent = actual.App as unknown as React.FC & { useApp: () => unknown }
-  AppComponent.useApp = () => ({
-    message: {
-      success: mockMessageSuccess,
-      error: mockMessageError,
-      info: vi.fn(),
-      warning: vi.fn(),
-      loading: vi.fn(),
-      destroy: vi.fn(),
-    },
-    modal: { confirm: vi.fn() },
-    notification: { success: vi.fn(), error: vi.fn() },
-  })
-  return { ...actual, App: AppComponent }
-})
-
-const LoginPage = (await import('../LoginPage')).default
-
-function renderLoginPage() {
-  return render(
-    <MemoryRouter initialEntries={['/login']}>
-      <LoginPage />
-    </MemoryRouter>,
-  )
+const fakeUser = {
+  id: 1,
+  username: 'alice',
+  nickname: 'Alice',
+  role: 'user',
+  avatar: '',
+  is_active: true,
 }
 
-function fillLoginForm(container: HTMLElement) {
-  fireEvent.change(screen.getByPlaceholderText('请输入用户名'), { target: { value: 'alice' } })
-  fireEvent.change(screen.getByPlaceholderText('请输入密码'), { target: { value: 'pass123' } })
-  return container
+async function fillAndSubmit(user: ReturnType<typeof userEvent.setup>) {
+  await user.type(screen.getByLabelText(/用户名/), 'alice')
+  await user.type(screen.getByLabelText(/密码/), 'secret123')
+  await user.click(screen.getByRole('button', { name: '登录' }))
 }
 
 beforeEach(() => {
-  mockLoginMutate.mockReset()
-  mockLoginIsPending.mockReset()
-  mockLoginIsPending.mockReturnValue(false)
-  mockMessageError.mockReset()
-  mockMessageSuccess.mockReset()
+  client.post.mockReset()
+  client.getToken.mockReset().mockReturnValue(null)
+  localStorage.clear()
 })
 
-describe('LoginPage UX-提交防重反馈', () => {
-  it('UX-登录请求进行中提交按钮进入 loading（阻止重复提交）', () => {
-    mockLoginIsPending.mockReturnValue(true)
-    const { container } = renderLoginPage()
+describe('LoginPage UX — 提交防重反馈', () => {
+  it('UX-登录请求进行中按钮进入 pending（禁用+文案变化），重复点击不会二次提交', async () => {
+    const user = userEvent.setup()
+    let resolveLogin!: (value: unknown) => void
+    client.post.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveLogin = resolve
+        }),
+    )
+    renderWithProviders(<LoginPage />, { route: '/login' })
+    await fillAndSubmit(user)
 
-    const submit = container.querySelector('button[type="submit"]') as HTMLButtonElement
-    expect(submit.className).toContain('ant-btn-loading')
-  })
+    const pendingButton = await screen.findByRole('button', { name: /登录中/ })
+    expect(pendingButton).toBeDisabled()
+    expect(pendingButton).toHaveAttribute('aria-busy', 'true')
+    await user.click(pendingButton)
+    expect(client.post).toHaveBeenCalledTimes(1)
+    expect(client.setToken).not.toHaveBeenCalled()
 
-  it('UX-登录请求进行中重复点击不会二次提交', () => {
-    mockLoginIsPending.mockReturnValue(true)
-    const { container } = renderLoginPage()
-    fillLoginForm(container)
-
-    const submit = container.querySelector('button[type="submit"]') as HTMLButtonElement
-    fireEvent.click(submit)
-    fireEvent.click(submit)
-
-    expect(mockLoginMutate).not.toHaveBeenCalled()
+    resolveLogin({
+      data: { access_token: 'tok', token_type: 'bearer', user: fakeUser },
+    })
+    await waitFor(() => expect(client.setToken).toHaveBeenCalledWith('tok'))
   })
 })
 
-describe('LoginPage UX-网络异常文案', () => {
+describe('LoginPage UX — 网络异常文案', () => {
   it('UX-网络层异常时展示可理解的中文提示，而不是原始 "Network Error"', async () => {
-    mockLoginMutate.mockRejectedValue(new Error('Network Error'))
-    const { container } = renderLoginPage()
-    fillLoginForm(container)
-
-    fireEvent.click(container.querySelector('button[type="submit"]') as HTMLButtonElement)
-
-    await waitFor(() => expect(mockMessageError).toHaveBeenCalled())
-    const shown = String(mockMessageError.mock.calls[0]?.[0] ?? '')
-    expect(shown).toMatch(/网络|连接|服务不可用|稍后重试/)
-    expect(shown).not.toBe('Network Error')
+    const user = userEvent.setup()
+    client.post.mockRejectedValueOnce(new Error('Network Error'))
+    renderWithProviders(<LoginPage />, { route: '/login' })
+    await fillAndSubmit(user)
+    expect(await screen.findByText('网络连接失败，请检查网络后重试')).toBeInTheDocument()
+    expect(screen.queryByText('Network Error')).not.toBeInTheDocument()
   })
 })

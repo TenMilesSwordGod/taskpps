@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
 import BreadcrumbSwitcher from './BreadcrumbSwitcher'
 import type { BreadcrumbSwitchItem } from './BreadcrumbSwitcher'
@@ -40,7 +40,7 @@ describe('<BreadcrumbSwitcher />', () => {
     render(<BreadcrumbSwitcher items={makeItems()} />)
     const hoverTarget = screen.getByTestId('crumb-hover-项目A')
     fireEvent.mouseEnter(hoverTarget)
-    // antd Popover 的 mouseEnterDelay 为 0.3s，需等待
+    // 悬浮 300ms 后弹出浮窗，等待定时器触发
     await waitFor(() => {
       expect(screen.getByTestId('popover-content')).toBeInTheDocument()
     }, { timeout: 500 })
@@ -128,7 +128,7 @@ describe('<BreadcrumbSwitcher />', () => {
     }, { timeout: 500 })
 
     const dotA = screen.getByTestId('dot-a')
-    expect(dotA.className).toContain('bg-blue-500')
+    expect(dotA.className).toContain('bg-primary')
     const dotB = screen.getByTestId('dot-b')
     expect(dotB.className).toContain('bg-transparent')
   })
@@ -172,8 +172,8 @@ describe('<BreadcrumbSwitcher />', () => {
     fireEvent.mouseEnter(screen.getByTestId('crumb-hover-项目'))
     await waitFor(
       () => {
-        // antd Skeleton 渲染带动画的 placeholder
-        const skeleton = document.querySelector('.ant-skeleton')
+        // 迁移后使用 shadcn Skeleton（data-slot="skeleton"）
+        const skeleton = document.querySelector('[data-slot="skeleton"]')
         expect(skeleton).toBeInTheDocument()
       },
       { timeout: 500 },
@@ -189,7 +189,7 @@ describe('<BreadcrumbSwitcher />', () => {
 
   it('末项不显示分隔符 /', () => {
     render(<BreadcrumbSwitcher items={makeItems()} />)
-    const separators = document.querySelectorAll('.text-gray-300')
+    const separators = document.querySelectorAll('[data-testid="breadcrumb-separator"]')
     // 3 个项 → 2 个分隔符
     expect(separators.length).toBe(2)
   })

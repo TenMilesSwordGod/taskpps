@@ -1,6 +1,6 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
-import tsconfigPaths from 'vite-tsconfig-paths';
+import tailwindcss from '@tailwindcss/vite'
 
 // https://vite.dev/config/
 export default defineConfig({
@@ -8,6 +8,8 @@ export default defineConfig({
     // 关闭源码映射体积警告：开发环境 sourcemap 很有用，生产可关掉
     sourcemap: false,
     // 1.5MB 阈值放宽：单 chunk > 2MB 警告
+    // v3 (2026-12): 已移除 antd/@ant-design/Tailwind3 依赖，分包改按新栈（React/Query/Flow/编辑器/Radix UI）组织，
+    // 让重路由页（流水线详情/运行详情）的 CodeMirror、React Flow 各自按需加载并独立缓存。
     chunkSizeWarningLimit: 1500,
     // 用 esbuild 做压缩：比 terser 快 20-40x
     minify: 'esbuild',
@@ -23,8 +25,21 @@ export default defineConfig({
           if (id.includes('react-flow') || id.includes('@xyflow') || id.includes('dagre')) {
             return 'flow-vendor'
           }
-          if (id.includes('@ant-design') || id.includes('antd') || id.includes('rc-')) {
-            return 'antd-vendor'
+          if (id.includes('@codemirror') || id.includes('@lezer')) {
+            return 'editor-vendor'
+          }
+          if (
+            id.includes('@radix-ui') ||
+            id.includes('radix-ui') ||
+            id.includes('lucide-react') ||
+            id.includes('sonner') ||
+            id.includes('cmdk') ||
+            id.includes('next-themes') ||
+            id.includes('react-hook-form') ||
+            id.includes('@hookform') ||
+            id.includes('zod')
+          ) {
+            return 'ui-vendor'
           }
           if (id.includes('@tanstack')) {
             return 'query-vendor'
@@ -38,7 +53,7 @@ export default defineConfig({
           if (id.match(/[\\/]node_modules[\\/](react|react-dom|react-router|react-router-dom|scheduler)[\\/]/)) {
             return 'react-vendor'
           }
-          if (id.match(/[\\/]node_modules[\\/](dayjs|lucide-react|zustand|clsx|axios)[\\/]/)) {
+          if (id.match(/[\\/]node_modules[\\/](dayjs|zustand|axios)[\\/]/)) {
             return 'misc-vendor'
           }
           return 'vendor'
@@ -52,7 +67,7 @@ export default defineConfig({
   },
   plugins: [
     react(),
-    tsconfigPaths(),
+    tailwindcss(),
   ],
   resolve: {
     alias: {

@@ -3,13 +3,22 @@ import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLi
 import { EditorState, Compartment } from '@codemirror/state';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { yaml } from '@codemirror/lang-yaml';
-import { foldGutter, indentOnInput, bracketMatching, foldKeymap } from '@codemirror/language';
+import {
+  foldGutter,
+  indentOnInput,
+  bracketMatching,
+  foldKeymap,
+  HighlightStyle,
+  syntaxHighlighting,
+} from '@codemirror/language';
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
 import { searchKeymap, highlightSelectionMatches } from '@codemirror/search';
 import { lintGutter } from '@codemirror/lint';
-import { Alert, Tooltip, Space } from 'antd';
-import AppButton from '@/components/AppButton';
-import { SaveOutlined } from '@ant-design/icons';
+import { tags as t } from '@lezer/highlight';
+import { Save, TriangleAlert } from 'lucide-react';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { SubmitButton } from '@/components/app/submit-button';
 import type { ValidationError } from '@/types';
 import {
   buildVariableTooltipDom,
@@ -25,6 +34,16 @@ import {
  * 此前用 oneDark 深色主题，与浅色画布并排时割裂感强（用户反馈"样式保持统一"）。
  * 移除 oneDark 后 CodeMirror 回落到默认浅色语法高亮（defaultHighlightStyle fallback），
  * 这里仅补充与 nodeTokens.INK 对齐的界面色（gutter/activeLine/选区等）。
+ *
+ * v8 (2026-12): 迁移到 Tailwind v4 语义 token —— 主题色全部引用 CSS 变量。
+ * 为什么用 CSS 变量 + Compartment 而不是按主题重建 EditorView：
+ * - 旧实现写死 #FFFFFF/#334155/#BFDBFE 等 hex，暗色模式下编辑器仍是亮底，与全局主题割裂；
+ * - EditorView.theme 里的颜色写成 var(--...)，<html> 切换 .dark 时浏览器在绘制阶段重算变量值，
+ *   无需重建编辑器（不会丢光标、选区与滚动位置）；
+ * - 同时用 Compartment 切换 CodeMirror 的 darkTheme facet，让搜索面板等基座组件也走 &dark 规则；
+ * - 另外原注释声称的 defaultHighlightStyle 兜底实际未注册 syntaxHighlighting，
+ *   YAML 并没有语法着色；这里补一份基于语义 token 的 HighlightStyle，
+ *   key/string/number/comment 在浅深两种主题都保持足够对比度。
  */
 
 export interface YamlEditorRef {
@@ -33,19 +52,112 @@ export interface YamlEditorRef {
 }
 
 /**
- * v5 (2026-08): 浅色 CodeMirror 主题 —— 色值与 nodeTokens.INK（n8n 风格）对齐：
- * 白底、slate 系 gutter/文本、淡灰 activeLine，与 DAG 画布并排时视觉统一
+ * v8 (2026-12): 与全局主题联动的 CodeMirror 主题工厂（颜色全部来自 index.css 语义变量）。
+ * 为什么保留 light/dark 两个实例：颜色由 CSS 变量自动切换，但 CodeMirror 基座的
+ * 搜索面板/按钮等使用 &light / &dark 规则，需要同步 darkTheme facet 才能整体跟随主题；
+ * 两实例均为模块级常量，切换只 reconfigure Compartment，不重建编辑器。
  */
-const lightTheme = EditorView.theme({
-  '&': { backgroundColor: '#FFFFFF', color: '#334155' },
-  '.cm-content': { fontFamily: 'ui-monospace, SFMono-Regular, "SF Mono", Consolas, monospace', fontSize: 13 },
-  '.cm-gutters': { backgroundColor: '#F8FAFC', color: '#94A3B8', border: 'none', borderRight: '1px solid #E2E8F0' },
-  '.cm-activeLine': { backgroundColor: 'rgba(148, 163, 184, 0.08)' },
-  '.cm-activeLineGutter': { backgroundColor: 'rgba(148, 163, 184, 0.14)' },
-  '.cm-selectionBackground, &.cm-focused .cm-selectionBackground': { backgroundColor: '#BFDBFE' },
-  '.cm-cursor': { borderLeftColor: '#FF6D5A' },
-  '.cm-matchingBracket': { backgroundColor: 'rgba(148, 163, 184, 0.25)', outline: 'none' },
-});
+function createYamlEditorTheme(dark: boolean) {
+  return EditorView.theme(
+    {
+      '&': {
+        height: '100%',
+        backgroundColor: 'var(--card)',
+        color: 'var(--foreground)',
+      },
+      '.cm-scroller': {
+        fontFamily: 'var(--font-mono)',
+        lineHeight: '1.55',
+      },
+      '.cm-content': {
+        fontFamily: 'var(--font-mono)',
+        fontSize: '13px',
+        caretColor: 'var(--primary)',
+      },
+      // v9 (2026-12): 行号槽改成纸面同色 + 发丝分隔线，避免默认编辑器灰条把面板切成两块
+      '.cm-gutters': {
+        backgroundColor: 'var(--card)',
+        color: 'var(--muted-foreground)',
+        border: 'none',
+        borderRight: '1px solid var(--border)',
+      },
+      '.cm-activeLine': {
+        backgroundColor: 'color-mix(in oklch, var(--muted-foreground) 6%, transparent)',
+      },
+      '.cm-activeLineGutter': {
+        backgroundColor: 'color-mix(in oklch, var(--muted-foreground) 14%, transparent)',
+        color: 'var(--foreground)',
+      },
+      '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': {
+        backgroundColor: 'color-mix(in oklch, var(--ring) 24%, transparent)',
+      },
+      '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--foreground)' },
+      '.cm-matchingBracket': {
+        backgroundColor: 'color-mix(in oklch, var(--ring) 15%, transparent)',
+        outline: '1px solid color-mix(in oklch, var(--ring) 45%, transparent)',
+      },
+      '.cm-selectionMatch': {
+        backgroundColor: 'color-mix(in oklch, var(--warning) 22%, transparent)',
+      },
+      '.cm-foldGutter .cm-gutterElement': { color: 'var(--muted-foreground)' },
+      '.cm-tooltip': {
+        backgroundColor: 'var(--popover)',
+        color: 'var(--popover-foreground)',
+        border: '1px solid var(--border)',
+        borderRadius: 'calc(var(--radius) * 0.8)',
+        boxShadow: 'var(--shadow-float)',
+      },
+      '.cm-highlight-line': {
+        backgroundColor: 'color-mix(in oklch, var(--warning) 24%, transparent)',
+        display: 'inline',
+      },
+      // v9 (2026-12): 搜索面板也跟随语义 token（Ctrl+F 不再出现浏览器默认灰白条）
+      '.cm-panels': {
+        backgroundColor: 'var(--card)',
+        color: 'var(--foreground)',
+        borderColor: 'var(--border)',
+      },
+      '.cm-panels.cm-panels-top': { borderBottom: '1px solid var(--border)' },
+      '.cm-textfield': {
+        backgroundColor: 'var(--background)',
+        color: 'var(--foreground)',
+        border: '1px solid var(--input)',
+        borderRadius: '6px',
+      },
+      '.cm-button': {
+        backgroundColor: 'var(--secondary)',
+        backgroundImage: 'none',
+        color: 'var(--foreground)',
+        border: '1px solid var(--border)',
+        borderRadius: '6px',
+      },
+    },
+    { dark },
+  );
+}
+
+const yamlEditorLightTheme = createYamlEditorTheme(false);
+const yamlEditorDarkTheme = createYamlEditorTheme(true);
+
+/** 当前全局主题是否为暗色（next-themes 在 <html> 上维护 .dark 类） */
+function isDarkDocumentTheme(): boolean {
+  return typeof document !== 'undefined' && document.documentElement.classList.contains('dark');
+}
+
+/** v8 (2026-12): YAML 语法着色 —— 只用语义 token，避免暗色模式出现深色语法色不可读 */
+const yamlHighlightStyle = HighlightStyle.define([
+  { tag: t.comment, color: 'var(--muted-foreground)', fontStyle: 'italic' },
+  {
+    tag: [t.propertyName, t.definition(t.variableName)],
+    color: 'var(--link)',
+    fontWeight: '500',
+  },
+  { tag: t.string, color: 'var(--success)' },
+  { tag: [t.number, t.bool, t.null], color: 'var(--warning)' },
+  { tag: [t.keyword, t.operator], color: 'var(--info)' },
+  { tag: [t.variableName, t.name], color: 'var(--foreground)' },
+  { tag: [t.punctuation, t.separator, t.bracket], color: 'var(--muted-foreground)' },
+]);
 
 /** 变量悬浮所需的数据：YAML 上下文索引 + 调用方注入的项目配置 */
 export interface VariableHoverData {
@@ -75,14 +187,17 @@ export interface YamlEditorProps {
   saving?: boolean;
   /** v3 (2026-09): ${...} 悬浮解析数据；不传则无悬浮提示 */
   variableHover?: VariableHoverData;
+  /** v4 (2026-12): 当前编辑的文件相对路径，展示在工具栏标题旁（只读展示，不参与编辑） */
+  fileLabel?: string;
 }
 
 /** CodeMirror YAML 编辑器组件 */
-const YamlEditor = forwardRef<YamlEditorRef, YamlEditorProps>(function YamlEditor({ value, onChange, error, height = '100%', readOnly = false, onCursorTaskChange, onSave, saving, variableHover }, ref) {
+const YamlEditor = forwardRef<YamlEditorRef, YamlEditorProps>(function YamlEditor({ value, onChange, error, height = '100%', readOnly = false, onCursorTaskChange, onSave, saving, variableHover, fileLabel }, ref) {
   const editorRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
-  const debounceTimerRef = useRef<ReturnType<typeof setTimeout>>();
+  // v8 (2026-12): React 19 类型要求 useRef 必须给初值；未定时为 undefined
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   onChangeRef.current = onChange;
   const onSaveRef = useRef(onSave);
@@ -140,6 +255,8 @@ const YamlEditor = forwardRef<YamlEditorRef, YamlEditorProps>(function YamlEdito
     if (!editorRef.current) return;
 
     const readOnlyCompartment = new Compartment();
+    // v8 (2026-12): darkTheme facet 切换 compartment（初始值按当前 <html> 主题）
+    const themeCompartment = new Compartment();
 
     const updateListener = EditorView.updateListener.of((update) => {
       if (update.docChanged) {
@@ -169,8 +286,11 @@ const YamlEditor = forwardRef<YamlEditorRef, YamlEditorProps>(function YamlEdito
         highlightSelectionMatches(),
         lintGutter(),
         yaml(),
-        // v5 (2026-08): 移除 oneDark，改用与画布统一的浅色主题
-        lightTheme,
+        // v8 (2026-12): 主题与语法着色改用语义 CSS 变量，随 light/dark 自动切换
+        themeCompartment.of(
+          isDarkDocumentTheme() ? yamlEditorDarkTheme : yamlEditorLightTheme,
+        ),
+        syntaxHighlighting(yamlHighlightStyle),
         // v3 (2026-09): ${...} 悬浮展示解析值；数据通过 ref 读取，
         // 扩展本身只创建一次，避免编辑器频繁重建
         hoverTooltip((view, pos) => {
@@ -203,12 +323,6 @@ const YamlEditor = forwardRef<YamlEditorRef, YamlEditorProps>(function YamlEdito
         readOnlyCompartment.of(EditorState.readOnly.of(readOnly)),
         updateListener,
         EditorView.lineWrapping,
-        EditorView.theme({
-          '.cm-highlight-line': {
-            backgroundColor: 'rgba(255, 255, 0, 0.15)',
-            display: 'inline',
-          },
-        }),
       ],
     });
 
@@ -219,9 +333,23 @@ const YamlEditor = forwardRef<YamlEditorRef, YamlEditorProps>(function YamlEdito
 
     viewRef.current = view;
 
+    // v8 (2026-12): 监听 <html> 的 class 变化，让 CodeMirror 基座组件同步浅/深主题规则
+    const themeObserver = new MutationObserver(() => {
+      view.dispatch({
+        effects: themeCompartment.reconfigure(
+          isDarkDocumentTheme() ? yamlEditorDarkTheme : yamlEditorLightTheme,
+        ),
+      });
+    });
+    themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['class'],
+    });
+
     return () => {
       // v7 (2026-08): 卸载时清掉未触发的 debounce，避免组件关闭后回调仍触发父组件 setState
       if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+      themeObserver.disconnect();
       view.destroy();
       viewRef.current = null;
     };
@@ -244,18 +372,44 @@ const YamlEditor = forwardRef<YamlEditorRef, YamlEditorProps>(function YamlEdito
 
   return (
     <div className="flex flex-col h-full">
-      {/* 工具栏 —— v5 (2026-08): 浅色化，与页面工具栏（bg-gray-50 白系）统一 */}
-      <div className="flex items-center justify-between px-3 py-1.5 bg-white border-b border-[#E2E8F0] shrink-0">
-        <span className="text-xs text-[#64748B] font-medium">YAML 编辑器</span>
-        <Space size="small">
+      {/* 工具栏 —— v8 (2026-12): 改用语义 token（bg-card/border-border/text-muted-foreground）
+          v4 (2026-12，第二轮视觉重设计): 去掉自创的 mono「YAML」眉题与 Ctrl+S 键帽装饰，
+          只保留「YAML 编辑器」标题 + 文件名（mono，可省略）+ 保存按钮，和详情页标题区同一克制语气；
+          仍保持 .flex.items-center.justify-between 结构与「不传 onSave 不渲染按钮」契约。 */}
+      {/* v8 (2026-12): 工具栏回归官方 Card 内嵌工具条 —— 标准 44px 高、px-4、border-b；
+          标题用 text-sm font-medium，文件路径用 mono text-xs；保存按钮保持 outline size=sm
+          v12 (2026-12-18): 圆角面板内保留 48px 安静标题条（px-5 + hairline 边）；保存按钮为胶囊。 */}
+      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-transparent px-5">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="shrink-0 text-[14px] font-semibold tracking-[-0.01em] text-foreground">YAML 编辑器</span>
+          {fileLabel && (
+            <span
+              className="min-w-0 truncate font-mono text-xs text-muted-foreground"
+              title={fileLabel}
+            >
+              {fileLabel}
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-1.5">
           {onSave && (
-            <Tooltip title="保存 (Ctrl+S)">
-              <AppButton variant="primary" icon={<SaveOutlined />} onClick={() => saveRef.current()} loading={saving}>
-                保存
-              </AppButton>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <SubmitButton
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  pending={saving}
+                  onClick={() => saveRef.current()}
+                >
+                  {!saving && <Save data-icon="inline-start" aria-hidden="true" />}
+                  保存
+                </SubmitButton>
+              </TooltipTrigger>
+              <TooltipContent>保存 (Ctrl+S)</TooltipContent>
             </Tooltip>
           )}
-        </Space>
+        </div>
       </div>
 
       {/* 编辑器区域 */}
@@ -263,22 +417,24 @@ const YamlEditor = forwardRef<YamlEditorRef, YamlEditorProps>(function YamlEdito
 
       {/* v1 (2026-07): issue #195 — 错误信息统一展示 message + 可选 line/column/path */}
       {error && (
-        <div className="shrink-0 border-t border-[#E2E8F0]">
-          <Alert
-            type="error"
-            showIcon
-            banner
-            message={
-              <span className="text-xs font-mono">
-                {error.line != null && error.column != null
-                  ? `行 ${error.line}:${error.column} — `
-                  : ''}
-                {error.path ? `${error.path}: ` : ''}
-                {error.message}
+        <Alert
+          variant="destructive"
+          className="shrink-0 rounded-none border-x-0 border-b-0 border-t-destructive/20 bg-destructive/[0.05] px-5 py-3"
+        >
+          <TriangleAlert aria-hidden="true" />
+          <AlertTitle>YAML 解析失败</AlertTitle>
+          <AlertDescription className="font-mono text-xs leading-relaxed">
+            {error.line != null && (
+              <span className="mr-1.5 rounded-sm bg-destructive/10 px-1 py-px">
+                {error.column != null
+                  ? `行 ${error.line}:${error.column}`
+                  : `行 ${error.line}`}
               </span>
-            }
-          />
-        </div>
+            )}
+            {error.path ? `${error.path}: ` : ''}
+            {error.message}
+          </AlertDescription>
+        </Alert>
       )}
     </div>
   );

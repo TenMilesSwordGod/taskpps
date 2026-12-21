@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { render, waitFor } from '@testing-library/react';
+import { waitFor } from '@testing-library/react';
+import { renderWithProviders } from '@/test/render';
 import WorkflowEditor from '../WorkflowEditor';
-import { INK } from '@/features/pipelines/nodes/nodeTokens';
 import type { PipelineDetail } from '@/types';
 
 /**
@@ -10,9 +10,8 @@ import type { PipelineDetail } from '@/types';
  * 预期行为：编辑模式的画布背景（容器底色 + 点状图案参数）应与查看模式
  * （PipelineGraph.tsx）保持一致，确保两种模式间切换时视觉连贯。
  *
- * 查看模式配置：
- *   - 容器底色: INK.canvas = #F8FAFC
- *   - 点状背景: variant=Dots, gap=18, size=1, color="#CBD5E1"
+ * v8 (2026-12): 画布底色与点状颜色迁移到语义 token（--canvas / --canvas-dot），
+ * 因此断言改为 class 与 CSS 变量，而非旧硬编码十六进制。
  *
  * RED 阶段：以上断言在修复前因不一致必然失败。
  */
@@ -31,8 +30,8 @@ function factory(): PipelineDetail {
 }
 
 describe('Bug#51 — 编辑模式背景与查看模式一致', () => {
-  it('RED: 容器底色应为 INK.canvas（rgb(248, 250, 252)）', async () => {
-    const { container, unmount } = render(
+  it('容器底色使用 canvas 语义 token', async () => {
+    const { container, unmount } = renderWithProviders(
       <WorkflowEditor
         pipeline={factory()}
         selectedNodeId={null}
@@ -46,17 +45,16 @@ describe('Bug#51 — 编辑模式背景与查看模式一致', () => {
       expect(container.querySelector('.react-flow')).toBeInTheDocument();
     });
 
-    // 最外层 div 的 inline backgroundColor
-    const wrapper = container.firstElementChild as HTMLElement;
+    // 编辑器根容器通过 bg-canvas 绑定 --canvas token
+    const wrapper = container.querySelector('[data-testid="workflow-editor-root"]') as HTMLElement;
     expect(wrapper).not.toBeNull();
-    // 修复前为 #f5f5f5（rgb(245, 245, 245)），非 INK.canvas（rgb(248, 250, 252)）
-    expect(wrapper.style.backgroundColor).toBe('rgb(248, 250, 252)');
+    expect(wrapper).toHaveClass('bg-canvas');
 
     unmount();
   });
 
-  it('RED: 点状 Background gap 应与查看模式一致（gap=18）', async () => {
-    const { container, unmount } = render(
+  it('点状 Background gap 应与查看模式一致（gap=18）', async () => {
+    const { container, unmount } = renderWithProviders(
       <WorkflowEditor
         pipeline={factory()}
         selectedNodeId={null}
@@ -79,8 +77,8 @@ describe('Bug#51 — 编辑模式背景与查看模式一致', () => {
     unmount();
   });
 
-  it('RED: 点状颜色应与查看模式一致（color=#CBD5E1）', async () => {
-    const { container, unmount } = render(
+  it('点状颜色使用 canvas-dot 语义 token', async () => {
+    const { container, unmount } = renderWithProviders(
       <WorkflowEditor
         pipeline={factory()}
         selectedNodeId={null}
@@ -97,8 +95,7 @@ describe('Bug#51 — 编辑模式背景与查看模式一致', () => {
     // （见 node_modules 源码：style={{ '--xy-background-pattern-color-props': color }}）
     const bg = container.querySelector('[data-testid="rf__background"]');
     expect(bg).not.toBeNull();
-    // 修复前 color='#e5e5e5'，查看模式 color='#CBD5E1'
-    expect(bg!.getAttribute('style')).toContain('#CBD5E1');
+    expect(bg!.getAttribute('style')).toContain('var(--canvas-dot)');
 
     unmount();
   });

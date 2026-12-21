@@ -1,6 +1,8 @@
-import { describe, it, expect, vi } from 'vitest';
-import { render, fireEvent, waitFor } from '@testing-library/react';
+import { describe, it, expect } from 'vitest';
+import { fireEvent, waitFor } from '@testing-library/react';
+import { renderWithProviders } from '@/test/render';
 import WorkflowEditor from '../WorkflowEditor';
+import { findContextMenuItem } from './test-utils';
 import type { PipelineDetail } from '@/types';
 
 /**
@@ -25,23 +27,10 @@ function makePipeline(): PipelineDetail {
   };
 }
 
-function findMenuItem(container: HTMLElement, text: string): HTMLElement | null {
-  const fixedContainers = container.querySelectorAll('div[style*="position: fixed"]');
-  for (const fixedDiv of fixedContainers) {
-    if (fixedDiv.getAttribute('style')?.includes('width: 0') ||
-        fixedDiv.getAttribute('style')?.includes('height: 0')) continue;
-    for (const child of fixedDiv.children) {
-      if (child instanceof HTMLElement && child.textContent?.trim() === text) {
-        return child;
-      }
-    }
-  }
-  return null;
-}
 
 describe('Pipeline 节点右键菜单', () => {
   it('右键 Pipeline 节点应含"添加 SubPipeline"', async () => {
-    const { container, unmount } = render(
+    const { container, unmount } = renderWithProviders(
       <WorkflowEditor
         pipeline={makePipeline()}
         selectedNodeId={null}
@@ -60,7 +49,7 @@ describe('Pipeline 节点右键菜单', () => {
     fireEvent.contextMenu(pipelineNode!, { clientX: 100, clientY: 100 });
 
     await waitFor(() => {
-      const item = findMenuItem(container, '添加 SubPipeline');
+      const item = findContextMenuItem('添加 SubPipeline');
       expect(item, '右键菜单应包含"添加 SubPipeline"').not.toBeNull();
     });
 

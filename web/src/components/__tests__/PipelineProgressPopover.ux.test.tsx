@@ -9,10 +9,12 @@
  * v2 (2026-09, issue #219/#221): 键盘 focus 打开与失败提示已实现，用例已转为常规断言。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor, fireEvent } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { renderWithProviders, screen, waitFor, fireEvent } from '@/test/render'
 import PipelineProgressPopover from '../PipelineProgressPopover'
 import type { TaskRunResponse } from '@/types'
+
+// v3 (2026-12): 迁移后统一用 renderWithProviders（提供 Query/Tooltip/Theme 上下文），
+// 不再手写 QueryClientProvider Wrapper；断言保持不变。
 
 function makeTask(overrides: Partial<TaskRunResponse> = {}): TaskRunResponse {
   return {
@@ -35,11 +37,6 @@ function makeTask(overrides: Partial<TaskRunResponse> = {}): TaskRunResponse {
 const mockFetch = vi.fn()
 vi.stubGlobal('fetch', mockFetch)
 
-function Wrapper({ children }: { children: React.ReactNode }) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
-  return <QueryClientProvider client={qc}>{children}</QueryClientProvider>
-}
-
 beforeEach(() => {
   mockFetch.mockReset()
 })
@@ -47,12 +44,10 @@ beforeEach(() => {
 describe('<PipelineProgressPopover /> UX-错误态', () => {
   it('UX-任务详情拉取失败时浮层展示失败提示，而不是静默停留旧数据', async () => {
     mockFetch.mockRejectedValue(new Error('Network Error'))
-    render(
-      <Wrapper>
-        <PipelineProgressPopover runId="run-1">
-          <span data-testid="trigger">hover me</span>
-        </PipelineProgressPopover>
-      </Wrapper>,
+    renderWithProviders(
+      <PipelineProgressPopover runId="run-1">
+        <span data-testid="trigger">hover me</span>
+      </PipelineProgressPopover>,
     )
 
     fireEvent.mouseEnter(screen.getByTestId('trigger'))
@@ -65,12 +60,10 @@ describe('<PipelineProgressPopover /> UX-错误态', () => {
 describe('<PipelineProgressPopover /> UX-键盘可达', () => {
   it('UX-键盘聚焦触发元素时可打开任务进度浮层（而非仅 hover）', async () => {
     mockFetch.mockResolvedValue({ ok: true, json: async () => ({ tasks: [makeTask()] }) })
-    render(
-      <Wrapper>
-        <PipelineProgressPopover runId="run-1">
-          <button type="button" data-testid="trigger">查看任务</button>
-        </PipelineProgressPopover>
-      </Wrapper>,
+    renderWithProviders(
+      <PipelineProgressPopover runId="run-1">
+        <button type="button" data-testid="trigger">查看任务</button>
+      </PipelineProgressPopover>,
     )
 
     fireEvent.focus(screen.getByTestId('trigger'))

@@ -1,255 +1,336 @@
-import { useRef, useState, useCallback, useEffect } from 'react';
-import { Popover, Skeleton, Input } from 'antd';
-import { SearchOutlined } from '@ant-design/icons';
-import type { ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Search } from 'lucide-react'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Input } from '@/components/ui/input'
+import { Skeleton } from '@/components/ui/skeleton'
+import { cn } from '@/lib/utils'
 
 /** 面包屑切换选项 */
 export interface BreadcrumbSwitchOption {
-  key: string;
-  label: string;
+  key: string
+  label: string
   /** 悬浮文字提示（用于截断项） */
-  tooltip?: string;
+  tooltip?: string
 }
 
 /** 单个面包屑项 */
 export interface BreadcrumbSwitchItem {
-  label: string;
+  label: string
   /** 点击跳转链接 */
-  href?: string;
+  href?: string
   /** 点击回调 */
-  onClick?: () => void;
+  onClick?: () => void
   /** 悬浮浮窗内选项列表（有此项时触发悬浮浮窗） */
-  options?: BreadcrumbSwitchOption[];
+  options?: BreadcrumbSwitchOption[]
   /** 当前选中项的 key */
-  currentKey?: string;
+  currentKey?: string
   /** 切换回调 */
-  onSwitch?: (key: string) => void;
+  onSwitch?: (key: string) => void
   /** 选项列表是否加载中 */
-  loading?: boolean;
+  loading?: boolean
   /** 浮窗标题文本 */
-  popoverTitle?: string;
+  popoverTitle?: string
   /** 浮窗打开时的回调（用于按需加载数据） */
-  onPopoverOpen?: () => void;
+  onPopoverOpen?: () => void
 }
 
 interface BreadcrumbSwitcherProps {
-  items: BreadcrumbSwitchItem[];
+  items: BreadcrumbSwitchItem[]
 }
 
 /**
- * 面包屑悬浮切换组件。
- * 渲染面包屑样式项列表；有 options 的项悬停 300ms 后弹出浮窗，
- * 选择后触发 onSwitch，同时在浮窗内支持搜索过滤。
+ * 面包屑悬浮切换组件（v2 2026-12 迁移到 Radix Popover + shadcn Input/Skeleton）
+ *
+ * 为什么这么写：
+ * - 旧版依赖 AntD Popover 的 trigger=['hover'] + 300ms 延迟；Radix 不内置悬浮触发，
+ *   这里保留 300ms 进入/150ms 离开延迟（避免快速划过误弹），同时支持键盘聚焦/Esc 关闭；
+ * - 搜索、分页滚动加载（每批 20 条）、首次打开按需加载回调、切换后关闭等行为全部保留；
+ * - 所有 data-testid 契约保留（popover-content/search/list/empty/option-x/dot-x），
+ *   便于既有测试迁移；颜色改为语义 token（选中态 bg-accent/bg-primary）。
  */
 export default function BreadcrumbSwitcher({ items }: BreadcrumbSwitcherProps) {
   return (
-    <nav aria-label="面包屑" className="flex items-center text-sm text-gray-500 -ml-1">
+    <nav aria-label="面包屑" className="flex items-center text-sm text-muted-foreground">
       {items.map((item, idx) => (
-        <BreadcrumbItem key={idx} item={item} isLast={idx === items.length - 1} />
+        <span key={idx} className="inline-flex items-center">
+          <BreadcrumbEntry item={item} isLast={idx === items.length - 1} />
+          {idx < items.length - 1 && (
+            <span
+              aria-hidden="true"
+              data-testid="breadcrumb-separator"
+              className="mx-1 text-border"
+            >
+              /
+            </span>
+          )}
+        </span>
       ))}
     </nav>
-  );
+  )
 }
 
-/** 单个面包屑项 */
-function BreadcrumbItem({
-  item,
-  isLast,
-}: {
-  item: BreadcrumbSwitchItem;
-  isLast: boolean;
-}) {
-  const { label, href, onClick, onSwitch, options, loading } = item;
+function BreadcrumbEntry({ item, isLast }: { item: BreadcrumbSwitchItem; isLast: boolean }) {
+  const { label, href, onClick, onSwitch, options, loading } = item
 
-  // 无浮窗切换能力（无 onSwitch 且无有效 options）→ 普通链接或纯文本
-  // v1 (2026-07): onSwitch/loading 存在时即使 options 为空也要渲染为 hover 项
-  // loading 态需要 hover 能力以展示骨架
+  // 无浮窗切换能力（无 onSwitch 且无有效 options）→ 普通链接/按钮/纯文本
+  // v1 (2026-07): loading 存在时即使 options 为空也要渲染为浮窗项，便于展示骨架
   if (!onSwitch && !loading && (!options || options.length === 0)) {
-    const commonClass =
-      'px-1 py-0.5 rounded transition-colors' +
-      (href || onClick ? ' hover:bg-blue-50 hover:text-blue-600 cursor-pointer' : '');
-
-    const inner = href ? (
-      <a className={commonClass} href={href}>
-        {label}
-      </a>
-    ) : onClick ? (
-      <span className={commonClass} onClick={onClick}>
-        {label}
-      </span>
-    ) : (
-      <span className={`${commonClass}${isLast ? ' text-gray-800 font-medium' : ''}`}>{label}</span>
-    );
-
+    if (href) {
+      return (
+        <a
+          href={href}
+          className={cn(
+            'rounded px-1 py-0.5 transition-colors hover:bg-muted hover:text-foreground',
+            isLast && 'font-medium text-foreground',
+          )}
+        >
+          {label}
+        </a>
+      )
+    }
+    if (onClick) {
+      return (
+        <button
+          type="button"
+          onClick={onClick}
+          className={cn(
+            'rounded px-1 py-0.5 transition-colors hover:bg-muted hover:text-foreground',
+            isLast && 'font-medium text-foreground',
+          )}
+        >
+          {label}
+        </button>
+      )
+    }
     return (
-      <span className="flex items-center">
-        {inner}
-        {!isLast && <span className="mx-1 text-gray-300">/</span>}
+      <span
+        className={cn(
+          'px-1 py-0.5',
+          isLast && 'font-medium text-foreground',
+        )}
+      >
+        {label}
       </span>
-    );
+    )
   }
 
-  // 有浮窗选项 → 悬浮切换
-  return (
-    <BreadcrumbHoverItem item={item} isLast={isLast} />
-  );
+  return <BreadcrumbHoverItem item={item} isLast={isLast} />
 }
 
-/** 带悬浮浮窗的面包屑项 */
-function BreadcrumbHoverItem({
-  item,
-  isLast,
-}: {
-  item: BreadcrumbSwitchItem;
-  isLast: boolean;
-}) {
-  const { label, options, currentKey, onSwitch, loading, popoverTitle, onPopoverOpen } = item;
-  const [open, setOpen] = useState(false);
-  const [searchText, setSearchText] = useState('');
-  const [visibleCount, setVisibleCount] = useState(20);
-  const leaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const popoverRef = useRef<HTMLDivElement>(null);
-  // 仅在首次打开时触发回调（后续 hover 不再重复请求）
-  const openedRef = useRef(false);
+function BreadcrumbHoverItem({ item, isLast }: { item: BreadcrumbSwitchItem; isLast: boolean }) {
+  const { label, options = [], currentKey, onSwitch, loading, popoverTitle, onPopoverOpen } = item
+  const [open, setOpen] = useState(false)
+  const [searchText, setSearchText] = useState('')
+  const [visibleCount, setVisibleCount] = useState(20)
+  const enterTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const leaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const openedRef = useRef(false)
 
-  const filtered = searchText.trim()
-    ? options!.filter((o) => o.label.toLowerCase().includes(searchText.toLowerCase()))
-    : options!;
-
-  const visible = filtered.slice(0, visibleCount);
-  const hasMore = visibleCount < filtered.length;
-
-  /** 滚动时加载更多 */
-  const handleScroll = useCallback(
-    (e: React.UIEvent<HTMLDivElement>) => {
-      if (!hasMore) return;
-      const target = e.currentTarget;
-      if (target.scrollHeight - target.scrollTop - target.clientHeight < 30) {
-        setVisibleCount((prev) => prev + 20);
-      }
-    },
-    [hasMore],
-  );
-
-  /** 选项切换 */
-  const handleSelect = useCallback(
-    (key: string) => {
-      onSwitch?.(key);
-      setOpen(false);
-    },
-    [onSwitch],
-  );
-
-  /** 清理离开定时器 */
-  const clearLeaveTimer = useCallback(() => {
+  const openNow = useCallback(() => {
     if (leaveTimerRef.current) {
-      clearTimeout(leaveTimerRef.current);
-      leaveTimerRef.current = null;
+      clearTimeout(leaveTimerRef.current)
+      leaveTimerRef.current = null
     }
-  }, []);
+    if (!openedRef.current && onPopoverOpen) {
+      openedRef.current = true
+      onPopoverOpen()
+    }
+    setOpen(true)
+  }, [onPopoverOpen])
 
-  // 关闭时重置搜索和分页（延迟，等动画结束）
+  const scheduleOpen = useCallback(() => {
+    if (enterTimerRef.current) clearTimeout(enterTimerRef.current)
+    if (leaveTimerRef.current) {
+      clearTimeout(leaveTimerRef.current)
+      leaveTimerRef.current = null
+    }
+    enterTimerRef.current = setTimeout(() => {
+      enterTimerRef.current = null
+      openNow()
+    }, 300)
+  }, [openNow])
+
+  const scheduleClose = useCallback(() => {
+    if (enterTimerRef.current) {
+      clearTimeout(enterTimerRef.current)
+      enterTimerRef.current = null
+    }
+    if (leaveTimerRef.current) clearTimeout(leaveTimerRef.current)
+    leaveTimerRef.current = setTimeout(() => {
+      leaveTimerRef.current = null
+      setOpen(false)
+    }, 150)
+  }, [])
+
+  // 清理未触发的定时器，避免卸载后 setState
+  useEffect(() => {
+    return () => {
+      if (enterTimerRef.current) clearTimeout(enterTimerRef.current)
+      if (leaveTimerRef.current) clearTimeout(leaveTimerRef.current)
+    }
+  }, [])
+
+  // 关闭后延迟重置搜索与分页，等待收起动画结束
   useEffect(() => {
     if (!open) {
       const t = setTimeout(() => {
-        setSearchText('');
-        setVisibleCount(20);
-      }, 200);
-      return () => clearTimeout(t);
+        setSearchText('')
+        setVisibleCount(20)
+      }, 200)
+      return () => clearTimeout(t)
     }
-  }, [open]);
+  }, [open])
 
-  // 标题行（搜索框，或加载骨架）
+  const filtered = searchText.trim()
+    ? options.filter((o) => o.label.toLowerCase().includes(searchText.toLowerCase()))
+    : options
+
+  const visible = filtered.slice(0, visibleCount)
+  const hasMore = visibleCount < filtered.length
+
+  const handleScroll = useCallback(
+    (e: React.UIEvent<HTMLDivElement>) => {
+      if (!hasMore) return
+      const target = e.currentTarget
+      if (target.scrollHeight - target.scrollTop - target.clientHeight < 30) {
+        setVisibleCount((prev) => prev + 20)
+      }
+    },
+    [hasMore],
+  )
+
+  const handleSelect = useCallback(
+    (key: string) => {
+      onSwitch?.(key)
+      setOpen(false)
+    },
+    [onSwitch],
+  )
+
+  const handlePopoverOpenChange = useCallback(
+    (next: boolean) => {
+      if (next) {
+        openNow()
+      } else {
+        setOpen(false)
+      }
+    },
+    [openNow],
+  )
+
   const header: ReactNode = loading ? (
-    <Skeleton active paragraph={{ rows: 6 }} title={false} />
+    <div className="flex w-64 flex-col gap-2 p-1" data-testid="popover-loading">
+      <Skeleton className="h-4 w-24" />
+      <Skeleton className="h-8 w-full" />
+      <Skeleton className="h-4 w-full" />
+      <Skeleton className="h-4 w-5/6" />
+      <Skeleton className="h-4 w-2/3" />
+    </div>
   ) : (
-    <div className="flex flex-col gap-2 min-w-[200px]" data-testid="popover-content">
-      {popoverTitle && (
-        <div className="text-xs text-gray-400 truncate">{popoverTitle}</div>
-      )}
-      <Input
-        size="small"
-        prefix={<SearchOutlined />}
-        placeholder="搜索..."
-        value={searchText}
-        onChange={(e) => {
-          setSearchText(e.target.value);
-          setVisibleCount(20);
-        }}
-        allowClear
-        data-testid="popover-search"
-      />
+    <div className="flex min-w-[240px] max-w-[340px] flex-col gap-2" data-testid="popover-content">
+      {popoverTitle && <div className="truncate text-xs text-muted-foreground">{popoverTitle}</div>}
+      <div className="relative">
+        <Search
+          aria-hidden="true"
+          className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
+        />
+        <Input
+          data-testid="popover-search"
+          aria-label="搜索切换项"
+          placeholder="搜索..."
+          className="h-8 pl-8 text-sm"
+          value={searchText}
+          onChange={(e) => {
+            setSearchText(e.target.value)
+            setVisibleCount(20)
+          }}
+        />
+      </div>
       <div
-        className="max-h-[320px] overflow-y-auto"
-        onScroll={handleScroll}
         data-testid="popover-list"
+        className="flex max-h-[320px] flex-col overflow-y-auto"
+        onScroll={handleScroll}
       >
         {visible.length === 0 ? (
-          <div className="text-gray-400 text-center py-2" data-testid="popover-empty">
+          <div className="py-2 text-center text-xs text-muted-foreground" data-testid="popover-empty">
             无匹配结果
           </div>
         ) : (
-          visible.map((opt) => (
-            <div
-              key={opt.key}
-              data-testid={`popover-option-${opt.key}`}
-              className={`flex items-center gap-2 px-2 py-1 cursor-pointer rounded text-sm transition-colors hover:bg-blue-50 ${
-                opt.key === currentKey ? 'bg-blue-50 text-blue-600' : ''
-              }`}
-              onClick={() => handleSelect(opt.key)}
-              title={opt.tooltip || opt.label}
-            >
-              <span
-                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                  opt.key === currentKey ? 'bg-blue-500' : 'bg-transparent'
-                }`}
-                data-testid={`dot-${opt.key}`}
-              />
-              <span className="truncate">{opt.label}</span>
-            </div>
-          ))
+          visible.map((opt) => {
+            const active = opt.key === currentKey
+            return (
+              <button
+                key={opt.key}
+                type="button"
+                data-testid={`popover-option-${opt.key}`}
+                className={cn(
+                  'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors',
+                  active
+                    ? 'bg-accent text-accent-foreground'
+                    : 'text-foreground hover:bg-muted',
+                )}
+                onClick={() => handleSelect(opt.key)}
+                title={opt.tooltip || opt.label}
+              >
+                <span
+                  aria-hidden="true"
+                  data-testid={`dot-${opt.key}`}
+                  className={cn(
+                    'size-1.5 shrink-0 rounded-full',
+                    active ? 'bg-primary' : 'bg-transparent',
+                  )}
+                />
+                <span className="truncate">{opt.label}</span>
+              </button>
+            )
+          })
         )}
         {hasMore && (
-          <div className="text-center text-xs text-gray-400 py-1">
+          <div className="py-1 text-center text-xs text-muted-foreground">
             滚动加载更多 ({visibleCount}/{filtered.length})
           </div>
         )}
       </div>
-      <div className="text-xs text-gray-400 pt-1 border-t border-gray-100">
+      <div className="border-t border-border pt-1 text-xs text-muted-foreground">
         共 {filtered.length} 项
-        {searchText && ` (筛选自 ${options!.length})`}
+        {searchText && ` (筛选自 ${options.length})`}
       </div>
     </div>
-  );
+  )
 
   return (
-    <span className="flex items-center">
-      <Popover
-        content={<div ref={popoverRef}>{header}</div>}
-        trigger={['hover']}
-        mouseEnterDelay={0.3}
-        mouseLeaveDelay={0.15}
-        open={open}
-        onOpenChange={(v) => {
-          clearLeaveTimer();
-          setOpen(v);
-          if (v && !openedRef.current && onPopoverOpen) {
-            openedRef.current = true;
-            onPopoverOpen();
-          }
-        }}
-        placement="bottomLeft"
-        overlayStyle={{ maxWidth: 360 }}
-        destroyOnHidden
-      >
-        <span
-          className="px-1 py-0.5 rounded transition-colors hover:bg-blue-50 hover:text-blue-600 cursor-pointer underline decoration-dotted"
+    <Popover open={open} onOpenChange={handlePopoverOpenChange}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
           data-testid={`crumb-hover-${label}`}
+          className={cn(
+            'rounded px-1 py-0.5 underline decoration-dotted underline-offset-4 transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+            isLast && 'font-medium text-foreground',
+          )}
+          onMouseEnter={scheduleOpen}
+          onMouseLeave={scheduleClose}
+          onFocus={openNow}
+          onBlur={scheduleClose}
         >
           {label}
-        </span>
-      </Popover>
-      {!isLast && <span className="mx-1 text-gray-300">/</span>}
-    </span>
-  );
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        sideOffset={6}
+        className="w-auto p-2"
+        onMouseEnter={() => {
+          if (leaveTimerRef.current) {
+            clearTimeout(leaveTimerRef.current)
+            leaveTimerRef.current = null
+          }
+        }}
+        onMouseLeave={scheduleClose}
+        onOpenAutoFocus={(event) => event.preventDefault()}
+      >
+        {header}
+      </PopoverContent>
+    </Popover>
+  )
 }

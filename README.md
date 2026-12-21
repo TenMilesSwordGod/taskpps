@@ -16,6 +16,7 @@
 - **Agent 远程执行** — WebSocket 节点，断线自动重连
 - **DAG 依赖编排** — 拓扑排序、并发、失败策略（fail / continue）
 - **可观测** — SSE 实时日志、运行历史、状态跟踪
+- **现代化前端** — React 19 + Tailwind v4 + shadcn/ui，三态暗色主题（跟随系统/浅色/深色），Storybook 组件文档
 - **插件化** — 触发器（Cron）、通知器、执行器均可扩展
 - **API 密钥认证** — 可选中间件保护
 - **国际化** — 内建中文 / English
@@ -98,7 +99,7 @@ cd /path/to/your/project
 ppsctl init --register-current-folder
 ppsctl run deploy.yaml TAG=latest
 
-# Web UI（可选）
+# Web UI（可选；React 19 + Tailwind v4 + shadcn/ui）
 cd web && npm install && npm run dev
 
 # 远程 Agent（可选）
@@ -139,8 +140,11 @@ cd cli && go build -o bin/ppsctl .
 # Agent
 cd execution_agent && go test ./... -v
 
-# Web
+# Web（React 19 + Vite + Tailwind v4 + shadcn/ui）
 cd web && npm install && npm run dev
+
+# Web 测试 / 组件文档
+cd web && npm run test && npm run test:e2e && npm run build-storybook
 ```
 
 ## 项目结构
@@ -151,7 +155,8 @@ taskpps/                  # 代码仓库（server / cli / agent / web）
 ├── server/               # Python 后端 — FastAPI + SQLModel + aiosqlite
 │   ├── taskpps/          #   核心包
 │   └── tests/            #   测试
-├── web/                  # React + TypeScript 前端页面
+├── web/                  # React 19 + TypeScript + Tailwind v4 + shadcn/ui 前端
+├── docker/               # Docker 审阅部署与真实种子数据脚本
 ├── execution_agent/      # Go 远程执行节点 — WebSocket
 ├── wiki/                 # 文档
 └── examples/             # 示例

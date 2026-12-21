@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { screen } from '@testing-library/react';
+import { renderWithProviders } from '@/test/render';
 import WorkflowEditor from '../WorkflowEditor';
 import { COMPLEX_SCENARIOS } from './fixtures/complexPipelines';
 import type { PipelineDetail } from '@/types';
@@ -21,7 +22,7 @@ function renderCapturing(pipeline: PipelineDetail, readOnly: boolean) {
   const spy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
     errors.push(args.map((a) => (a instanceof Error ? a.message : String(a))).join(' '));
   });
-  const result = render(
+  const result = renderWithProviders(
     <WorkflowEditor
       pipeline={pipeline}
       selectedNodeId={null}

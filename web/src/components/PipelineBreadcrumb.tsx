@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Skeleton } from 'antd';
+import { Skeleton } from '@/components/ui/skeleton';
 import { useQuery } from '@tanstack/react-query';
 import apiClient from '@/api/client';
 import { useProject } from '@/api/projects';
@@ -177,9 +177,9 @@ export default function PipelineBreadcrumb({
   if (projectLoading && !projectName) {
     return (
       <div className="flex items-center gap-2 py-1 text-sm" data-testid="breadcrumb-loading">
-        <span className="text-gray-500">流水线</span>
-        <span className="text-gray-300">/</span>
-        <Skeleton.Input active size="small" className="!w-20" />
+        <span className="text-muted-foreground">流水线</span>
+        <span className="text-border">/</span>
+        <Skeleton className="h-5 w-20" />
       </div>
     );
   }
