@@ -139,8 +139,12 @@ function renderPage() {
   )
 }
 
-function enterEdit() {
-  fireEvent.click(screen.getByRole('button', { name: /编辑模式/ }))
+async function openDirectEdit() {
+  renderPage()
+  const editor = await screen.findByTestId('yaml-editor')
+  await waitFor(() => expect(yamlState.value).toBe(RAW_YAML))
+  expect(screen.getByTestId('workflow-editor')).toBeInTheDocument()
+  return editor
 }
 
 function setYaml(text: string) {
@@ -157,7 +161,12 @@ function markCanvasDirtyWith(nodes: unknown[], edges: unknown[]) {
   })
 }
 
-describe('PipelineDetailPage v16 — 画布与 YAML 并排实时渲染', () => {
+/**
+ * v17 (2026-12-21，用户反馈「N8N 不需要专门的编辑模式」):
+ * 打开详情页即直接编辑（画布 + YAML 默认并排），移除编辑/查看模式切换；
+ * 改动先累积为草稿，手动点「保存」/ Ctrl+S 才落盘。
+ */
+describe('PipelineDetailPage v17 — 无需编辑模式，直接编辑并手动保存', () => {
   beforeEach(() => {
     mutateById.mockClear()
     wfState.isDirty = false
@@ -170,33 +179,30 @@ describe('PipelineDetailPage v16 — 画布与 YAML 并排实时渲染', () => {
   })
   afterEach(() => cleanup())
 
-  it('查看模式不暴露 YAML 入口；编辑模式默认并排显示画布与 YAML，且 YAML 面板可折叠', async () => {
+  it('打开页面即为可编辑工作台：无编辑/查看模式切换；画布与 YAML 默认并排且 YAML 可折叠', async () => {
     renderPage()
 
-    // 查看模式：只读画布，无独立 YAML 编辑器
-    expect(screen.queryByRole('button', { name: /YAML/ })).not.toBeInTheDocument()
+    // v17: 页面初始就是可编辑态，不再需要先点「编辑模式」；也没有「查看模式」出口
+    expect(screen.queryByRole('button', { name: /编辑模式|查看模式/ })).not.toBeInTheDocument()
+    const editor = await screen.findByTestId('yaml-editor')
+    expect(editor).toBeInTheDocument()
     expect(screen.getByTestId('workflow-editor')).toBeInTheDocument()
-    expect(screen.queryByTestId('yaml-editor')).not.toBeInTheDocument()
-
-    enterEdit()
-    // 默认并排：画布 + YAML 同时可见，页头唯一保存禁用，YAML 工具栏无重复保存
-    expect(await screen.findByTestId('yaml-editor')).toBeInTheDocument()
-    expect(screen.getByTestId('workflow-editor')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /隐藏 YAML/ })).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByRole('button', { name: /保存/ })).toBeDisabled()
+    expect(wfState.readOnly).toBe(false)
     expect(yamlState.value).toBe(RAW_YAML)
     expect(yamlState.showSaveButton).toBe(false)
+    expect(screen.getByRole('button', { name: /隐藏 YAML/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: /^保存$/ })).toBeDisabled()
     // YAML 面板打开时隐藏节点面板，避免 1440/1280 下画布被挤窄
     expect(screen.queryByTestId('node-palette')).not.toBeInTheDocument()
 
-    // 折叠 YAML：画布仍在，节点面板恢复，按钮切为「YAML 编辑器」
+    // 折叠 YAML：画布仍在且继续可编辑，节点面板恢复，按钮切为「YAML 编辑器」
     fireEvent.click(screen.getByRole('button', { name: /隐藏 YAML/ }))
     await waitFor(() => expect(screen.queryByTestId('yaml-editor')).not.toBeInTheDocument())
     expect(screen.getByTestId('workflow-editor')).toBeInTheDocument()
     expect(screen.getByTestId('node-palette')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /YAML 编辑器/ })).toHaveAttribute('aria-pressed', 'false')
 
-    // 重新展开：恢复到并排
+    // 重新展开：恢复并排
     fireEvent.click(screen.getByRole('button', { name: /YAML 编辑器/ }))
     expect(await screen.findByTestId('yaml-editor')).toBeInTheDocument()
     expect(screen.getByTestId('workflow-editor')).toBeInTheDocument()
@@ -204,9 +210,7 @@ describe('PipelineDetailPage v16 — 画布与 YAML 并排实时渲染', () => {
   })
 
   it('YAML 合法改动实时重渲染画布；非法 YAML 保留上一次有效画布并锁定画布编辑', async () => {
-    renderPage()
-    enterEdit()
-    await screen.findByTestId('yaml-editor')
+    await openDirectEdit()
 
     // 合法 YAML → 画布立即跟随解析结果重渲染
     setYaml('name: live-render\npipelines:\n  - name: demo\n    tasks:\n      - name: live-task\n        command: echo live\n')
@@ -231,9 +235,7 @@ describe('PipelineDetailPage v16 — 画布与 YAML 并排实时渲染', () => {
   })
 
   it('画布结构性改动实时同步到 YAML 草稿；折叠等无 YAML 变化的回调不污染草稿', async () => {
-    renderPage()
-    enterEdit()
-    await screen.findByTestId('yaml-editor')
+    await openDirectEdit()
     expect(yamlState.value).toBe(RAW_YAML)
 
     // 折叠/展开等不改变 YAML 的回调：canonical 相同 → 保留原始 YAML 与干净状态
@@ -254,10 +256,8 @@ describe('PipelineDetailPage v16 — 画布与 YAML 并排实时渲染', () => {
     expect(screen.getByRole('button', { name: /保存/ })).toBeEnabled()
   })
 
-  it('保存时冲刷 YAML editor 最新内容，成功后 dirty 清零', async () => {
-    renderPage()
-    enterEdit()
-    await screen.findByTestId('yaml-editor')
+  it('保存时冲刷 YAML editor 最新内容，成功后 dirty 清零（保存按钮回到禁用）', async () => {
+    await openDirectEdit()
 
     setYaml('name: saved-latest\npipelines: []\n')
     fireEvent.click(screen.getByRole('button', { name: /^保存$/ }))
@@ -272,33 +272,31 @@ describe('PipelineDetailPage v16 — 画布与 YAML 并排实时渲染', () => {
     expect(screen.queryByText('未保存')).not.toBeInTheDocument()
   })
 
-  it('退出编辑模式有草稿先确认；确认退出丢弃草稿，重新进入恢复磁盘原文', async () => {
-    renderPage()
-    enterEdit()
-    await screen.findByTestId('yaml-editor')
+  it('折叠 YAML 面板保留草稿、不弹退出确认；重新展开仍显示未保存草稿（可直接编辑）', async () => {
+    await openDirectEdit()
 
     setYaml('name: draft\npipelines: []\n')
-    fireEvent.click(screen.getByRole('button', { name: /查看模式/ }))
-    expect(await screen.findByText(/退出编辑模式将丢失所有未保存的修改/)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /继续编辑/ }))
-    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
-    expect(screen.getByTestId('yaml-editor')).toBeInTheDocument()
+    expect(screen.getByText('未保存')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId('workflow-editor').textContent).toBe('draft'))
 
-    fireEvent.click(screen.getByRole('button', { name: /查看模式/ }))
-    fireEvent.click(await screen.findByRole('button', { name: /确定退出/ }))
+    // v17: 没有退出编辑模式，折叠 YAML 只是工作区布局变化，不能丢弃草稿或弹确认
+    fireEvent.click(screen.getByRole('button', { name: /隐藏 YAML/ }))
     await waitFor(() => expect(screen.queryByTestId('yaml-editor')).not.toBeInTheDocument())
-    expect(screen.getByRole('button', { name: /编辑模式/ })).toBeInTheDocument()
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(screen.getByTestId('workflow-editor')).toBeInTheDocument()
+    expect(screen.getByTestId('node-palette')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^保存$/ })).toBeEnabled()
 
-    // 再进入编辑模式：恢复磁盘原文，而不是被丢弃的草稿
-    enterEdit()
-    expect((await screen.findByTestId('yaml-editor')).textContent).toBe(RAW_YAML)
+    fireEvent.click(screen.getByRole('button', { name: /YAML 编辑器/ }))
+    const reopened = await screen.findByTestId('yaml-editor')
+    expect(reopened).toBeInTheDocument()
+    expect(yamlState.value).toContain('name: draft')
+    expect(screen.getByText('未保存')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /编辑模式|查看模式/ })).not.toBeInTheDocument()
   })
 
-  it('编辑模式 YAML 有未保存草稿时触发运行先确认，确认后才打开运行弹窗', async () => {
-    renderPage()
-    enterEdit()
-    await screen.findByTestId('yaml-editor')
-
+  it('直接编辑存在未保存草稿时触发运行先确认，确认后才打开运行弹窗', async () => {
+    await openDirectEdit()
     setYaml('name: unsaved-run\npipelines: []\n')
     fireEvent.click(screen.getByRole('button', { name: /触发运行/ }))
 

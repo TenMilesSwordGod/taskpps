@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { renderWithProviders, screen, fireEvent, cleanup } from '@/test/render'
+import { renderWithProviders, screen, cleanup } from '@/test/render'
 import { Routes, Route } from 'react-router-dom'
 import type { PipelineDetail } from '@/types'
 
@@ -10,10 +10,11 @@ import type { PipelineDetail } from '@/types'
  * Pydantic schema 未声明的字段（如用户流水线里的裸 `task:` 步骤列表）被静默丢弃，
  * 用户看到的内容与真实文件不一致。
  *
- * 契约：存在 raw_content 时，进入统一编辑模式后并排显示的 YAML 编辑器
+ * 契约：存在 raw_content 时，打开流水线详情直接并排显示的 YAML 编辑器
  * CodeMirror 收到的 value 必须等于 raw_content；缺失时才回退 pipelineToYaml。
  * v15 (2026-12-21，用户反馈): 查看模式不再有独立「YAML 编辑器」入口，YAML 编辑收进编辑模式。
  * v16 (2026-12-21): 编辑模式默认画布 + YAML 并排展示，不再需要切换分段工作区。
+ * v17 (2026-12-21，用户反馈): 移除独立编辑模式，页面打开即可直接编辑（画布 + YAML 默认并排）。
  */
 
 const RAW_YAML = `name: raw-fidelity
@@ -98,9 +99,9 @@ describe('PipelineDetailPage — YAML 编辑器展示文件原文', () => {
   it('存在 raw_content 时编辑器展示原文（保留 task: 等模型未声明字段）', async () => {
     renderPage()
 
-    // v15/v16: 查看模式只保留「编辑模式」入口；进入编辑模式后 YAML 面板默认并排可见
-    expect(screen.queryByRole('button', { name: /YAML 编辑器/ })).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /编辑模式/ }))
+    // v17: 无编辑/查看模式切换，直接进入可编辑工作台；YAML 面板默认并排打开
+    expect(screen.queryByRole('button', { name: /编辑模式|查看模式/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '隐藏 YAML' })).toBeInTheDocument()
 
     // v14 (2026-12): 编辑器按需加载，等待 Suspense 解析完成
     const editor = await screen.findByTestId('yaml-editor')

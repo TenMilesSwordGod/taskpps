@@ -11,11 +11,12 @@ import type { PipelineDetail } from '@/types'
  * 「打字→没保存→关闭→重开」草稿静默蒸发；且关闭无任何确认——与编辑模式
  * （有确认+beforeunload）双标。
  *
- * 契约（v15 2026-12-21 更新为统一编辑模式语义；v16 2026-12-21 改为画布+YAML 并排）：
- *   1. 编辑模式内 YAML 面板折叠/展开保留草稿；dirty 时退出 → 弹确认，确认后丢弃
- *   2. 退出后重新进入 → 恢复磁盘原文而不是已丢弃草稿
- *   3. 未修改时退出 → 直接退出无弹窗
- *   4. 保存成功 → dirty 清零，退出不再弹窗，重新进入显示已保存内容
+ * 契约（v15 2026-12-21 更新为统一编辑模式语义；v16 2026-12-21 改为画布+YAML 并排；
+ * v17 2026-12-21 用户反馈「N8N 不需要专门的编辑模式」移除模式切换）：
+ *   1. 打开页面直接编辑，YAML 面板默认并排；折叠/展开 YAML 面板保留草稿、不弹退出确认
+ *   2. 草稿保留在页面状态，只有手动保存才写回后端
+ *   3. 未修改时保存按钮禁用、无未保存标记
+ *   4. 保存成功 → dirty 清零，折叠/展开仍显示已保存内容（不丢注释/格式）
  */
 
 const REAL_NAME = 'draft-guard-pipeline'
@@ -124,29 +125,22 @@ function renderPage() {
   )
 }
 
-function enterEditMode() {
-  fireEvent.click(screen.getByRole('button', { name: /编辑模式/ }))
+/** v17: 打开页面直接编辑；YAML 面板默认并排打开 */
+async function openYamlDirect() {
+  renderPage()
+  const editor = await screen.findByTestId('yaml-value')
+  return editor.textContent ?? ''
 }
 
-/** v16: 折叠/展开并排的 YAML 面板（编辑模式默认打开） */
 function hideYamlPanel() {
   fireEvent.click(screen.getByRole('button', { name: /隐藏 YAML/ }))
 }
 
 function showYamlPanel() {
-  fireEvent.click(screen.getByRole('button', { name: /YAML 编辑器/ }))
+  fireEvent.click(screen.getByRole('button', { name: /^YAML 编辑器$/ }))
 }
 
-function leaveEditMode() {
-  fireEvent.click(screen.getByRole('button', { name: /查看模式/ }))
-}
-
-async function openYamlInEditMode() {
-  enterEditMode()
-  return (await screen.findByTestId('yaml-value')).textContent ?? ''
-}
-
-describe('YAML 草稿保护（统一编辑模式并排渲染，v16）', () => {
+describe('YAML 草稿保护（直接编辑并排渲染，v17）', () => {
   beforeEach(() => {
     mockPipeline.raw_content = undefined
     yamlMockState.onChange = null
@@ -157,78 +151,66 @@ describe('YAML 草稿保护（统一编辑模式并排渲染，v16）', () => {
     cleanup();
   })
 
-  it('YAML 面板折叠/展开保留草稿；退出 dirty 需确认，取消保留、确认丢弃后重开为磁盘原文', async () => {
+  it('打开即可编辑并与 YAML 并排；折叠/展开 YAML 面板保留草稿且不弹确认', async () => {
     renderPage()
-    const original = await openYamlInEditMode()
+    // v17: 无需先点编辑模式；页面初始即可编辑、画布与 YAML 并排，无编辑/查看切换按钮
+    expect(screen.queryByRole('button', { name: /编辑模式|查看模式/ })).not.toBeInTheDocument()
+    const original = (await screen.findByTestId('yaml-value')).textContent ?? ''
     expect(original).toContain(REAL_NAME)
+    expect(screen.getByTestId('workflow-editor')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^保存$/ })).toBeDisabled()
+    expect(screen.queryByText('未保存')).not.toBeInTheDocument()
 
-    // 用户编辑 → dirty
+    // 用户编辑 → dirty，保存按钮启用
     fireEvent.click(screen.getByTestId('yaml-simulate-edit'))
     expect(screen.getByTestId('yaml-value').textContent).toBe(`${original}\n# user-edited`)
     expect(screen.getByText('未保存')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^保存$/ })).toBeEnabled()
 
-    // 折叠 YAML 面板再展开：草稿不因面板卸载丢失，画布始终保留
+    // 折叠 YAML 面板再展开：草稿不因面板卸载丢失，画布始终保留，不出现丢弃确认
     hideYamlPanel()
     await waitFor(() => expect(screen.queryByTestId('yaml-editor')).not.toBeInTheDocument())
     expect(screen.getByTestId('workflow-editor')).toBeInTheDocument()
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(screen.getByText('未保存')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^保存$/ })).toBeEnabled()
     showYamlPanel()
     expect((await screen.findByTestId('yaml-value')).textContent).toBe(
       `${original}\n# user-edited`,
     )
-
-    // 退出 → 必须出现确认对话框而不是静默丢弃
-    leaveEditMode()
-    await waitFor(() =>
-      expect(screen.getByText(/退出编辑模式将丢失所有未保存的修改/)).toBeInTheDocument(),
-    )
-    expect(screen.getByRole('alertdialog')).toBeInTheDocument()
-
-    // 选择「继续编辑」（取消）→ 编辑器保持打开且草稿仍在
-    fireEvent.click(screen.getByRole('button', { name: /继续编辑/ }))
-    await waitFor(() =>
-      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument(),
-    )
-    expect(screen.getByTestId('yaml-value').textContent).toBe(`${original}\n# user-edited`)
-
-    // 再次退出 → 这次点「确定退出」→ 显式丢弃
-    leaveEditMode()
-    await waitFor(() =>
-      expect(screen.getByText(/退出编辑模式将丢失所有未保存的修改/)).toBeInTheDocument(),
-    )
-    fireEvent.click(screen.getByRole('button', { name: /确定退出/ }))
-    await waitFor(() => expect(screen.queryByTestId('yaml-editor')).not.toBeInTheDocument())
-    expect(screen.getByRole('button', { name: /编辑模式/ })).toBeInTheDocument()
-
-    // 重开 → 应为干净的已保存版本（不含用户编辑痕迹）
-    const reopened = await openYamlInEditMode()
-    expect(reopened).toBe(original)
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
   })
 
-  it('未修改时退出编辑模式直接退出，不弹确认', async () => {
-    renderPage()
-    await openYamlInEditMode()
-    leaveEditMode()
+  it('初始未修改时保存按钮禁用、无未保存标记；折叠/展开面板不改变磁盘原文', async () => {
+    const initial = await openYamlDirect()
+    expect(initial).toContain(REAL_NAME)
+    expect(screen.getByRole('button', { name: /^保存$/ })).toBeDisabled()
+    expect(screen.queryByText('未保存')).not.toBeInTheDocument()
+
+    hideYamlPanel()
     await waitFor(() => expect(screen.queryByTestId('yaml-editor')).not.toBeInTheDocument())
-    expect(screen.queryByText(/退出编辑模式将丢失所有未保存的修改/)).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /编辑模式/ })).toBeInTheDocument()
+    showYamlPanel()
+    expect((await screen.findByTestId('yaml-value')).textContent).toContain(REAL_NAME)
+    expect(screen.queryByText('未保存')).not.toBeInTheDocument()
   })
 
-  it('保存成功后 dirty 清零，退出不再弹确认且重新进入显示已保存内容', async () => {
-    renderPage()
-    await openYamlInEditMode()
+  it('保存成功后 dirty 清零；折叠/展开仍显示已保存内容且重新打开不丢草稿', async () => {
+    await openYamlDirect()
 
     // 编辑置 dirty → 保存（onSuccess 同步触发）→ dirty 应清零
     fireEvent.click(screen.getByTestId('yaml-simulate-edit'))
     fireEvent.click(screen.getByTestId('yaml-simulate-save'))
     const savedDraft = yamlMockState.value
     await waitFor(() => expect(screen.queryByText('未保存')).not.toBeInTheDocument())
+    expect(screen.getByRole('button', { name: /^保存$/ })).toBeDisabled()
 
-    leaveEditMode()
+    // 直接编辑下没有“退出编辑模式”；折叠/展开只切布局，内容保持刚保存的版本
+    hideYamlPanel()
     await waitFor(() => expect(screen.queryByTestId('yaml-editor')).not.toBeInTheDocument())
-    expect(screen.queryByText(/退出编辑模式将丢失所有未保存的修改/)).not.toBeInTheDocument()
-
-    // 重新进入仍显示已保存内容（草稿=已保存内容）
-    const reopened = await openYamlInEditMode()
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    showYamlPanel()
+    const reopened = (await screen.findByTestId('yaml-value')).textContent ?? ''
     expect(reopened).toBe(savedDraft)
+    expect(screen.queryByText('未保存')).not.toBeInTheDocument()
   })
 })

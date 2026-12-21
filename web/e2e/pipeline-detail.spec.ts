@@ -2,14 +2,14 @@ import { test, expect } from '@playwright/test'
 import { login, navigateTo, expectHealthyPage } from './helpers'
 
 /**
- * 流水线详情（YAML/画布/帮助/编辑模式）e2e（真实种子流水线 ci/build-and-test.yaml）
+ * 流水线详情（直接编辑 / 画布 / YAML / 帮助）e2e（真实种子流水线 ci/build-and-test.yaml）
  * 覆盖：从列表进入详情、真实 DAG 画布渲染、帮助面板示例/变量参考、
- * v15（用户反馈「编辑模式和 YAML 编辑器应该合起来」）：查看模式只读无独立 YAML 入口。
- * v16（用户反馈「就不能一边看画布 一边编辑渲染吗？」）：编辑模式默认并排展示画布 + YAML，
- * YAML 合法改动实时重渲染画布，画布结构性改动实时写回 YAML 草稿，共享保存/守卫。
+ * v15/v16（用户反馈）画布 + YAML 并排实时联动。
+ * v17（用户反馈「N8N 不需要专门的编辑模式，可以直接编辑然后手动保存」）：
+ * 打开详情页即为可编辑工作台，无编辑/查看模式切换；改动累积为未保存草稿，手动保存才落盘。
  */
 test.describe('流水线详情与工作流', () => {
-  test('打开种子流水线：画布、帮助、YAML 编辑器与编辑模式切换', async ({ page }) => {
+  test('打开种子流水线：直接编辑、画布/YAML 并排、帮助与手动保存入口', async ({ page }) => {
     await login(page)
     await navigateTo(page, '流水线', /\/pipelines$/)
     await expectHealthyPage(page)
@@ -29,9 +29,18 @@ test.describe('流水线详情与工作流', () => {
     await pipelineLink.click()
     await page.waitForURL(/\/pipelines\/[^/]+\/[^/]+$/)
     await expect(page.getByTestId('workflow-editor-root')).toBeVisible()
-    // 按钮可见文案是「编辑模式」；Tooltip 才是「进入编辑模式」
-    await expect(page.getByRole('button', { name: '编辑模式', exact: true })).toBeVisible()
     await expect(page.getByRole('button', { name: '触发运行' })).toBeVisible()
+
+    // v17: 不再有编辑/查看模式切换；打开即可直接编辑，画布与 YAML 面板默认并排
+    await expect(page.getByRole('button', { name: '编辑模式', exact: true })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: '查看模式', exact: true })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: /隐藏 YAML/ })).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.getByRole('button', { name: '保存', exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: '保存', exact: true })).toBeDisabled()
+    await expect(page.locator('.cm-editor')).toBeVisible()
+    await expect(page.locator('.cm-content')).toContainText('Web 前端构建与测试')
+    await expect(page.locator('.cm-content')).toContainText('审阅演示')
+    await expect(page.getByLabel('节点面板')).toHaveCount(0)
 
     // v14（用户反馈连线/箭头）：画布真实连线、箭头与 Handle 位置检查
     await expect.poll(async () => page.locator('.react-flow__edge').count()).toBeGreaterThan(0)
@@ -66,7 +75,8 @@ test.describe('流水线详情与工作流', () => {
 
     const handleAlignment = await page.evaluate(() => {
       const node = document.querySelector('.react-flow__node[data-id="__task__prepare.install-deps"]')
-      const tile = node?.querySelector('[data-node-kind="task"] > div:not(.react-flow__handle)')
+      // v17: 直接编辑态存在 NodeResizer 控件，需精确取 80px 任务瓦片（不含 resize 线/端口）
+      const tile = node?.querySelector('[data-node-kind="task"] div[class*="rounded-[22px]"]')
       const out = node?.querySelector('.react-flow__handle[data-handleid="out"]')
       if (!node || !tile || !out) return null
       const tileRect = tile.getBoundingClientRect()
@@ -82,55 +92,13 @@ test.describe('流水线详情与工作流', () => {
     expect(Math.abs(handleAlignment!.tileCenterY - handleAlignment!.handleCenterY)).toBeLessThan(2)
     expect(Math.abs(handleAlignment!.tileRight - handleAlignment!.handleCenterX)).toBeLessThan(2)
 
-    // 帮助面板：默认可能收起，展开后切换示例 Pipeline / 变量参考
-    const expandHelp = page.getByRole('button', { name: '展开 Help 面板' })
-    if ((await expandHelp.count()) > 0) await expandHelp.first().click()
-    await expect(page.getByRole('tab', { name: /示例 Pipeline/ })).toBeVisible()
-    await expect(page.getByRole('tab', { name: /变量参考/ })).toBeVisible()
-    await page.getByRole('tab', { name: /变量参考/ }).click()
-    await expect(page.locator('[data-slot="tabs-content"]').filter({ hasText: /变量/ })).toBeVisible()
-
-    // v15：查看模式严格只读——不再有独立「YAML 编辑器」入口
-    await expect(page.getByRole('button', { name: /YAML 编辑器/ })).toHaveCount(0)
-    await expect(page.locator('.cm-editor')).toHaveCount(0)
-
-    // v14（用户反馈点击节点无反应）：查看模式单击任务 → 只读属性框；单击 START → 只读节点说明
-    await page.locator('.react-flow__node[data-id="__task__prepare.install-deps"]').click()
-    await expect(page.getByRole('dialog')).toBeVisible()
-    await expect(page.getByRole('heading', { name: /属性编辑 — install-deps/ })).toBeVisible()
-    await expect(page.getByText('查看节点属性与上下游依赖。')).toBeVisible()
-    await expect(page.getByRole('button', { name: '确认' })).toHaveCount(0)
-    await expect(page.getByLabel(/名称/)).toBeDisabled()
-    await page.getByRole('button', { name: '关闭属性面板' }).click()
-    await expect(page.getByRole('dialog')).toBeHidden()
-
-    await page.locator('.react-flow__node[data-id="__start__"]').click()
-    await expect(page.getByRole('dialog')).toBeVisible()
-    await expect(page.getByRole('heading', { name: /属性编辑 — 开始节点/ })).toBeVisible()
-    await expect(page.getByText(/固定哨兵/)).toBeVisible()
-    await page.keyboard.press('Escape')
-    await expect(page.getByRole('dialog')).toBeHidden()
-
-    // 进入统一编辑模式（v16）：默认并排显示画布与 YAML，节点面板在 YAML 面板打开时隐藏
-    await page.getByRole('button', { name: '编辑模式', exact: true }).click()
-    await expect(page.getByRole('button', { name: '查看模式', exact: true })).toBeVisible()
-    await expect(page.getByRole('button', { name: '保存', exact: true })).toBeVisible()
-    await expect(page.getByRole('button', { name: /隐藏 YAML/ })).toHaveAttribute('aria-pressed', 'true')
-    await expect(page.getByRole('button', { name: '保存', exact: true })).toBeDisabled()
-    await expect(page.getByTestId('workflow-editor-root')).toBeVisible()
-    await expect(page.locator('.cm-editor')).toBeVisible()
-    await expect(page.locator('.cm-content')).toContainText('Web 前端构建与测试')
-    await expect(page.locator('.cm-content')).toContainText('审阅演示')
-    await expect(page.getByLabel('节点面板')).toHaveCount(0)
     // v17 (用户反馈圆点太多太密): Task 只有 in/out 两个端口（无 post）；未配置 post 的分组 post 端口隐藏；
     // 根 Pipeline 容器端口保留锚点但始终不可见
     await expect(
       page.locator('.react-flow__node[data-id="__task__prepare.install-deps"] .react-flow__handle'),
     ).toHaveCount(2)
     await expect(
-      page.locator(
-        '.react-flow__node[data-id="__task__prepare.install-deps"] [data-handleid="post"]',
-      ),
+      page.locator('.react-flow__node[data-id="__task__prepare.install-deps"] [data-handleid="post"]'),
     ).toHaveCount(0)
     const groupPost = page.locator(
       '.react-flow__node[data-id="__pipeline__prepare"] [data-handleid="post"]',
@@ -140,6 +108,60 @@ test.describe('流水线详情与工作流', () => {
     await expect(
       page.locator('.react-flow__node[data-id="__pipeline__"] [data-handleid="in"]'),
     ).toHaveCSS('opacity', '0')
+
+    // v14（用户反馈点击节点无反应）：直接编辑下单击任务 → 可编辑三栏属性框（非只读）
+    await page.locator('.react-flow__node[data-id="__task__prepare.install-deps"]').click()
+    await expect(page.getByRole('dialog')).toBeVisible()
+    await expect(page.getByRole('heading', { name: /属性编辑 — install-deps/ })).toBeVisible()
+    await expect(page.getByRole('button', { name: '确认' })).toBeVisible()
+    await expect(page.getByLabel(/名称/)).toBeEnabled()
+    await expect(page.getByText('查看节点属性与上下游依赖。')).toHaveCount(0)
+    await page.getByRole('button', { name: '关闭属性面板' }).click()
+    await expect(page.getByRole('dialog')).toBeHidden()
+
+    // START 节点只读说明（固定哨兵没有可编辑表单）
+    await page.locator('.react-flow__node[data-id="__start__"]').click()
+    await expect(page.getByRole('dialog')).toBeVisible()
+    await expect(page.getByRole('heading', { name: /属性编辑 — 开始节点/ })).toBeVisible()
+    await expect(page.getByText(/固定哨兵/)).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog')).toBeHidden()
+
+    // 折叠 YAML 面板：画布继续可编辑，节点面板与帮助面板恢复
+    await page.getByRole('button', { name: /隐藏 YAML/ }).click()
+    await expect(page.locator('.cm-editor')).toHaveCount(0)
+    await expect(page.getByTestId('workflow-editor-root')).toBeVisible()
+    await expect(page.getByLabel('节点面板')).toBeVisible()
+
+    // 帮助面板：默认可能收起，展开后切换示例 Pipeline / 变量参考
+    const expandHelp = page.getByRole('button', { name: '展开 Help 面板' })
+    if ((await expandHelp.count()) > 0) await expandHelp.first().click()
+    await expect(page.getByRole('tab', { name: /示例 Pipeline/ })).toBeVisible()
+    await expect(page.getByRole('tab', { name: /变量参考/ })).toBeVisible()
+    await page.getByRole('tab', { name: /变量参考/ }).click()
+    await expect(page.locator('[data-slot="tabs-content"]').filter({ hasText: /变量/ })).toBeVisible()
+
+    // 重新展开 YAML：草稿保留、无模式切换；编辑任务名后实时写回 YAML 草稿
+    await page.getByRole('button', { name: 'YAML 编辑器', exact: true }).click()
+    await expect(page.locator('.cm-editor')).toBeVisible()
+    await expect(page.getByLabel('节点面板')).toHaveCount(0)
+    await page.locator('.react-flow__node[data-id="__task__prepare.install-deps"]').click()
+    await expect(page.getByRole('dialog')).toBeVisible()
+    await page.getByLabel('名称').fill('install-deps-live')
+    await page.getByRole('button', { name: '确认' }).click()
+    await expect(page.getByRole('dialog')).toBeHidden()
+    await expect(page.locator('.cm-content')).toContainText('install-deps-live')
+    await expect(page.getByText('未保存', { exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: '保存', exact: true })).toBeEnabled()
+
+    // 折叠再展开 YAML 面板：未保存草稿不丢、不弹“退出编辑模式”确认（页面始终直接编辑）
+    await page.getByRole('button', { name: /隐藏 YAML/ }).click()
+    await expect(page.locator('.cm-editor')).toHaveCount(0)
+    await expect(page.locator('[role="alertdialog"]')).toHaveCount(0)
+    await expect(page.getByText('未保存', { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: 'YAML 编辑器', exact: true }).click()
+    await expect(page.locator('.cm-content')).toContainText('install-deps-live')
+    await expect(page.getByText('未保存', { exact: true })).toBeVisible()
 
     // v16 实时渲染：在 YAML 中替换为合法新流水线 → 画布立即渲染新节点，标题跟随更新
     await page.locator('.cm-content').click()
@@ -161,57 +183,10 @@ test.describe('流水线详情与工作流', () => {
     await expect(page.getByText('YAML 校验失败')).toBeVisible()
     await expect(page.getByText('当前 YAML 非法，画布展示的是上一次有效版本')).toBeVisible()
     await expect(liveNode).toBeVisible()
+    await expect(page.locator('.react-flow__node[data-id="__task__demo.live-task"]')).toBeVisible()
 
-    // 退出脏草稿需确认，确认后回到只读查看模式并丢弃草稿
-    await page.getByRole('button', { name: '查看模式', exact: true }).click()
-    await expect(page.getByRole('alertdialog')).toBeVisible()
-    await expect(page.getByText(/退出编辑模式将丢失所有未保存的修改/)).toBeVisible()
-    await page.getByRole('button', { name: '继续编辑' }).click()
-    await expect(page.getByRole('alertdialog')).toBeHidden()
-    await expect(page.locator('.cm-editor')).toBeVisible()
-    await page.getByRole('button', { name: '查看模式', exact: true }).click()
-    await page.getByRole('button', { name: '确定退出' }).click()
-    await expect(page.getByRole('button', { name: '编辑模式', exact: true })).toBeVisible()
-    await expect(page.locator('.cm-editor')).toHaveCount(0)
-    await expect(page.locator('h1')).toContainText('Web 前端构建与测试')
-    await expect(page.getByTestId('workflow-editor-root')).toBeVisible()
-
-    // 重新进入编辑模式：并排恢复磁盘原文（被丢弃草稿不残留），YAML 面板可折叠并恢复节点面板
-    await page.getByRole('button', { name: '编辑模式', exact: true }).click()
-    await expect(page.locator('.cm-editor')).toBeVisible()
-    await expect(page.locator('.cm-content')).toContainText('Web 前端构建与测试')
-    await expect(page.locator('.cm-content')).not.toContainText('e2e-live-render')
-    await page.getByRole('button', { name: /隐藏 YAML/ }).click()
-    await expect(page.locator('.cm-editor')).toHaveCount(0)
-    await expect(page.getByTestId('workflow-editor-root')).toBeVisible()
-    await expect(page.getByLabel('节点面板')).toBeVisible()
-    await page.getByRole('button', { name: 'YAML 编辑器', exact: true }).click()
-    await expect(page.locator('.cm-editor')).toBeVisible()
-    await expect(page.getByLabel('节点面板')).toHaveCount(0)
-
-    // v14: 编辑模式单击节点打开可编辑属性框；v16 改名后实时写回 YAML 草稿
-    await page.locator('.react-flow__node[data-id="__task__prepare.install-deps"]').click()
-    await expect(page.getByRole('dialog')).toBeVisible()
-    await expect(page.getByRole('heading', { name: /属性编辑 — install-deps/ })).toBeVisible()
-    await expect(page.getByLabel('名称')).toBeEnabled()
-    await expect(page.getByRole('button', { name: '确认' })).toBeVisible()
-    await page.getByLabel('名称').fill('install-deps-live')
-    await page.getByRole('button', { name: '确认' }).click()
-    await expect(page.getByRole('dialog')).toBeHidden()
-    await expect(page.locator('.cm-content')).toContainText('install-deps-live')
-    await expect(page.getByText('未保存', { exact: true })).toBeVisible()
-    await expect(page.getByRole('button', { name: '保存', exact: true })).toBeEnabled()
-
-    // 画布修改也受未保存守卫保护：退出确认后丢弃，回到查看模式原始版本
-    await page.getByRole('button', { name: '查看模式', exact: true }).click()
-    await expect(page.getByRole('alertdialog')).toBeVisible()
-    await page.getByRole('button', { name: '确定退出' }).click()
-    await expect(page.getByRole('button', { name: '编辑模式', exact: true })).toBeVisible()
-    await expect(page.getByTestId('workflow-editor-root')).toBeVisible()
-    await expect(page.locator('h1')).toContainText('Web 前端构建与测试')
-    const installNode = page.locator('.react-flow__node[data-id="__task__prepare.install-deps"]')
-    await expect(installNode).toBeVisible()
-    await expect(installNode).toContainText('install-deps')
-    await expect(page.locator('.react-flow__node').filter({ hasText: 'install-deps-live' })).toHaveCount(0)
+    // 全程没有编辑/查看模式按钮：改动只在草稿中，测试结束不写回真实种子流水线
+    await expect(page.getByRole('button', { name: '编辑模式', exact: true })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: '查看模式', exact: true })).toHaveCount(0)
   })
 })

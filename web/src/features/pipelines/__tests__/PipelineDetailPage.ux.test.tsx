@@ -2,7 +2,8 @@
  * PipelineDetailPage（编辑模式 YAML 工作区）UX 补测（2026-09，QA 审计）。
  * v15 (2026-12-21，用户反馈): 查看模式严格只读，YAML 编辑收进统一编辑模式；
  * v16 (2026-12-21): 编辑模式默认画布 + YAML 并排展示，YAML 编辑器无需切换标签即可直接输入。
- * 本文件覆盖的未保存标记/离开守卫/保存反馈契约随之迁移到编辑模式。
+ * v17 (2026-12-21，用户反馈「N8N 不需要专门的编辑模式」): 移除编辑模式，打开页面即可直接编辑并手动保存。
+ * 本文件覆盖的未保存标记/离开守卫/保存反馈契约保持，但不再需要先点击「编辑模式」。
  *
  * 覆盖维度：未保存状态可见性 / 离开守卫 / 保存反馈。
  * 背景：现有用例覆盖 raw_content 原文展示；但查看模式下修改 YAML 后
@@ -95,10 +96,9 @@ function renderPage() {
   )
 }
 
-/** v15/v16 (2026-12-21): 进入编辑模式（YAML 面板默认并排打开），返回编辑器输入框 */
+/** v17 (2026-12-21): 页面打开即直接编辑，YAML 面板默认并排打开，返回编辑器输入框 */
 async function openEditor() {
   renderPage()
-  fireEvent.click(screen.getByRole('button', { name: /编辑模式/ }))
   return (await screen.findByLabelText('yaml-input')) as HTMLInputElement
 }
 
@@ -113,7 +113,7 @@ afterEach(() => {
   cleanup()
 })
 
-describe('<PipelineDetailPage /> 编辑模式 YAML UX-未保存状态', () => {
+describe('<PipelineDetailPage /> 直接编辑 YAML UX-未保存状态', () => {
   it('UX-修改 YAML 后展示「未保存」标记，提示用户改动未落盘', async () => {
     const input = await openEditor()
     fireEvent.change(input, { target: { value: RAW_YAML + '\n# changed' } })
@@ -125,7 +125,7 @@ describe('<PipelineDetailPage /> 编辑模式 YAML UX-未保存状态', () => {
     expect(mark.querySelector('span')).toHaveClass('bg-destructive')
   })
 
-  it('UX-编辑模式存在未保存修改时注册 beforeunload 守卫，防止关闭标签页丢失', async () => {
+  it('UX-直接编辑存在未保存修改时注册 beforeunload 守卫，防止关闭标签页丢失', async () => {
     const addSpy = vi.spyOn(window, 'addEventListener')
     const input = await openEditor()
     fireEvent.change(input, { target: { value: RAW_YAML + '\n# changed' } })
@@ -135,16 +135,16 @@ describe('<PipelineDetailPage /> 编辑模式 YAML UX-未保存状态', () => {
   })
 })
 
-describe('<PipelineDetailPage /> 编辑模式 YAML UX-保存反馈', () => {
+describe('<PipelineDetailPage /> 直接编辑 YAML UX-保存反馈', () => {
   it('UX-保存触发接口且携带修改后的内容', async () => {
     const input = await openEditor()
     fireEvent.change(input, { target: { value: 'name: changed\npipelines: []\n' } })
     fireEvent.click(screen.getByText('mock-save'))
 
     expect(mockMutateById).toHaveBeenCalledWith('name: changed\npipelines: []\n', expect.any(Object))
-    // v15 (2026-12-21): 统一编辑模式后顶栏保留「查看模式 / 保存」，不再有“关闭编辑器”
-    expect(screen.getByRole('button', { name: /查看模式/ })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /关闭编辑器/ })).not.toBeInTheDocument()
+    // v17 (2026-12-21): 直接编辑页头只保留 YAML 折叠 / 保存 / 触发运行，不再有编辑/查看模式切换
+    expect(screen.getByRole('button', { name: /保存/ })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /编辑模式|查看模式|关闭编辑器/ })).not.toBeInTheDocument()
   })
 
   it('UX-保存成功后提示「已保存」', async () => {

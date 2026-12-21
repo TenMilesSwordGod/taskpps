@@ -5,9 +5,7 @@ import {
   Code,
   Copy,
   Download,
-  Eye,
   FileImage,
-  Pencil,
   Play,
   Save,
   TriangleAlert,
@@ -82,7 +80,9 @@ import { cn } from '@/lib/utils';
  *   且销毁时机不受页面卸载控制；改用 foundation 的 ConfirmDialog（AlertDialog）
  *   后由页面状态统一管理，关闭/取消/确认都走同一套可访问交互。
  */
-type PendingConfirm = 'exit-edit' | 'discard-yaml' | 'trigger-with-dirty';
+// v17 (2026-12-21，用户反馈「N8N 不需要专门的编辑模式」): 页面直接进入编辑态，不再有退出编辑确认，
+// PendingConfirm 只保留文件模式关闭脏编辑器确认与「有未保存修改仍触发运行」确认。
+type PendingConfirm = 'discard-yaml' | 'trigger-with-dirty';
 
 /**
  * v15 (2026-12-21，用户反馈「编辑模式和 YAML 编辑器应该合起来」)：
@@ -97,12 +97,6 @@ const CONFIRM_COPY: Record<
   PendingConfirm,
   { title: string; description: string; confirmLabel: string; cancelLabel: string }
 > = {
-  'exit-edit': {
-    title: '未保存的修改',
-    description: '退出编辑模式将丢失所有未保存的修改，确定继续？',
-    confirmLabel: '确定退出',
-    cancelLabel: '继续编辑',
-  },
   'discard-yaml': {
     title: '放弃未保存的 YAML 修改？',
     description: '关闭编辑器将丢失未保存的内容。',
@@ -154,12 +148,11 @@ export default function PipelineDetailPage() {
 
   // YAML 编辑器状态
   const [yamlEditorOpen, setYamlEditorOpen] = useState(isFileMode);
-  // v1 (2026-07): issue #206 — 可视化编辑器模式
-  // v15 (2026-12-21): 编辑模式成为唯一编辑工作区，内部用 editTab 区分画布 / YAML
-  const [editMode, setEditMode] = useState(false);
+  // v17 (2026-12-21，用户反馈「N8N 不需要专门的编辑模式，可以直接编辑然后手动保存」):
+  // 移除 editMode / 查看模式切换 —— 打开详情页即为可编辑工作台（画布 + YAML 默认并排）。
+  // 草稿只保存在前端状态，用户手动「保存」/ Ctrl+S 才写回；节点面板随 YAML 折叠展开显隐。
   // v16 (2026-12-21，用户反馈「就不能一边看画布 一边编辑渲染吗？」):
-  // 编辑模式不再是互斥工作区；YAML 面板默认打开，与画布并排同时可见、实时互相渲染，
-  // 可通过页头开关折叠（折叠后恢复节点面板，把宽度还给画布）。
+  // YAML 面板默认打开，与画布并排同时可见、实时互相渲染，可通过页头开关折叠。
   const [yamlPanelOpen, setYamlPanelOpen] = useState(true);
   // v16: 画布重挂序号 —— YAML 合法改动重建画布结构、或 YAML 面板开合改变画布宽度时递增，
   // 通过 key 让 WorkflowEditor 重新读取 pipeline 并 fitView（不改 workflow 域组件内部状态机）。
@@ -171,8 +164,6 @@ export default function PipelineDetailPage() {
   const [editedPipeline, setEditedPipeline] = useState<PipelineDetail | null>(null);
   const yamlEditorRef = useRef<YamlEditorRef>(null);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
-  // v14 (2026-12-21，用户反馈): 查看模式点击任意节点也打开只读属性框（n8n 每个 node 都有属性面板）
-  const [viewNodeDetailsId, setViewNodeDetailsId] = useState<string | null>(null);
   // v6 (2026-08): critique P1 — YAML 草稿保护。
   // 此前每次打开编辑器都 pipelineToYaml() 覆盖 yamlText，「打字→没保存→关闭→重开」
   // 草稿静默蒸发，且与编辑模式（有确认+beforeunload）双标。现在跟踪 dirty：
@@ -221,24 +212,17 @@ export default function PipelineDetailPage() {
     setYamlError(null);
     setEditedPipeline(null);
     setYamlDirty(false);
-    // v15 (2026-12): 路由切换到另一条流水线时退出编辑模式，避免把上一条的画布编辑状态带过去
-    setEditMode(false);
     // v16 (2026-12): 换源后恢复默认并排展示
     setYamlPanelOpen(true);
     setEditorDirty(false);
+    // v17 (2026-12): 换源时清空选中/属性面板，避免上一条流水线的节点状态残留
+    setSelectedTaskId(null);
+    setPropertyPanelVisible(false);
+    setEditingNode(null);
     canvasCanonicalRef.current = null;
     canvasErrorsRef.current = [];
     yamlSourceRef.current = null;
   }, [yamlSourceKey]);
-
-  // v7 (2026-08): 换源后编辑器仍开着时，等新 pipeline 到达自动填充
-  //（文件模式由下方 fileData 的 effect 负责）
-  // v15 (2026-12-21): 查看模式不再有独立 YAML 编辑器，改为「编辑模式已打开但数据晚到」的兜底
-  useEffect(() => {
-    if (!isFileMode && editMode && pipeline && yamlSourceRef.current === null) {
-      seedCleanYamlDraft(pipeline);
-    }
-  }, [isFileMode, editMode, pipeline, seedCleanYamlDraft]);
 
   const [editNodes, setEditNodes] = useState<Node<EditorNodeData>[]>([]);
   const [editEdges, setEditEdges] = useState<Edge<EditorEdgeData>[]>([]);
@@ -273,14 +257,16 @@ export default function PipelineDetailPage() {
     // v7 (2026-08): 请求进行中忽略重复触发（Ctrl+S 不受按钮 loading 限制）
     if (saving) return;
     // v16: 画布序列化失败（如无法映射的连线）且仍在画布 dirty 状态时，拒绝静默保存旧草稿
-    if (!isFileMode && editMode && editorDirty && canvasErrorsRef.current.length > 0) {
+    // v17: 直接编辑后不再有 editMode 保护，始终按「正常模式」抑制坏画布静默保存
+    if (!isFileMode && editorDirty && canvasErrorsRef.current.length > 0) {
       toast.error(`保存失败: ${canvasErrorsRef.current.join(', ')}`);
       return;
     }
     // v7 (2026-08): 优先使用编辑器冲刷出的最新内容，避免 debounce 窗口内保存丢输入
+    // v17: 正常模式与文件模式都先冲刷 YAML 编辑器 debounce；YAML 面板折叠时用最新 yamlText
     const content =
       contentOverride ??
-      (isFileMode || (editMode && yamlPanelOpen)
+      (isFileMode || yamlPanelOpen
         ? (yamlEditorRef.current?.flushValue() ?? yamlText)
         : yamlText);
     if (!content.trim()) {
@@ -312,7 +298,7 @@ export default function PipelineDetailPage() {
         onError: (err: Error) => toast.error(`保存失败: ${err.message}`),
       });
     }
-  }, [saving, isFileMode, editMode, editorDirty, yamlPanelOpen, yamlText, yamlSourceKey, actualFilePath, definitionId, saveByFileMutation, saveByIdMutation]);
+  }, [saving, isFileMode, editorDirty, yamlPanelOpen, yamlText, yamlSourceKey, actualFilePath, definitionId, saveByFileMutation, saveByIdMutation]);
 
   /**
    * v16 (2026-12-21，用户反馈「就不能一边看画布 一边编辑渲染吗？」):
@@ -339,59 +325,27 @@ export default function PipelineDetailPage() {
   );
 
   /**
-   * v15 (2026-12-21): 进入统一编辑模式 —— 从磁盘原文生成一份干净 YAML 草稿，
-   * 画布默认展示（n8n 式主工作区），顶栏分段控件可随时切到 YAML。
-   * v16 (2026-12-21): 改为默认并排展示画布与 YAML（yamlPanelOpen=true），并同步初始化画布节点。
+   * v17 (2026-12-21，用户反馈「N8N 不需要专门的编辑模式」):
+   * 去掉进入/退出编辑模式后，打开详情页（首次加载或路由换流水线）就要进入可编辑状态：
+   * - 用已保存的磁盘原文重置干净 YAML 草稿（保留注释/格式）；
+   * - 用 yamlToNodes 初始化画布节点与连线并 force 重挂，确保首屏即可拖拽/连线；
+   * - 通过 yamlSourceRef 防重入：保存成功后的 refetch 不再重播初始内容覆盖用户草稿。
+   * 换源时的状态清空由上方 yamlSourceKey 变化的 reset effect 负责。
    */
-  const enterEditMode = useCallback(() => {
-    if (!pipeline) return;
+  useEffect(() => {
+    if (isFileMode || !pipeline) return;
+    if (yamlSourceRef.current === yamlSourceKey) return;
     seedCleanYamlDraft(pipeline);
     setYamlDirty(false);
     setEditorDirty(false);
-    setYamlPanelOpen(true);
     applyPipelineToCanvas(pipeline, { force: true });
     setSelectedTaskId(null);
-    setViewNodeDetailsId(null);
     setPropertyPanelVisible(false);
     setEditingNode(null);
-    setEditMode(true);
-  }, [pipeline, seedCleanYamlDraft, applyPipelineToCanvas]);
+  }, [isFileMode, pipeline, yamlSourceKey, seedCleanYamlDraft, applyPipelineToCanvas]);
 
   /**
-   * v15 (2026-12-21): 退出统一编辑模式 —— 丢弃画布与 YAML 草稿回到已保存版本。
-   * 仅在无未保存修改或用户确认「确定退出」后调用，避免静默丢稿。
-   * v16 (2026-12-21): 同步清空画布状态与序列化基准，避免下次进入残留。
-   */
-  const exitEditMode = useCallback(() => {
-    if (pipeline) seedCleanYamlDraft(pipeline);
-    setYamlDirty(false);
-    setEditorDirty(false);
-    setEditNodes([]);
-    setEditEdges([]);
-    canvasCanonicalRef.current = null;
-    canvasErrorsRef.current = [];
-    setSelectedTaskId(null);
-    setViewNodeDetailsId(null);
-    setPropertyPanelVisible(false);
-    setEditingNode(null);
-    setEditMode(false);
-  }, [pipeline, seedCleanYamlDraft]);
-
-  /** v15 (2026-12-21): 顶部「编辑模式 / 查看模式」切换的唯一边界（含未保存确认守卫） */
-  const handleToggleEdit = useCallback(() => {
-    if (editMode) {
-      if (editorDirty || yamlDirty || workflowEditorRef.current?.isDirty) {
-        setPendingConfirm('exit-edit');
-        return;
-      }
-      exitEditMode();
-      return;
-    }
-    enterEditMode();
-  }, [editMode, editorDirty, yamlDirty, enterEditMode, exitEditMode]);
-
-  /**
-   * v16 (2026-12-21，替代 v15 handleEditTabChange): 折叠/展开编辑模式内的 YAML 并排面板。
+   * v16 (2026-12-21，替代 v15 handleEditTabChange): 折叠/展开并排的 YAML 面板（v17 起页面始终可编辑）。
    * 为什么要先 flushValue：关闭面板会卸载 CodeMirror，若正处于 300ms debounce 窗口，
    * 必须同步冲刷最后输入到父组件，否则丢失刚敲的内容（v7 已证明的时序缺陷）。
    * 同时递增 canvasRevision 重挂画布：YAML 面板开合会改变画布可用宽度（节点面板也随
@@ -419,9 +373,9 @@ export default function PipelineDetailPage() {
     editorDirtyRef.current = editorDirty;
   }, [editorDirty]);
 
+  // v17 (2026-12-21，直接编辑): 页面始终可编辑，不再区分查看/编辑模式；
+  // 画布或 YAML 任一有未保存草稿时都注册离开守卫（保存成功即清 dirty，不阻断关闭）。
   useEffect(() => {
-    // v15 (2026-12-21): 查看模式严格只读不再注册守卫；编辑模式或文件模式 YAML 编辑器 dirty 时守卫。
-    if (!editMode && !yamlEditorOpen) return;
     const handler = (e: BeforeUnloadEvent) => {
       if (workflowEditorRef.current?.isDirty || yamlDirtyRef.current || editorDirtyRef.current) {
         e.preventDefault();
@@ -430,13 +384,13 @@ export default function PipelineDetailPage() {
     };
     window.addEventListener('beforeunload', handler);
     return () => window.removeEventListener('beforeunload', handler);
-  }, [editMode, yamlEditorOpen]);
+  }, []);
 
   // v5 (2026-09, issue #216): 补齐「保存 (Ctrl+S)」提示承诺的快捷键（旧实现仅画布支持 Delete/Backspace）
   // v15 (2026-12-21): 统一编辑模式后 Ctrl+S 覆盖画布与 YAML 两个工作区；
   // 编辑器聚焦时由 CodeMirror 自身 keymap 处理（onSave 已传 handleSave），这里跳过避免双发请求。
+  // v17 (2026-12-21，直接编辑): Ctrl+S 始终提示保存；焦点在 YAML 编辑器时由 CodeMirror keymap 处理
   useEffect(() => {
-    if (!editMode) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         // v16: 并排后不再有 editTab；焦点在 CodeMirror 内时由其 keymap 调 onSave，避免双发请求
@@ -447,17 +401,7 @@ export default function PipelineDetailPage() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [editMode, handleSave]);
-
-  // v4 (2026-07): 退出编辑模式时清除 dirty 指示，避免残留到下次进入
-  useEffect(() => {
-    if (!editMode) setEditorDirty(false);
-  }, [editMode]);
-
-  // v14: 进入编辑模式后关闭查看模式的只读属性框，避免切换模式时旧弹层重新出现
-  useEffect(() => {
-    if (editMode) setViewNodeDetailsId(null);
-  }, [editMode]);
+  }, [handleSave]);
 
   // 编辑器节点选择处理
   // v13 (2026-12-21，n8n 式画布): 单击只选中（节点上方显示悬浮工具条），不再立即弹出属性面板；
@@ -546,18 +490,6 @@ export default function PipelineDetailPage() {
     }
   }, [isFileMode, fileData, yamlText, yamlSourceKey]);
 
-  // v7 (2026-08): YAML 草稿的 beforeunload 守卫（与编辑模式对齐）。
-  // 旧实现只在 editMode 注册，view 模式下有未保存 YAML 时刷新/关标签页静默丢稿。
-  useEffect(() => {
-    if (!yamlEditorOpen || !yamlDirty) return;
-    const handler = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
-      e.returnValue = '';
-    };
-    window.addEventListener('beforeunload', handler);
-    return () => window.removeEventListener('beforeunload', handler);
-  }, [yamlEditorOpen, yamlDirty]);
-
   // v8 (2026-12): YAML 错误内容变化时恢复错误横幅（旧 Alert 关闭态随 key/内容失效）
   useEffect(() => {
     setYamlErrorDismissed(false);
@@ -599,10 +531,7 @@ export default function PipelineDetailPage() {
    * 与旧 Modal.confirm 的行为保持一致——确认后才执行真正动作，取消仅关闭弹窗并保留草稿。
    */
   const handleConfirmAction = useCallback(() => {
-    if (pendingConfirm === 'exit-edit') {
-      // v15 (2026-12-21): 退出统一编辑模式时同时丢弃画布与 YAML 草稿并回到已保存版本
-      exitEditMode();
-    } else if (pendingConfirm === 'trigger-with-dirty') {
+    if (pendingConfirm === 'trigger-with-dirty') {
       setTriggerOpen(true);
     } else if (pendingConfirm === 'discard-yaml') {
       // v6 (2026-08): e2e 实测发现仅关面板不清草稿，「放弃」名不副实。
@@ -625,7 +554,7 @@ export default function PipelineDetailPage() {
       setYamlDirty(false);
       setYamlEditorOpen(false);
     }
-  }, [pendingConfirm, pipeline, pipelineEditorText, yamlSourceKey, isFileMode, fileData, exitEditMode]);
+  }, [pendingConfirm, pipeline, pipelineEditorText, yamlSourceKey, isFileMode, fileData]);
 
   // YAML 内容变化时解析并更新流程图
   // v16 (2026-12-21): 编辑模式下合法 YAML 改动实时应用到画布（applyPipelineToCanvas），
@@ -639,7 +568,8 @@ export default function PipelineDetailPage() {
     if (result.success) {
       setEditedPipeline(result.pipeline!);
       setYamlError(null);
-      if (editMode && !isFileMode) {
+      // v17 (2026-12-21): 页面始终为直接编辑，合法 YAML 一律实时同步到画布
+      if (!isFileMode) {
         applyPipelineToCanvas(result.pipeline!);
         setEditorDirty(false);
       }
@@ -647,44 +577,13 @@ export default function PipelineDetailPage() {
       setYamlError(result.error!);
       // 保留上一次有效的 pipeline，不更新
     }
-  }, [editMode, isFileMode, applyPipelineToCanvas]);
+  }, [isFileMode, applyPipelineToCanvas]);
 
-  // 查看模式点击画布节点 → 选中 + YAML 编辑器滚动到对应行
-  // v3 (2026-07): 统一为 WorkflowEditor 后节点 ID 为 __task__<sub>.<task> 格式
-  const handleViewNodeSelect = useCallback((nodeId: string | null) => {
-    setSelectedTaskId(nodeId);
-    // v14: 查看模式单击节点打开只读属性框；点空白关闭
-    setViewNodeDetailsId(nodeId);
-    if (!nodeId || !yamlEditorOpen) return;
-    const taskName = nodeId.startsWith('__task__')
-      ? nodeId.slice('__task__'.length).split('.').pop()!
-      : nodeId;
-    const escaped = taskName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const lines = yamlText.split('\n');
-    for (let i = 0; i < lines.length; i++) {
-      if (lines[i].match(new RegExp(`-\\s+name:\\s+${escaped}\\b`))) {
-        yamlEditorRef.current?.scrollToLine(i + 1);
-        return;
-      }
-    }
-  }, [yamlEditorOpen, yamlText]);
-
-  // 显示的 pipeline：编辑器打开时用编辑后的版本，否则用 API 版本
-  // v15 (2026-12-21): 统一编辑模式下（画布/YAML）与文件模式使用草稿解析结果，查看模式永远用 API 已保存版本
-  const displayPipeline: PipelineDetail | undefined = useMemo(() => {
-    if ((editMode || isFileMode) && editedPipeline) return editedPipeline;
-    return pipeline;
-  }, [editMode, isFileMode, editedPipeline, pipeline]);
-
-  // v14 (2026-12-21): 查看模式只读属性框的数据源 —— 复用 YAML→节点→连线的统一反序列化，
-  // 输入/输出栏与画布依赖一致；仅在查看模式详情打开时读取节点，不参与编辑模式状态。
-  const viewGraph = useMemo(() => {
-    if (!displayPipeline) return { nodes: [], edges: [] };
-    return yamlToNodes(displayPipeline);
-  }, [displayPipeline]);
-  const viewDetailsNode = useMemo(
-    () => viewGraph.nodes.find((n) => n.id === viewNodeDetailsId) ?? null,
-    [viewGraph, viewNodeDetailsId],
+  // 显示的 pipeline：有未保存草稿解析结果时优先用它（标题/计数/画布同步），否则用 API 已保存版本。
+  // v17 (2026-12-21): 直接编辑模式下不再有查看态，统一走 editedPipeline ?? pipeline。
+  const displayPipeline: PipelineDetail | undefined = useMemo(
+    () => editedPipeline ?? pipeline,
+    [editedPipeline, pipeline],
   );
 
   // v12 (2026-12): 列表行匹配 + 详情元信息聚合。
@@ -769,13 +668,14 @@ export default function PipelineDetailPage() {
 
   // v13 (2026-12-21): 页面顶栏与画布底部 Execute 胶囊共用的触发入口，统一做 dirty 守卫
   // v15 (2026-12-21): 守卫覆盖画布与 YAML 两份草稿（state 标记，兼容画布已卸载的 YAML 工作区）
+  // v17 (2026-12-21，直接编辑): 始终检查画布/YAML 未保存草稿，避免用户误以为运行包含未保存改动
   const handleTriggerRun = useCallback(() => {
-    if (editMode && (editorDirty || yamlDirty || workflowEditorRef.current?.isDirty)) {
+    if (editorDirty || yamlDirty || workflowEditorRef.current?.isDirty) {
       setPendingConfirm('trigger-with-dirty');
       return;
     }
     setTriggerOpen(true);
-  }, [editMode, editorDirty, yamlDirty]);
+  }, [editorDirty, yamlDirty]);
 
   // 加载状态
   const isLoading = isFileMode ? fileLoading : pipelineLoading;
@@ -860,9 +760,9 @@ export default function PipelineDetailPage() {
   // - 页头大标题 30px/600、紧凑 tracking；元信息行去掉 icon/分隔符/彩色胶囊，改为点 + 文本 + 中点；
   // - 校验状态用绿/红小点 + 文本（不再用淡色底胶囊）；未保存用红色小点 + 文本；
   // - 主区 p-8 / gap-6 与列表页一致；所有动作仍是胶囊按钮（编辑/YAML outline，触发运行黑/白主操作）。
-  // v15 (2026-12-21): 未保存标记覆盖编辑模式下的画布/YAML 草稿；文件模式保留原 YAML 草稿标记
+  // v17 (2026-12-21): 页面始终为编辑态，画布或 YAML 任一草稿未保存都显示「未保存」
   const hasUnsavedChanges = editorDirty || yamlDirty;
-  const dirtyBadge = editMode ? hasUnsavedChanges : (isFileMode && yamlDirty);
+  const dirtyBadge = hasUnsavedChanges;
   /**
    * v1 (2026-07): issue #195 — 画布错误态横幅（查看模式 YAML 编辑器打开的旧实现保留说明）
    * v16 (2026-12-21): 编辑模式改为画布与 YAML 并排实时渲染后，非法 YAML 时画布展示上一次
@@ -903,6 +803,8 @@ export default function PipelineDetailPage() {
    */
   const editCanvasRegion = (
     <div
+      // v17: 导出/复制仍通过 graphWrapperRef 读取真实 .react-flow DOM（原只挂在查看模式画布上）
+      ref={graphWrapperRef}
       role="region"
       aria-label="流水线画布"
       className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-canvas"
@@ -990,31 +892,11 @@ export default function PipelineDetailPage() {
           </div>
           <div className="flex shrink-0 flex-wrap items-center justify-end gap-2.5">
 
-              {/* v1 (2026-07): issue #206 — 编辑/查看模式切换（outline 次级动作） */}
-              {/* v15 (2026-12-21，用户反馈): 查看模式严格只读；编辑模式内用分段控件切换画布/YAML，
-                  不再在查看模式并列「编辑模式」「YAML 编辑器」两个编辑入口 */}
-              {!isFileMode && !editMode && (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={handleToggleEdit}
-                      onPointerEnter={preloadYamlEditor}
-                      onFocus={preloadYamlEditor}
-                    >
-                      <Pencil data-icon="inline-start" aria-hidden="true" />
-                      编辑模式
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent side="bottom">进入编辑模式</TooltipContent>
-                </Tooltip>
-              )}
-              {editMode && (
+              {/* v17 (2026-12-21，用户反馈「N8N 不需要专门的编辑模式」):
+                  移除「编辑模式 / 查看模式」切换，打开页面即可直接编辑；仅保留 YAML 折叠开关、
+                  手动保存与导出/运行。YAML 面板默认并排，折叠后恢复节点面板与帮助面板。 */}
+              {!isFileMode && (
                 <>
-                  {/* v15 (2026-12-21): 画布/YAML 编辑工作区切换；沿用 Apple 分段控件（官方 ToggleGroup） */}
-                  {/* v16 (2026-12-21，用户反馈「就不能一边看画布 一边编辑渲染吗？」):
-                      取消互斥分段工作区，改为画布与 YAML 并排实时渲染；此按钮只负责折叠/展开 YAML 面板 */}
                   <Tooltip>
                     <TooltipTrigger asChild>
                       <Button
@@ -1022,6 +904,8 @@ export default function PipelineDetailPage() {
                         variant="outline"
                         aria-pressed={yamlPanelOpen}
                         onClick={handleToggleYamlPanel}
+                        onPointerEnter={preloadYamlEditor}
+                        onFocus={preloadYamlEditor}
                       >
                         {yamlPanelOpen ? (
                           <X data-icon="inline-start" aria-hidden="true" />
@@ -1037,17 +921,9 @@ export default function PipelineDetailPage() {
                   </Tooltip>
                   <Tooltip>
                     <TooltipTrigger asChild>
-                      <Button type="button" variant="outline" onClick={handleToggleEdit}>
-                        <Eye data-icon="inline-start" aria-hidden="true" />
-                        查看模式
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent side="bottom">退出编辑模式</TooltipContent>
-                  </Tooltip>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      {/* v8 (2026-12): 保存是编辑模式的唯一实心主按钮，只有 dirty 时才可点 */}
-                      {/* v15 (2026-12-21): 画布与 YAML 共用同一保存按钮与 dirty 状态 */}
+                      {/* v8 (2026-12): 保存是唯一实心主按钮，只有 dirty 时才可点；
+                          v15: 画布与 YAML 共用同一保存按钮与 dirty 状态；
+                          v17: 不再依赖编辑模式，始终可手动保存 */}
                       <SubmitButton
                         type="button"
                         pending={saving}
@@ -1062,8 +938,8 @@ export default function PipelineDetailPage() {
                   </Tooltip>
                 </>
               )}
-              {/* 文件模式（非法 YAML 草稿）保持原编辑器开合能力；正常模式查看态不再有独立 YAML 入口 */}
-              {isFileMode && !editMode && (
+              {/* 文件模式（非法 YAML 草稿）保持原编辑器开合能力 */}
+              {isFileMode && (
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <Button
@@ -1085,9 +961,9 @@ export default function PipelineDetailPage() {
                   </TooltipContent>
                 </Tooltip>
               )}
-              {!isFileMode && !editMode && (
+              {!isFileMode && (
                 // v11: 导出三动作（PNG/SVG/复制）收敛为下拉 —— 降低顶栏按钮密度，
-                // 低频动作不与高频动作（编辑模式/YAML）抢占同等视觉权重
+                // 低频动作不与高频动作（YAML/保存）抢占同等视觉权重
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button type="button" variant="ghost">
@@ -1229,37 +1105,10 @@ export default function PipelineDetailPage() {
           </Card>
         )}
 
-        {/* DAG 画布 — 文件模式下隐藏，仅查看模式；复用 WorkflowEditor（readOnly） */}
-        {!isFileMode && !editMode && (
-          <div
-            ref={graphWrapperRef}
-            role="region"
-            aria-label="流水线画布"
-            className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-canvas"
-          >
-            {/* v10.2 (2026-12-18，Impeccable nested-cards + Linear “Structure should be felt not seen”)：
-                画布是工作台表面而不是内容 Card；去外框圆角/描边/阴影，避免与节点卡形成 Card 套 Card。
-                画布本身用整块 bg-canvas 与页面区分，节点卡保持轻浮层。 */}
-            {/* v1 (2026-07): issue #195 — 画布错误态横幅；v16 提取为共享 yamlErrorAlert */}
-            {yamlErrorAlert}
-            <div className="min-h-0 flex-1 overflow-hidden">
-              <WorkflowEditor
-                pipeline={displayPipeline}
-                selectedNodeId={selectedTaskId}
-                onNodeSelect={handleViewNodeSelect}
-                onRun={handleTriggerRun}
-                readOnly
-              />
-            </div>
-          </div>
-        )}
-
-        {/* 编辑模式 — 可编辑画布 + 左侧节点面板（NodePalette/PropertyPanel 由 workflow 域维护）
-            v16 (2026-12-21，用户反馈「就不能一边看画布 一边编辑渲染吗？」):
-            编辑模式默认并排展示 画布 + YAML 编辑器（YAML 合法改动实时重渲染画布，
-            画布结构性改动实时写回 YAML）；YAML 面板打开时隐藏节点面板，避免 1440/1280 下画布过窄；
-            面板折叠后恢复节点面板。非法 YAML 时画布只读并展示上次有效版本 + 错误横幅。 */}
-        {!isFileMode && editMode && (
+        {/* 直接编辑工作台（v17，用户反馈「N8N 不需要专门的编辑模式」）：
+            页面打开即可编辑，画布 + YAML 默认并排实时联动；YAML 面板打开时隐藏节点面板，
+            折叠后恢复节点面板；非法 YAML 时画布只读并展示上次有效版本 + 错误横幅。 */}
+        {!isFileMode && (
           <>
             {/* v13 (2026-12-21，n8n 式编辑器): 节点选择面板移到左栏（n8n 左栏语义），画布居中，
                 属性/NDV 改为居中三栏弹层，不再与左栏挤占右侧空间。 */}
@@ -1309,28 +1158,15 @@ export default function PipelineDetailPage() {
         )}
 
         {/* 帮助面板：40px 竖条 tab（收起）/ 320px 官方 Card 侧栏（展开） */}
-        {/* v16: 编辑模式并排打开 YAML 时隐藏帮助面板（全局折叠状态保留，折叠 YAML 后恢复） */}
-        {!(editMode && yamlPanelOpen) && (
+        {/* v16: 并排打开 YAML 时隐藏帮助面板（全局折叠状态保留，折叠 YAML 后恢复）；
+            v17: 直接编辑后同样按 YAML 面板状态判断；文件模式保持显示 */}
+        {(isFileMode || !yamlPanelOpen) && (
           <HelpPanel
             minimized={helpPanelMinimized}
             onToggleMinimized={toggleHelpPanel}
           />
         )}
       </div>
-
-      {/* v14 (2026-12-21): 查看模式节点属性框（只读三栏 NDV）。点击画布任意节点打开，关闭不影响选中态。 */}
-      {!isFileMode && !editMode && viewDetailsNode && (
-        <PropertyPanel
-          selectedNode={viewDetailsNode}
-          visible={viewNodeDetailsId !== null}
-          readOnly
-          nodes={viewGraph.nodes}
-          edges={viewGraph.edges}
-          onClose={() => setViewNodeDetailsId(null)}
-          onSave={() => {}}
-          onDelete={() => {}}
-        />
-      )}
 
       {/* 触发运行弹窗 — 仅正常模式 */}
       {!isFileMode && (

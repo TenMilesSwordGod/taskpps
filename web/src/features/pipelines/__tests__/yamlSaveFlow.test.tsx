@@ -165,20 +165,9 @@ function renderPage(options: { entry?: string; extra?: ReactNode } = {}) {
 const editorEl = () => document.querySelector('.cm-content') as HTMLElement | null
 
 async function openEditor() {
-  // v15/v16 (2026-12-21): 查看模式不再有独立 YAML 编辑器入口——正常流水线进入编辑模式后
-  // YAML 面板默认与画布并排打开，无需再切换分段工作区；
-  // 文件模式保留原「YAML 编辑器 / 关闭编辑器」开合按钮，重开走该按钮。
-  await waitFor(() =>
-    expect(
-      screen.queryByRole('button', { name: /编辑模式/ }) ||
-        screen.queryByRole('button', { name: /^YAML 编辑器$/ }) ||
-        editorEl(),
-    ).toBeTruthy(),
-  )
-  const editBtn = screen.queryByRole('button', { name: /编辑模式/ })
-  if (editBtn) {
-    fireEvent.click(editBtn)
-  } else {
+  // v17 (2026-12-21，用户反馈「N8N 不需要专门的编辑模式」): 正常流水线打开页面即直接并排编辑，
+  // 无需点击「编辑模式」；只有在文件模式关闭 YAML 面板后重开时才点击编辑器开关按钮。
+  if (!editorEl()) {
     const fileYamlBtn = screen.queryByRole('button', { name: /^YAML 编辑器$/ })
     if (fileYamlBtn) fireEvent.click(fileYamlBtn)
   }
@@ -206,8 +195,9 @@ async function flushDebounce() {
 // 按钮可访问名包含图标 aria-label（如 "save 保存"），用正则匹配
 const clickSave = () => fireEvent.click(screen.getByRole('button', { name: /保存/ }))
 const clickCloseEditor = () => fireEvent.click(screen.getByRole('button', { name: /关闭编辑器/ }))
-/** v15 (2026-12-21): 正常模式离开统一编辑模式（无 dirty 直接退出，dirty 弹确认） */
-const clickLeaveEdit = () => fireEvent.click(screen.getByRole('button', { name: /查看模式/ }))
+/** v17 (2026-12-21): 直接编辑下 YAML 面板折叠/展开（正常模式）；不是退出编辑，不丢草稿 */
+const hideYamlPanel = () => fireEvent.click(screen.getByRole('button', { name: /隐藏 YAML/ }))
+const showYamlPanel = () => fireEvent.click(screen.getByRole('button', { name: /^YAML 编辑器$/ }))
 
 describe('YAML 编辑→保存后端（全链路）', () => {
   let successSpy: ReturnType<typeof vi.spyOn>
@@ -241,10 +231,14 @@ describe('YAML 编辑→保存后端（全链路）', () => {
     expect(mockPut.mock.calls[0][1]).toEqual({ content: expect.stringContaining('# note-1') })
     await waitFor(() => expect(successSpy).toHaveBeenCalledWith('已保存'))
 
-    // dirty 已清零：退出编辑模式不再弹「未保存修改」确认（v15: 查看模式无独立 YAML 开关）
-    clickLeaveEdit()
+    // dirty 已清零：不再显示未保存，保存按钮回到禁用；折叠 YAML 面板不弹确认
+    await waitFor(() => expect(screen.queryByText('未保存')).not.toBeInTheDocument())
+    expect(screen.getByRole('button', { name: /^保存$/ })).toBeDisabled()
+    hideYamlPanel()
     await waitFor(() => expect(editorEl()).toBeNull())
-    expect(screen.queryByText(/退出编辑模式将丢失所有未保存的修改/)).toBeNull()
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    showYamlPanel()
+    await waitFor(() => expect(editorEl()).toBeTruthy())
   })
 
   it('[happy] by-id：保存失败显示后端 detail，草稿保留（关闭仍需确认）', async () => {
@@ -261,12 +255,13 @@ describe('YAML 编辑→保存后端（全链路）', () => {
       ),
     )
 
-    clickLeaveEdit()
-    await waitFor(() =>
-      expect(screen.getByText(/退出编辑模式将丢失所有未保存的修改/)).toBeInTheDocument(),
-    )
-    fireEvent.click(screen.getByRole('button', { name: /继续编辑/ }))
-    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    // v17: 没有退出编辑模式；保存失败时草稿仍保留，折叠/展开 YAML 面板不会丢弃或弹确认
+    expect(screen.getByText('未保存')).toBeInTheDocument()
+    hideYamlPanel()
+    await waitFor(() => expect(editorEl()).toBeNull())
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    showYamlPanel()
+    await waitFor(() => expect(editorEl()).toBeTruthy())
     expect(editorEl()!.textContent).toContain('# note-2')
   })
 
@@ -335,13 +330,10 @@ describe('YAML 编辑→保存后端（全链路）', () => {
       expect(mockGet).toHaveBeenCalledWith('/api/pipelines/by-id/def-B', expect.anything()),
     )
 
-    // v15 (2026-12-21): 路由切换会退出编辑模式（不再残留 A 的草稿/编辑态）；
-    // 重新进入 B 的编辑模式 YAML 工作区，应显示 B 的内容而不是 A 的草稿。
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: /编辑模式/ })).toBeInTheDocument(),
-    )
-    await openEditor()
-    expect(editorEl()!.textContent).toContain('pipe-b')
+    // v17: 路由切换后仍直接编辑（无编辑模式按钮）；YAML 编辑器应显示 B 的磁盘原文，
+    // 不得残留 A 的草稿，否则保存会把 A 内容写入 B。
+    await waitFor(() => expect(editorEl()!.textContent).toContain('pipe-b'))
+    expect(screen.queryByRole('button', { name: /编辑模式/ })).not.toBeInTheDocument()
     expect(editorEl()!.textContent).not.toContain('from-pipe-a')
 
     // 保存必须写向 B 且内容为 B，而不是把 A 的内容写入 B
@@ -442,10 +434,12 @@ describe('YAML 编辑→保存后端（全链路）', () => {
       ).toBeGreaterThanOrEqual(2),
     )
 
-    // v15 (2026-12-21): 统一编辑模式后通过「查看模式」退出；保存成功 dirty 已清零应直接退出
-    clickLeaveEdit()
+    // v17: 直接编辑下无需退出编辑模式；保存成功后草稿/磁盘同步完成，折叠再展开 YAML 面板
+    // 仍应保留用户注释（服务端保存的 raw_content 与编辑器当前草稿都不丢格式/注释）
+    hideYamlPanel()
     await waitFor(() => expect(editorEl()).toBeNull())
-    await openEditor()
+    showYamlPanel()
+    await waitFor(() => expect(editorEl()).toBeTruthy())
     expect(editorEl()!.textContent).toContain('# keep-this-comment')
   })
 

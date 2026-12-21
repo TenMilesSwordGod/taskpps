@@ -169,3 +169,13 @@
 - **修复**：`SearchField` 去掉默认宽度，由调用方显式传 `sm:w-*`；SubPipeline/PostParent/Pipeline 去掉 CSS `min-w-[220px]`；`layoutGraph` 为 SubPipeline/PostParent 在 `computedSizes` 中预留 220/160 最小宽度（标题截断与相邻节点避让同时解决）；`validateDrop` 移除 `task` 父上下文并放开原子卡片直接进 SubPipeline，节点面板 Task 卡片移到"基础任务"、文案改"通用任务"。
 - **同步回归测试**：`nodePalette.test.tsx`（搜索框宽度）、`edgeRendering.test.tsx`（容器 CSS min-width）、`layoutGraph.test.ts`（窄容器最小宽度与根层不重叠）、`validateDrop/bug36/bug42/bug42-repro` 更新为 v15 单瓦片 Task 拖放语义（原子与 Task 同级）。
 - **验收**：真实浏览器 31/31 通过（12 种子 + 非法草稿 + 临时全组件：查看/编辑、浅/深、1440/1280、搜索/清空/折叠、全部 5 张可拖卡片真实拖拽、Add next 4 类、三栏 NDV 逐组件、子流水线/Post 折叠、右键菜单、拖动/自动布局/缩放/适应、导出 PNG、保存+刷新、YAML 编辑器）；tsc 0 error、lint 0 error/22 既有 warning；全量 vitest 138 files/1414 tests（c129343）+ 最终提交 pipelines 套件与布局回归通过；全量 e2e 17/17 通过（隔离构建）；build 成功；已部署验证镜像 `358f9bee0a86`（26522 当前镜像由并行任务重建，含本轮提交与统一编辑改动）；`verify-visual-evidence.mjs` ok（27 files）。
+
+## 14. v18 移除编辑模式，直接编辑 + 手动保存（2026-12-21，用户反馈）
+
+> 用户反馈：「N8N 不需要专门的编辑模式吧？我们也是，可以直接编辑？然后手动保存？」—— 在 v16（画布 + YAML 并排实时渲染）基础上彻底移除「编辑模式 / 查看模式」切换。
+
+- **打开即编辑**：删除 `editMode`、`enterEditMode`、`exitEditMode`、`handleToggleEdit` 与「编辑模式 / 查看模式」按钮；页头只保留「隐藏 YAML / YAML 编辑器」「保存」「导出」「触发运行」。详情页首次加载/路由切换时自动用磁盘原文 `raw_content` 重置 YAML 草稿，并用 `yamlToNodes` 初始化画布节点与连线（`yamlSourceRef` 防重入，保存后的 refetch 不覆盖当前草稿）。
+- **布局**：默认并排画布 + YAML（`ResizablePanelGroup` 72/28 可拖拽，`canvasRevision` 重挂 fitView）；YAML 面板打开时隐藏节点面板与帮助面板，折叠后恢复（节点面板可拖拽/添加节点；帮助面板示例/变量参考仍可用）。
+- **手动保存 / 草稿**：画布与 YAML 共享唯一页头「保存」（dirty 才可点）与 `Ctrl+S`；改动仅进前端草稿（未保存标记 + beforeunload 守卫），保存成功才清 dirty；YAML 折叠/展开保留草稿、不弹退出确认；触发运行在 dirty 时先确认「使用服务器已保存版本」；非法 YAML 保留上一次有效画布并锁定编辑；文件模式（非法草稿）保持原有编辑器与文件保存流程。
+- **只读属性框移除**：查看模式不再存在，点击任意节点始终打开可编辑三栏 NDV（START/END 与 PostParent 仍为只读说明，无保存表单）；`PropertyPanel` 的 readOnly 能力保留给组件测试与复用。
+- **测试同步**：重写 `unifiedEdit.test.tsx`、`yamlDraft.test.tsx` 为直接编辑契约；更新 `PipelineDetailPage.rawContent/ux.test.tsx`、`bug39.test.tsx`、`triggerGuard.test.tsx`、`yamlSaveFlow.test.tsx` 与 `e2e/pipeline-detail.spec.ts`（覆盖无编辑/查看按钮、初始并排、画布+YAML 实时联动、折叠保留草稿、改名实时写回、真实点击保存/刷新持久化）。验证：`tsc` 0 error；lint 0 error / 22 既有 warning；`vitest src/features/pipelines` 58 files / 693 tests 通过；全量 e2e **17/17 通过**（对 dev 构建）；真实浏览器临时流水线验证「打开即编辑 → 点节点改名 → 未保存时后端不变 → 点保存落盘 → 刷新仍显示改名后节点、保存按钮禁用、无 console error」；Docker 重建见提交后验证记录；截图与 `visual-evidence.json` 见 `docs/review/screenshots/round11/final/`。

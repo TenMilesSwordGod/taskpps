@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { renderWithProviders, screen, fireEvent, cleanup } from '@/test/render'
+import { renderWithProviders, screen, fireEvent, waitFor, cleanup } from '@/test/render'
 import { Routes, Route } from 'react-router-dom'
 import type { PipelineDetail } from '@/types'
 import { parseYamlToPipeline } from '@/utils/yamlParser'
@@ -18,9 +18,9 @@ import { parseYamlToPipeline } from '@/utils/yamlParser'
  * 初始化 editNodes/editEdges，且 WorkflowEditor 的 onGraphChange 仅在保存/连线
  * 时触发、初始不触发。于是 editNodes 始终为空 → 保存得到 name: unnamed。
  *
- * 本 RED 测试契约：进入编辑模式后点「保存」，保存回调收到的 YAML 反序列化后
- * 的 pipeline.name 必须等于真实流水线名（非 'unnamed'），且包含 SubPipeline/Task。
- * 修复前 editNodes=[] → name='unnamed' → 断言失败（确定性 RED）。
+ * 本 RED 测试契约：打开详情页（v17 起无需进入编辑模式，直接编辑）后点「保存」，
+ * 保存回调收到的 YAML 反序列化后的 pipeline.name 必须等于真实流水线名（非 'unnamed'），
+ * 且包含 SubPipeline/Task。修复前 editNodes=[] → name='unnamed' → 断言失败（确定性 RED）。
  */
 
 // ---------- 构造最小真实 pipeline（非 hardcode 兜底，是复刻合法数据结构）----------
@@ -129,15 +129,16 @@ describe('Bug#39 — PDP 编辑模式保存 YAML name 应为真实流水线名�
   })
   afterEach(() => cleanup())
 
-  it('RED: 进入编辑模式并保存，输出 YAML 的 name 应等于真实流水线名', async () => {
+  it('RED: 打开页面直接编辑并保存，输出 YAML 的 name 应等于真实流水线名', async () => {
     renderPage()
 
-    // 1) 进入编辑模式
-    const editBtn = screen.getByText('编辑模式')
-    fireEvent.click(editBtn)
+    // 1) v17: 页面打开即编辑；等待初始画布/YAML 草稿同步完成且 mock 画布已置脏
+    // mock WorkflowEditor 挂载即 onDirtyChange(true) 置脏，保存按钮可用
+    const saveBtn = await screen.findByRole('button', { name: /保存/ })
+    await waitFor(() => expect(saveBtn).toBeEnabled())
+    expect(screen.queryByText('编辑模式')).not.toBeInTheDocument()
 
     // 2) 点击「保存」
-    const saveBtn = await screen.findByText('保存')
     fireEvent.click(saveBtn)
 
     // 3) 断言保存内容（修复前 editNodes=[] → name='unnamed'，此断言失败）
@@ -153,8 +154,8 @@ describe('Bug#39 — PDP 编辑模式保存 YAML name 应为真实流水线名�
   it('RED: 保存输出应含 SubPipeline(build) 与 Task(compile)，而非空', async () => {
     renderPage()
 
-    fireEvent.click(screen.getByText('编辑模式'))
-    const saveBtn = await screen.findByText('保存')
+    const saveBtn = await screen.findByRole('button', { name: /保存/ })
+    await waitFor(() => expect(saveBtn).toBeEnabled())
     fireEvent.click(saveBtn)
 
     expect(capturedContent.value).not.toBeNull()

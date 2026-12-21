@@ -7,7 +7,7 @@ import type { PipelineDetail } from '@/types'
 /**
  * v6 (2026-08): critique P2 — 高风险时机错位。
  *
- * 编辑模式存在未保存修改（isDirty）时「触发运行」仍可直接执行，
+ * 可编辑画布存在未保存修改（isDirty）时「触发运行」仍可直接执行，
  * 跑的是服务器上已保存的旧版本，无任何提示——用户以为跑的是刚改的流程。
  *
  * 契约：
@@ -31,7 +31,7 @@ vi.mock('@/api/pipelines', () => ({
   useSavePipelineByFile: () => ({ mutate: vi.fn(), isPending: false }),
 }))
 
-// 编辑模式 dirty 开关（测试内切换）
+// 画布 dirty 开关（测试内切换；v17 起页面始终可直接编辑）
 const editorDirtyState = { value: false }
 
 vi.mock('@/features/pipelines/workflow/WorkflowEditor', () => ({
@@ -75,8 +75,8 @@ function renderPage() {
   )
 }
 
-async function enterEditModeAndClickTrigger() {
-  fireEvent.click(screen.getByRole('button', { name: /编辑模式/ }))
+async function waitEditorAndClickTrigger() {
+  // v17: 打开详情页直接进入可编辑画布，无需点击「编辑模式」
   await waitFor(() => expect(screen.getByTestId('workflow-editor')).toBeInTheDocument())
   fireEvent.click(screen.getByRole('button', { name: /触发运行/ }))
 }
@@ -92,7 +92,7 @@ describe('触发运行 — 脏状态守卫（critique P2）', () => {
 
   it('RED: 非 dirty 时点击触发运行，直接打开运行弹窗', async () => {
     renderPage()
-    await enterEditModeAndClickTrigger()
+    await waitEditorAndClickTrigger()
     await waitFor(() => expect(screen.getByTestId('trigger-run-modal')).toBeInTheDocument())
     // 不应出现确认对话框
     expect(screen.queryByText(/未保存的修改.*将使用/)).not.toBeInTheDocument()
@@ -102,7 +102,7 @@ describe('触发运行 — 脏状态守卫（critique P2）', () => {
   it('RED: dirty 时点击触发运行先弹确认；点「仍要运行」后才打开弹窗', async () => {
     editorDirtyState.value = true
     renderPage()
-    await enterEditModeAndClickTrigger()
+    await waitEditorAndClickTrigger()
 
     // 确认对话框出现，且运行弹窗尚未打开
     await waitFor(() =>
@@ -120,7 +120,7 @@ describe('触发运行 — 脏状态守卫（critique P2）', () => {
   it('RED: dirty 确认框中取消则不打开运行弹窗', async () => {
     editorDirtyState.value = true
     renderPage()
-    await enterEditModeAndClickTrigger()
+    await waitEditorAndClickTrigger()
     await waitFor(() =>
       expect(screen.getByText(/本次运行将使用服务器上最近保存的版本/)).toBeInTheDocument(),
     )
@@ -131,34 +131,16 @@ describe('触发运行 — 脏状态守卫（critique P2）', () => {
     expect(screen.queryByTestId('trigger-run-modal')).not.toBeInTheDocument()
   })
 
-  // v8 (2026-12): 补齐「退出编辑模式」未保存确认的迁移行为（旧实现用 Modal.confirm，未被单测覆盖）
-  it('编辑模式 dirty 时切换查看模式先确认：取消保留编辑态，确认后退出', async () => {
-    editorDirtyState.value = true
+  // v17 (2026-12-21，用户反馈「N8N 不需要专门的编辑模式」): 移除编辑/查看切换后的直接编辑契约
+  it('直接编辑页面不再有编辑/查看模式切换；YAML 面板可折叠且画布保持可编辑', async () => {
     renderPage()
-    fireEvent.click(screen.getByRole('button', { name: /编辑模式/ }))
     await waitFor(() => expect(screen.getByTestId('workflow-editor')).toBeInTheDocument())
+    expect(screen.queryByRole('button', { name: /编辑模式|查看模式/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /隐藏 YAML/ })).toHaveAttribute('aria-pressed', 'true')
 
-    fireEvent.click(screen.getByRole('button', { name: /查看模式/ }))
-    await waitFor(() =>
-      expect(screen.getByText(/退出编辑模式将丢失所有未保存的修改/)).toBeInTheDocument(),
-    )
-    // 取消：仍停留在编辑模式
-    fireEvent.click(screen.getByRole('button', { name: /继续编辑/ }))
-    await waitFor(() =>
-      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument(),
-    )
-    expect(screen.getByRole('button', { name: /查看模式/ })).toBeInTheDocument()
-
-    // 确认退出：回到查看模式
-    fireEvent.click(screen.getByRole('button', { name: /查看模式/ }))
-    await waitFor(() =>
-      expect(screen.getByText(/退出编辑模式将丢失所有未保存的修改/)).toBeInTheDocument(),
-    )
-    fireEvent.click(screen.getByRole('button', { name: /确定退出/ }))
-    await waitFor(() => expect(screen.queryByTestId('trigger-run-modal')).not.toBeInTheDocument())
-    await waitFor(() =>
-      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument(),
-    )
-    expect(screen.getByRole('button', { name: /编辑模式/ })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /隐藏 YAML/ }))
+    await waitFor(() => expect(screen.queryByTestId('yaml-editor')).not.toBeInTheDocument())
+    expect(screen.getByTestId('workflow-editor')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^YAML 编辑器$/ })).toHaveAttribute('aria-pressed', 'false')
   })
 })
