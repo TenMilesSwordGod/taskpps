@@ -131,3 +131,21 @@
 - **分组**：SubPipeline/PostParent 展开态加 `border-border/60` 圆角细框（背景仍透明），跨组箭头锚定到分组框边缘。
 - **点击属性框**：编辑模式单击节点即打开可编辑三栏 NDV（双击保留）；查看模式单击任意节点打开只读 NDV（表单 disabled、无保存/删除、只有关闭）；START/END 与 Post 容器显示只读说明而不是空表单；`onPointerDownOutside` 防止单击打开后双击第二下关闭弹层；依赖名 START/END → "开始节点/结束节点"。
 - **验收**：tsc 0 error；lint 0 error/22 既有 warning；`vitest src/features/pipelines` 57 files/689 tests；`playwright e2e/pipeline-detail.spec.ts` 1/1（新增真实浏览器连线/Handle 对齐/点击属性框断言）；Docker `taskpps-review:latest` `0cc61db4ec99`；最终截图 `docs/review/screenshots/round7/final/`（12 张 + visual-evidence.json ok，0 溢出/0 console error）；1440 查看缩放 99%、最短边 32 flow px、Handle 对齐误差 0px。
+
+## 11. v15 统一编辑模式：合并「编辑模式」与「YAML 编辑器」（2026-12-21，用户反馈）
+
+> 用户反馈：「pipelines 的 page，编辑模式和 yaml 编辑器应该合起来吧？」完整审计与方案见 `docs/review/round8-audit.md`，现状/结果截图在 `docs/review/screenshots/round8/`。
+
+- **模式语义**：查看模式严格只读，移除独立「YAML 编辑器」按钮与 40% 并排侧栏；顶栏仅「编辑模式 / 导出 / 触发运行」。编辑模式成为唯一编辑工作区：顶栏 `SegmentedControl`（`aria-label="编辑视图"`，选项「画布」Workflow 图标 /「YAML」Code 图标，Apple 灰轨道 + 白/黑选中胶囊）+「查看模式」outline +「保存」default（仅 unified dirty 可点）+「触发运行」default。文件模式（`_file_/*` 非法 YAML 草稿）保留原全宽编辑器与「关闭编辑器 / YAML 编辑器」开合、编辑器内保存按钮。
+- **工作区与同步**：画布工作区沿用 v13/v14（NodePalette 252px + n8n 画布 + 三栏 NDV）；YAML 工作区为全宽 Card（yamlEditor 标题+文件路径、raw_content 原文/注释、错误 Alert、变量悬浮、Ctrl+S），**工具栏隐藏重复保存按钮**（`showSaveButton`）。画布有修改切 YAML：先 `nodesToYaml → pipelineToYaml` 写入草稿并置 dirty；YAML 有修改切回画布：先 `flushValue()` 冲刷 300ms debounce 再解析，非法则留在 YAML 并 toast 阻止切回，合法则以解析结果重建画布（保留注释的草稿切回 YAML 不丢）。
+- **单一草稿/保存/守卫**：进入编辑模式从磁盘 `raw_content`（缺失回退 `pipelineToYaml`）生成干净草稿；`editorDirty || yamlDirty` 统一驱动标题「未保存」红点、保存按钮、退出确认（`exit-edit`）、触发运行确认（文案改为「存在未保存的修改…画布与 YAML 中未保存的修改不会被包含」）、beforeunload；保存成功后两者与 `markClean` 同步清零。YamlEditor 新增 `flushValue()`（同步冲刷 debounce 返回当前文档）、`showSaveButton`、`onDirty`（输入即时脏但外部 value 同步不误报）、MutationObserver 主题与延迟加载保持。
+- **验收**：tsc 0 error；lint 0 error/22 既有 warning；`vitest src/features/pipelines` 58 files/692 tests 通过（新增 `unifiedEdit.test.tsx` 6 用例 + YamlEditor flush/showSave/onDirty 3 用例）；`playwright e2e/pipeline-detail.spec.ts` 与 `pipelines.spec.ts` 4/4 通过；build 成功（`index-Z7-Cc3i_.js` / `PipelineDetailPage-DSxiTOTH.js` / `YamlEditor-xxf65a4W.js`）；Docker `taskpps-review:latest` 重建 `7f2f8d509a64` healthy；26522 真实截图 `docs/review/screenshots/round8/final/` 14 张 + `visual-evidence.json`（14 checks / 17 files，`verify-visual-evidence.mjs` ok）+ `metrics.json`：1440/1280 light/dark 0 横向溢出、0 console error；1440 编辑 YAML 面板 1100×667（CodeMirror 1098×617），分段控件 137×36，查看模式无 YAML 入口。
+
+## 11. v15 画布全组件实测修复（2026-12-21，用户要求"所有组件实测"）
+
+> 用临时全组件流水线（Task 4 类型 + SubPipeline 顺序/并行 + PostParent 与 on_fail/on_success/always + START/END + Pipeline）与 12 条有效种子流水线、1 条非法草稿，对 26522 做真实 Chromium 逐组件验收（31/31 项）。完整记录见 `docs/review/round8-audit.md`、证据 `docs/review/screenshots/round8/visual-evidence.json`。
+
+- **实测发现的 3 个缺陷**：① `SearchField` 默认 `sm:w-72` 让节点面板搜索框在宽屏溢出到画布，清空按钮被画布拦截无法点击；② 展开容器 CSS `min-w-[220px]` 大于布局计算宽度，Post 容器内层实际宽 160px 而 React Flow 计算框仅 84px，盖住 END 节点导致点击超时；③ 节点面板 CMD/STEP/PLUGIN/INVOKE 原子卡片无法直接拖入 SubPipeline（R5 拒绝），落在已有 Task 上则生成嵌套 editorTask，`layoutGraph` 把外层 Task 当容器撑大到 116×200 并遮挡相邻节点。
+- **修复**：`SearchField` 去掉默认宽度，由调用方显式传 `sm:w-*`；SubPipeline/PostParent/Pipeline 去掉 CSS `min-w-[220px]`；`layoutGraph` 为 SubPipeline/PostParent 在 `computedSizes` 中预留 220/160 最小宽度（标题截断与相邻节点避让同时解决）；`validateDrop` 移除 `task` 父上下文并放开原子卡片直接进 SubPipeline，节点面板 Task 卡片移到"基础任务"、文案改"通用任务"。
+- **同步回归测试**：`nodePalette.test.tsx`（搜索框宽度）、`edgeRendering.test.tsx`（容器 CSS min-width）、`layoutGraph.test.ts`（窄容器最小宽度与根层不重叠）、`validateDrop/bug36/bug42/bug42-repro` 更新为 v15 单瓦片 Task 拖放语义（原子与 Task 同级）。
+- **验收**：真实浏览器 31/31 通过（12 种子 + 非法草稿 + 临时全组件：查看/编辑、浅/深、1440/1280、搜索/清空/折叠、全部 5 张可拖卡片真实拖拽、Add next 4 类、三栏 NDV 逐组件、子流水线/Post 折叠、右键菜单、拖动/自动布局/缩放/适应、导出 PNG、保存+刷新、YAML 编辑器）；tsc 0 error、lint 0 error/22 既有 warning；全量 vitest 138 files/1414 tests（c129343）+ 最终提交 pipelines 套件与布局回归通过；全量 e2e 17/17 通过（隔离构建）；build 成功；已部署验证镜像 `358f9bee0a86`（26522 当前镜像由并行任务重建，含本轮提交与统一编辑改动）；`verify-visual-evidence.mjs` ok（27 files）。
