@@ -9,7 +9,7 @@ import type { EditorNodeData } from './yamlToNodes';
  *   R2: Post 父容器仅可在根层级（不可拖入 SubPipeline/Task 内部）
  *   R3: Post 子容器各类型（on_fail/on_success/always）最多 1 个（若已存在则拒绝）
  *   R4: Post 子容器不可嵌套其它容器
- *   R5: 原子行为节点不可直接放入 SubPipeline 根层级（必须通过 Task）
+ *   R5: 原子行为节点可直接放入 SubPipeline（v15 起单瓦片 Task 不再作为拖放父容器）
  *   R6: 画布必须有且仅有一个 Start 和一个 End 节点
  *
  * @param nodeType - 被拖入节点的类型（来自 NodePalette 的 nodeType 字段）
@@ -18,8 +18,10 @@ import type { EditorNodeData } from './yamlToNodes';
  * @returns null 表示通过校验，string 返回不通过的原因（用于 toast/alert 显示）
  */
 
-// v3 (2026-07): 新增 'task' 上下文，使原子节点可落入 Task 容器而非被漏判到外层容器
-export type DropContext = 'canvas-root' | 'subpipeline' | 'post_parent' | 'task';
+// v15 (2026-12-21，组件实测): 'task' 父上下文已移除 —— v13 起 Task 是单瓦片叶子节点，
+// 若继续把落点算作 Task 子节点，会生成 editorTask 嵌套并让 layoutGraph 把外层 Task 当容器撑大，
+// 与相邻任务重叠、无法点击；原子卡片拖入时直接归属最近的 SubPipeline/根层。
+export type DropContext = 'canvas-root' | 'subpipeline' | 'post_parent';
 
 /**
  * v3 (2026-07): 递归计算节点的绝对画布坐标。
@@ -91,22 +93,15 @@ export function findDropParentContext(
     if (!isInside) continue;
 
     // 当前节点是哪种容器
+    // v15 (2026-12-21，组件实测): Task 只作为任务瓦片，不再作为拖放父容器；
+    // 落点在其范围内时继续向外寻找真正的 SubPipeline/PostParent 容器（或回到根层）。
     let context: DropContext | null = null;
-    if (node.type === 'editorTask') {
-      // 注意(2026-07编辑器): 原子行为节点（也是 editorTask）不应当作容器。
-      // 判断依据：若父节点也是 editorTask，则当前节点是原子行为子节点，跳过。
-      // 只有父节点是 SubPipeline/Pipeline/根级的 editorTask 才是合法 Task 容器。
-      const parentNode = node.parentId ? nodes.find((n) => n.id === node.parentId) : undefined;
-      if (parentNode?.type === 'editorTask') {
-        continue; // 原子行为子节点，不是合法容器
-      }
-      context = 'task';
-    } else if (node.type === 'editorSubPipeline') {
+    if (node.type === 'editorSubPipeline') {
       context = 'subpipeline';
     } else if (node.type === 'editorPostParent') {
       context = 'post_parent';
     }
-    if (!context) continue; // editorPostChild 等非容器节点跳过
+    if (!context) continue; // editorTask / editorPostChild 等非容器节点跳过
 
     // 计算嵌套深度：沿 parentId 链计数
     let depth = 0;
@@ -154,27 +149,16 @@ export function validateDrop(
     }
   }
 
-  // R5: 原子行为节点不可直接放入 SubPipeline 根层级
+  // R5 (v15 2026-12-21，组件实测): 原子行为卡片可直接放入 SubPipeline ——
+  // v13 的 Task 已是单瓦片任务，不再有可嵌套的 Task 容器；继续拒绝会让节点面板的
+  // CMD/STEP/PLUGIN/INVOKE 只能通过"添加到下一步"添加，拖拽到子流水线空白处无反应。
+  // 原 R7（Task 容器内只允许原子节点）随 'task' 上下文一起移除，避免再生成嵌套 Task。
   if (parentContext === 'subpipeline') {
-    const atomicTypes = ['task_atomic_cmd', 'task_atomic_step', 'task_atomic_plugin', 'task_atomic_invoke'];
-    if (atomicTypes.includes(nodeType)) {
-      return '原子行为节点不可直接放入 SubPipeline 根层级（必须通过 Task 容器）';
-    }
+    if (nodeType.startsWith('task_atomic_')) return null;
     // 只允许 post_parent 和 task 类型的容器放入 SubPipeline
     if (!['task', 'post_parent', 'post_child'].includes(nodeType)) {
       return `${nodeType} 类型不可放入 SubPipeline 内部`;
     }
-  }
-
-  // v3 (2026-07): R7 — Task 容器内只允许原子行为节点
-  // 为什么：Task 是原子节点（CMD/STEP/PLUGIN/INVOKE）的父容器，
-  // 不允许容器嵌套（SubPipeline/Task/Post 等放入 Task 无意义）
-  if (parentContext === 'task') {
-    const atomicTypes = ['task_atomic_cmd', 'task_atomic_step', 'task_atomic_plugin', 'task_atomic_invoke'];
-    if (atomicTypes.includes(nodeType)) {
-      return null; // 原子节点可以放入 Task
-    }
-    return 'Task 容器内只允许原子行为节点（CMD/STEP/PLUGIN/INVOKE）';
   }
 
   // R3: Post 子容器各类型最多 1 个（在 Post 父容器内部时校验）

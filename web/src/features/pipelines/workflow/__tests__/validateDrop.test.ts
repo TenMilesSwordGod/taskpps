@@ -104,28 +104,17 @@ describe('R4: Post 子容器不可嵌套其它容器', () => {
   });
 });
 
-describe('R5: 原子行为节点不可直接放入 SubPipeline', () => {
-  it('cmd 原子节点放入 subpipeline 应拒绝', () => {
-    const result = validateDrop('task_atomic_cmd', 'subpipeline', []);
-    expect(result).toContain('原子行为节点不可直接放入 SubPipeline 根层级');
-  });
+// v15 (2026-12-21，组件实测): v13 起 Task 是单瓦片任务，原子卡片直接生成任务节点，
+// 因此 CMD/STEP/PLUGIN/INVOKE 必须能直接拖入 SubPipeline（原 R5 会把这些卡片拒之门外）。
+describe('R5 (v15): 原子行为节点可直接放入 SubPipeline', () => {
+  it.each(['task_atomic_cmd', 'task_atomic_step', 'task_atomic_plugin', 'task_atomic_invoke'])(
+    '%s 放入 subpipeline 应通过',
+    (nodeType) => {
+      expect(validateDrop(nodeType, 'subpipeline', [])).toBeNull();
+    },
+  );
 
-  it('step 原子节点放入 subpipeline 应拒绝', () => {
-    const result = validateDrop('task_atomic_step', 'subpipeline', []);
-    expect(result).toContain('原子行为节点不可直接放入 SubPipeline 根层级');
-  });
-
-  it('plugin 原子节点放入 subpipeline 应拒绝', () => {
-    const result = validateDrop('task_atomic_plugin', 'subpipeline', []);
-    expect(result).toContain('原子行为节点不可直接放入 SubPipeline 根层级');
-  });
-
-  it('invoke 原子节点放入 subpipeline 应拒绝', () => {
-    const result = validateDrop('task_atomic_invoke', 'subpipeline', []);
-    expect(result).toContain('原子行为节点不可直接放入 SubPipeline 根层级');
-  });
-
-  it('Task 容器放入 subpipeline 应通过', () => {
+  it('Task 放入 subpipeline 应通过', () => {
     expect(validateDrop('task', 'subpipeline', [])).toBeNull();
   });
 });
@@ -145,51 +134,6 @@ describe('R6: Start/End 节点唯一性', () => {
     ];
     const result = validateDrop('startend', 'canvas-root', nodesWithBoth);
     expect(result).toContain('已有 Start 和 End 节点');
-  });
-});
-
-// v3 (2026-07): R7 — Task 容器内只允许原子行为节点
-describe('R7: Task 容器内只允许原子行为节点', () => {
-  it('cmd 原子节点放入 task 应通过', () => {
-    expect(validateDrop('task_atomic_cmd', 'task', [])).toBeNull();
-  });
-
-  it('step 原子节点放入 task 应通过', () => {
-    expect(validateDrop('task_atomic_step', 'task', [])).toBeNull();
-  });
-
-  it('plugin 原子节点放入 task 应通过', () => {
-    expect(validateDrop('task_atomic_plugin', 'task', [])).toBeNull();
-  });
-
-  it('invoke 原子节点放入 task 应通过', () => {
-    expect(validateDrop('task_atomic_invoke', 'task', [])).toBeNull();
-  });
-
-  it('Task 容器不可放入另一个 Task', () => {
-    const result = validateDrop('task', 'task', []);
-    expect(result).toContain('只允许原子行为节点');
-  });
-
-  it('SubPipeline 不可放入 Task', () => {
-    const result = validateDrop('subpipeline', 'task', []);
-    expect(result).toContain('只允许原子行为节点');
-  });
-
-  // 注意(2026-07): R2 先于 R7 拦截 post_parent，返回"仅可放置在根层级"
-  it('Post 父容器不可放入 Task（被 R2 拦截）', () => {
-    const result = validateDrop('post_parent', 'task', []);
-    expect(result).not.toBeNull();
-  });
-
-  it('Post 子容器不可放入 Task', () => {
-    const result = validateDrop('post_child_on_fail', 'task', []);
-    expect(result).toContain('只允许原子行为节点');
-  });
-
-  it('startend 不可放入 Task', () => {
-    const result = validateDrop('startend', 'task', []);
-    expect(result).toContain('只允许原子行为节点');
   });
 });
 
@@ -261,8 +205,8 @@ describe('findDropParentContext: 动态计算 drop 位置下的父容器', () =>
     expect(result.parentId).toBeUndefined();
   });
 
-  // v3 (2026-07): Task 现在是合法容器，返回 task 上下文
-  it('drop 在 Task 节点内部 → task', () => {
+  // v15 (2026-12-21，组件实测): Task 是单瓦片叶子节点，不再作为拖放父容器
+  it('drop 在 Task 节点内部 → 继续向外找容器，无外层时回退 canvas-root', () => {
     const nodes: Node<EditorNodeData>[] = [
       makeNode({
         id: 't1',
@@ -273,8 +217,8 @@ describe('findDropParentContext: 动态计算 drop 位置下的父容器', () =>
       }),
     ];
     const result = findDropParentContext({ x: 50, y: 25 }, nodes);
-    expect(result.context).toBe('task');
-    expect(result.parentId).toBe('t1');
+    expect(result.context).toBe('canvas-root');
+    expect(result.parentId).toBeUndefined();
   });
 
   it('节点未测量（width/height 为 undefined）时跳过 → canvas-root', () => {

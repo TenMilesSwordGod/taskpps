@@ -101,11 +101,13 @@ export default function NodePalette() {
 
   const containerCards: DraggableCardProps[] = filterCards([
     { type: 'subpipeline', nodeType: 'subpipeline', label: 'SubPipeline', description: '子流水线容器', icon: <Layers className={PALETTE_ICON_CLASS} strokeWidth={1.75} aria-hidden="true" /> },
-    { type: 'task', nodeType: 'task', label: 'Task', description: '任务容器', icon: <TASK_TYPE_META.command.icon className={PALETTE_ICON_CLASS} aria-hidden="true" /> },
     { type: 'post_parent', nodeType: 'post_parent', label: 'Post 父容器', description: '后置动作容器', icon: <TriangleAlertIcon className={PALETTE_ICON_CLASS} aria-hidden="true" /> },
   ]);
 
   const atomicCards: DraggableCardProps[] = filterCards([
+    // v15 (2026-12-21，组件实测): v13 起 Task 为单瓦片任务，不能再当容器嵌套原子节点；
+    // 移到「基础任务」并改文案「通用任务」，与 CMD/STEP/PLUGIN/INVOKE 一样直接落入 SubPipeline。
+    { type: 'task', nodeType: 'task', label: 'Task', description: '通用任务', icon: <TASK_TYPE_META.command.icon className={PALETTE_ICON_CLASS} aria-hidden="true" /> },
     { type: 'task', nodeType: 'task_atomic_cmd', label: 'CMD', description: '命令执行', icon: <TASK_TYPE_META.command.icon className={PALETTE_ICON_CLASS} aria-hidden="true" /> },
     { type: 'task', nodeType: 'task_atomic_step', label: 'STEP', description: '步骤执行', icon: <TASK_TYPE_META.steps.icon className={PALETTE_ICON_CLASS} aria-hidden="true" /> },
     { type: 'task', nodeType: 'task_atomic_plugin', label: 'PLUGIN', description: '插件', icon: <TASK_TYPE_META.plugin.icon className={PALETTE_ICON_CLASS} aria-hidden="true" /> },
