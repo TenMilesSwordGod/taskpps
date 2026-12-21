@@ -90,14 +90,15 @@ describe('复杂场景 — 性能压力', () => {
     expect(elapsed, `布局耗时 ${elapsed.toFixed(0)}ms 超出预算`).toBeLessThan(2000);
   });
 
-  it('60 任务大图总高度有限且容器依次向下排列', () => {
+  it('60 任务大图总宽度有限且容器依次向右排列（v13 LTR）', () => {
     const scenario = COMPLEX_SCENARIOS.find((s) => s.id === 'many-tasks')!;
     const { nodes, edges } = yamlToNodes(scenario.pipeline);
     const laid = layoutGraph(nodes, edges);
-    const subY = (name: string) => laid.find((n) => n.id === `__pipeline__${name}`)!.position.y;
-    expect(subY('stage-a')).toBeLessThan(subY('stage-b'));
-    expect(subY('stage-b')).toBeLessThan(subY('stage-c'));
+    const subX = (name: string) => laid.find((n) => n.id === `__pipeline__${name}`)!.position.x;
+    expect(subX('stage-a')).toBeLessThan(subX('stage-b'));
+    expect(subX('stage-b')).toBeLessThan(subX('stage-c'));
     for (const n of laid) {
+      expect(Number.isFinite(n.position.x)).toBe(true);
       expect(Number.isFinite(n.position.y)).toBe(true);
     }
   });
@@ -116,8 +117,9 @@ describe('复杂场景 — 依赖语义正确性', () => {
       '有显式 depends_on 的任务不应再补隐式顺序边（否则菱形被渲染成串行链）',
     ).toEqual([]);
     const laid = layoutGraph(nodes, edges);
-    const y = (id: string) => laid.find((n) => n.id === id)!.position.y;
-    expect(y('__task__build.b')).toBe(y('__task__build.c'));
+    // v13 (2026-12-21，LTR): 同一 rank 的并行分支在 LR 下 x 相同、纵向（y）错开
+    const x = (id: string) => laid.find((n) => n.id === id)!.position.x;
+    expect(x('__task__build.b')).toBe(x('__task__build.c'));
   });
 
   it('无 depends_on 的任务按引擎语义补隐式边（依赖前一个任务）', () => {
@@ -218,10 +220,10 @@ describe('复杂场景 — 非法输入容错', () => {
     const laid = layoutGraph(nodes, edges);
     assertNoSiblingOverlap(laid, 'empty-sub');
     // empty-one 无 tasks，yamlToNodes 不生成跨容器边；这会导致依赖方向丢失。
-    // 记录期望：normal 应排在 empty-one 下方。
+    // 记录期望：LTR 下 normal 应排在 empty-one 右方。
     const empty = laid.find((n) => n.id === '__pipeline__empty-one')!;
     const normal = laid.find((n) => n.id === '__pipeline__normal')!;
-    expect(normal.position.y, '空容器依赖关系应在布局中保持').toBeGreaterThan(empty.position.y);
+    expect(normal.position.x, '空容器依赖关系应在布局中保持').toBeGreaterThan(empty.position.x);
   });
 });
 

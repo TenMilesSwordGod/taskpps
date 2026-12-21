@@ -53,7 +53,7 @@ describe('Bug#51 — 编辑模式背景与查看模式一致', () => {
     unmount();
   });
 
-  it('点状 Background gap 应与查看模式一致（gap=18）', async () => {
+  it('点状 Background gap 应与查看模式一致（v13: gap=16，n8n 参考网格密度）', async () => {
     const { container, unmount } = renderWithProviders(
       <WorkflowEditor
         pipeline={factory()}
@@ -71,8 +71,8 @@ describe('Bug#51 — 编辑模式背景与查看模式一致', () => {
     const pattern = container.querySelector('pattern');
     expect(pattern).not.toBeNull();
     // 修复前 gap=20 → width/height='20'，查看模式 gap=18 → width/height='18'
-    expect(pattern!.getAttribute('width')).toBe('18');
-    expect(pattern!.getAttribute('height')).toBe('18');
+    expect(pattern!.getAttribute('width')).toBe('16');
+    expect(pattern!.getAttribute('height')).toBe('16');
 
     unmount();
   });

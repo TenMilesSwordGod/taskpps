@@ -66,6 +66,7 @@ export interface EditorNodeData {
  * v9 (2026-12): 节点尺寸统一来自 nodeMetrics。
  * 旧实现把 180×56 硬编码在这里，新增节点无 style 时由内容撑宽，布局估算与实际 DOM 漂移；
  * 现在任务节点按是否有 when 决定 60/82 高度，宽度 320，足以让 12px 命令在首屏可读。
+ * v13 (2026-12-21): 改为 n8n 式图标瓦片节点（116×128），when 只做角标不再改变高度。
  */
 function taskSizeStyle(task: TaskYAML): { width: number; height: number } {
   return {
@@ -120,6 +121,8 @@ export function yamlToNodes(pipeline: PipelineDetail): YamlToNodesResult {
     id: '__start__',
     type: 'editorStartEnd',
     position: { x: 0, y: 0 },
+    // v13 (2026-12-21): 显式尺寸与 nodeMetrics 对齐，避免节点实测前布局按旧默认值估算导致偏移
+    style: { ...WORKFLOW_NODE_SIZES.startEnd },
     data: { variant: 'start' },
   });
 
@@ -128,6 +131,8 @@ export function yamlToNodes(pipeline: PipelineDetail): YamlToNodesResult {
     id: '__end__',
     type: 'editorStartEnd',
     position: { x: 800, y: 600 },
+    // v13 (2026-12-21): 同上，START/END 使用统一的瓦片尺寸
+    style: { ...WORKFLOW_NODE_SIZES.startEnd },
     data: { variant: 'end' },
   });
 
@@ -156,7 +161,7 @@ export function yamlToNodes(pipeline: PipelineDetail): YamlToNodesResult {
     id: `__edge__start_to_pipeline`,
     source: '__start__',
     target: pipelineId,
-    type: 'smoothstep',
+    type: 'default',
     // v8 (2026-12): 边颜色改用语义 CSS 变量，随 light/dark 主题切换
     // v9 (2026-12): 边颜色收敛为「中性墨线为主 + 单一墨蓝/失败语义」：
     // 起止骨架边不再用 success 绿，避免一条链路出现绿→灰→橙→红的彩虹。
@@ -278,7 +283,7 @@ export function yamlToNodes(pipeline: PipelineDetail): YamlToNodesResult {
             id: `__edge__${sub.name}.${dep}_to_${sub.name}.${task.name}`,
             source: `__task__${sub.name}.${dep}`,
             target: taskId,
-            type: 'smoothstep',
+            type: 'default',
             markerEnd: { type: MarkerType.ArrowClosed, width: 8, height: 8, color: 'var(--edge)' },
             style: { stroke: 'var(--edge)', strokeWidth: 1.5 },
             data: {
@@ -304,7 +309,7 @@ export function yamlToNodes(pipeline: PipelineDetail): YamlToNodesResult {
               id: `__edge__implicit_${sub.name}.${lastRenderedTaskName}_to_${sub.name}.${task.name}`,
               source: `__task__${sub.name}.${lastRenderedTaskName}`,
               target: taskId,
-              type: 'smoothstep',
+              type: 'default',
               markerEnd: { type: MarkerType.ArrowClosed, width: 8, height: 8, color: 'var(--edge)' },
               style: { stroke: 'var(--edge)', strokeWidth: 1.5, strokeDasharray: '3 3' },
               data: {
@@ -341,7 +346,7 @@ export function yamlToNodes(pipeline: PipelineDetail): YamlToNodesResult {
           source: subId,
           sourceHandle: 'post',
           target: postParentId,
-          type: 'smoothstep',
+          type: 'default',
           // v9 (2026-12): Post 路由边也收敛为中性墨线（独立 critique W4：画布静态结构色 ≤2），
           // 用点划虚线区分于隐式依赖的短虚线，语义由目标 Post 容器承载
           markerEnd: { type: MarkerType.ArrowClosed, width: 8, height: 8, color: 'var(--edge)' },
@@ -395,7 +400,7 @@ export function yamlToNodes(pipeline: PipelineDetail): YamlToNodesResult {
             sourceHandle: 'out',
             target: `__pipeline__${sub.name}`,
             targetHandle: 'in',
-            type: 'smoothstep',
+            type: 'default',
             // v9 (2026-12): 跨子流水线依赖改用唯一强调色（墨蓝）虚线，替代 warning 橙
             markerEnd: { type: MarkerType.ArrowClosed, width: 8, height: 8, color: 'var(--primary)' },
             style: { stroke: 'var(--primary)', strokeWidth: 1.5, strokeDasharray: '4 3' },
@@ -412,7 +417,7 @@ export function yamlToNodes(pipeline: PipelineDetail): YamlToNodesResult {
     source: pipelineId,
     sourceHandle: 'out',
     target: '__end__',
-    type: 'smoothstep',
+    type: 'default',
     markerEnd: { type: MarkerType.ArrowClosed, width: 8, height: 8, color: 'var(--edge)' },
     style: { stroke: 'var(--edge)', strokeWidth: 1.5 },
     data: { edgeType: 'cross_container', explicit: true, implicit: false },

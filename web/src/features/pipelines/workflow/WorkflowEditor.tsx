@@ -19,11 +19,12 @@ import {
   type NodeTypes,
   type NodeMouseHandler,
   type ReactFlowInstance,
+  MarkerType,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import './workflow.css';
 import { toast } from 'sonner';
-import { ImageDown, LayoutTemplate, Maximize2Icon } from 'lucide-react';
+import { ImageDown, LayoutTemplate, Maximize2Icon, Play } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -50,6 +51,8 @@ import { exportAsPng } from '@/utils/exportImage';
 import { validateDrop, findDropParentContext, getAbsolutePosition, type DropContext } from './validateDrop';
 import { WORKFLOW_LAYOUT, WORKFLOW_NODE_SIZES, taskNodeHeight } from './nodeMetrics';
 import { pickReadOnlyNodeChanges } from './workflowNodeChanges';
+import { WorkflowActionsCtx, type WorkflowActions } from './WorkflowActionsContext';
+import AddNextNodeDialog from './AddNextNodeDialog';
 
 /**
  * 可编辑工作流画布组件
@@ -99,6 +102,14 @@ interface WorkflowEditorProps {
   /** dirty 状态变化回调，供父组件驱动"保存"按钮的 disabled 状态 */
   onDirtyChange?: (dirty: boolean) => void;
   readOnly?: boolean;
+  /**
+   * v13 (2026-12-21，n8n 式画布)：双击节点 / 点击悬浮工具条「节点属性」时请求打开三栏详情。
+   * 不直接复用 onNodeSelect：单击只负责选中（显示工具条），详情打开由父页面决定，
+   * 避免编辑模式单选就弹出覆盖整块画布的 NDV。
+   */
+  onNodeOpenDetails?: (nodeId: string) => void;
+  /** v13: 画布底部居中 n8n 式「执行」主操作胶囊；由父页面提供统一触发入口（含 dirty 守卫） */
+  onRun?: () => void;
 }
 
 /** 右键菜单状态 */
@@ -136,13 +147,16 @@ export function getCanvasFitOptions(nodeCount: number) {
   const crowded = nodeCount > 24;
   const medium = nodeCount > 14;
   return {
-    padding: crowded ? 0.04 : 0.06,
+    padding: crowded ? 0.04 : 0.05,
     includeHiddenNodes: false,
-    maxZoom: 1,
+    maxZoom: 1.15,
     // v10 (2026-12): 节点收敛为 280×50 + 紧凑布局后总高约 666，1440×900 下 fit 可达 1.0 倍；
     // 典型 2–3 组流程（≤14 节点）minZoom 提到 0.9，确保标题 13px / 命令 12px 渲染可读（W1）；
     // 中等图 0.55、>24 节点大图 0.12（优先概览，可平移/手动缩放）。
-    minZoom: crowded ? 0.12 : medium ? 0.55 : 0.9,
+    // v13 (2026-12-21，LTR + 图标瓦片): 6 列节点 + 3 分组在 1440×900 下 fit 约 0.9；
+    // 编辑模式左侧节点面板占 252px 后，画布约需 0.73 缩放才能完整看到 START→END，
+    // 因此典型流程下限放到 0.7（仍保证 14px 标题/12px 摘要可读）；超宽图允许平移。
+    minZoom: crowded ? 0.12 : medium ? 0.5 : 0.7,
   };
 }
 
@@ -177,6 +191,8 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
   onGraphChange,
   onDirtyChange,
   readOnly = false,
+  onNodeOpenDetails,
+  onRun,
 }, ref) {
   const wrapperRef = useRef<HTMLDivElement>(null);
   const reactFlowInstanceRef = useRef<ReactFlowInstance | null>(null);
@@ -196,6 +212,8 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
 
   // 右键菜单状态
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  // v13 (2026-12-21): Add next 节点选择弹层的来源节点（n8n 节点右侧 + / 悬浮条「添加下一步」）
+  const [addNextSourceId, setAddNextSourceId] = useState<string | null>(null);
 
   // v2 (2026-07): 原实现用 useMemo 在渲染期 setState 重置画布（React 反模式），
   // 且重置条件只看 name / pipelines.length，任务结构变化不会同步，是"布局跳动/状态
@@ -239,7 +257,7 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
       // 否则新增连线在保存时丢失。
       const newEdge: Edge<EditorEdgeData> = {
         ...connection,
-        type: 'smoothstep',
+        type: 'default',
         // v8 (2026-12): 连线颜色改用语义 token，跟随 light/dark 主题
         // v9 (2026-12): 用户手动建立的连接用唯一强调色（墨蓝）即时反馈，区别于只读推导出的中性边
         markerEnd: { type: 'arrowclosed' as const, width: 8, height: 8, color: 'var(--primary)' },
@@ -437,6 +455,7 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
           type: 'editorStartEnd',
           position: nodePosition,
           parentId: nodeParentId,
+          style: { ...WORKFLOW_NODE_SIZES.startEnd },
           data: { variant: 'start' },
         };
       } else if (nodeTypeName.startsWith('task_atomic_')) {
@@ -587,12 +606,14 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
   );
 
   // 查看节点属性（选中节点）
+  // v13 (2026-12-21): 右键「属性」与双击/悬浮条一致，选中并请求父页面打开三栏 NDV
   const handleNodeProperties = useCallback(
     (nodeId: string) => {
       onNodeSelect(nodeId);
+      onNodeOpenDetails?.(nodeId);
       setContextMenu(null);
     },
-    [onNodeSelect],
+    [onNodeSelect, onNodeOpenDetails],
   );
 
   // 从画布右键菜单添加节点
@@ -853,6 +874,116 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
     get isDirty() { return isDirtyRef.current; },
   }), [handleDeleteNode, handleUpdateNode, markClean]);
 
+  /**
+   * v13 (2026-12-21): 在当前子流水线内、指定任务之后添加一个任务（n8n Add next 语义）
+   *
+   * 为什么用 layoutGraph 重新布局：Taskpps 的节点坐标不写入 YAML，加载时始终由布局算法生成；
+   * 新节点若只放在固定偏移位置会与已有分支重叠，因此添加后统一重排，保证与 n8n 一样「自动落到
+   * 源节点右侧」。连线写入 explicit 语义，nodesToYaml 会把它映射为同容器 depends_on。
+   */
+  const handleAddNextSelect = useCallback(
+    (taskType: 'command' | 'steps' | 'plugin' | 'invoke') => {
+      const source = nodes.find((n) => n.id === addNextSourceId);
+      setAddNextSourceId(null);
+      if (!source || source.type !== 'editorTask') return;
+      const parentId = source.parentId;
+      const parentNode = parentId ? nodes.find((n) => n.id === parentId) : undefined;
+      if (!parentNode || parentNode.type !== 'editorSubPipeline') {
+        toast.error('只能在子流水线内的任务后添加下一步');
+        return;
+      }
+      const siblings = nodes.filter((n) => n.parentId === parentId && n.type === 'editorTask');
+      const existingNames = new Set(
+        siblings.map((n) => (n.data as EditorNodeData | undefined)?.task?.name).filter(Boolean) as string[],
+      );
+      const baseNameMap: Record<typeof taskType, string> = {
+        command: '新任务',
+        steps: '新步骤任务',
+        plugin: '新插件任务',
+        invoke: '新调用任务',
+      };
+      const baseName = baseNameMap[taskType];
+      let newName = baseName;
+      let suffix = 2;
+      while (existingNames.has(newName)) {
+        newName = `${baseName} ${suffix}`;
+        suffix += 1;
+      }
+      const nodeId = `__new__${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const subName = (parentNode.data as EditorNodeData | undefined)?.label ?? '';
+      const newNode: Node<EditorNodeData> = {
+        id: nodeId,
+        type: 'editorTask',
+        parentId,
+        position: { x: 0, y: 0 },
+        style: { width: WORKFLOW_NODE_SIZES.task.width, height: taskNodeHeight(false) },
+        data: {
+          task: { name: newName, env: {}, retry: 0, depends_on: [] },
+          taskType,
+          subpipelineName: subName,
+        },
+      };
+      const newEdge: Edge<EditorEdgeData> = {
+        id: `__edge__${source.id}_to_${nodeId}`,
+        source: source.id,
+        target: nodeId,
+        type: 'default',
+        markerEnd: { type: MarkerType.ArrowClosed, width: 8, height: 8, color: 'var(--edge)' },
+        style: { stroke: 'var(--edge)', strokeWidth: 1.5 },
+        data: {
+          edgeType: 'explicit',
+          subpipelineName: subName,
+          sourceTask: (source.data as EditorNodeData | undefined)?.task?.name,
+          targetTask: newName,
+          explicit: true,
+          implicit: false,
+        },
+      };
+      const nextEdges = [...edges, newEdge];
+      const laidOut = layoutGraph([...nodes, newNode], nextEdges);
+      setNodes(laidOut);
+      setEdges(nextEdges);
+      onGraphChange?.(laidOut, nextEdges);
+      setDirty(true);
+      onNodeSelect(nodeId);
+      toast.success(`已添加节点: ${newName}`);
+    },
+    [addNextSourceId, nodes, edges, setNodes, setEdges, onGraphChange, setDirty, onNodeSelect],
+  );
+
+  /**
+   * v13 (2026-12-21): 双击节点打开 n8n 式三栏详情（NDV）。
+   * START/END 是纯哨兵，没有可编辑属性，双击不打开；只读模式不做写操作。
+   */
+  const handleNodeDoubleClick = useCallback(
+    (_event: React.MouseEvent, node: Node) => {
+      if (readOnly) return;
+      if (node.type === 'editorStartEnd') return;
+      onNodeSelect(node.id);
+      onNodeOpenDetails?.(node.id);
+    },
+    [readOnly, onNodeSelect, onNodeOpenDetails],
+  );
+
+  // v13: 节点悬浮工具条动作统一走 context，避免往 node.data 塞函数
+  const actions = useMemo<WorkflowActions>(
+    () => ({
+      readOnly,
+      deleteNode: handleDeleteNode,
+      openProperties: (nodeId: string) => {
+        onNodeSelect(nodeId);
+        onNodeOpenDetails?.(nodeId);
+      },
+      openAddNext: (nodeId: string) => setAddNextSourceId(nodeId),
+    }),
+    [readOnly, handleDeleteNode, onNodeSelect, onNodeOpenDetails],
+  );
+
+  const addNextSource = useMemo(
+    () => (addNextSourceId ? nodes.find((n) => n.id === addNextSourceId) : undefined),
+    [addNextSourceId, nodes],
+  );
+
   // 同步选中状态到节点
   const syncedNodes = useMemo(
     () =>
@@ -880,6 +1011,7 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
       {/* 画布区域（v9 2026-12: 工具栏浮层 + 画布整体作为相对定位容器，占满剩余高度） */}
       <div className="relative min-h-0 flex-1">
         <ReadOnlyCtx.Provider value={readOnly}>
+        <WorkflowActionsCtx.Provider value={actions}>
         <ReactFlow
           nodes={syncedNodes}
           edges={edges}
@@ -889,6 +1021,7 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
           onEdgesChange={handleEdgesChange}
           onConnect={onConnect}
           onNodeClick={handleNodeClick}
+          onNodeDoubleClick={handleNodeDoubleClick}
           onNodeContextMenu={handleNodeContextMenu}
           onPaneClick={handlePaneClick}
           onPaneContextMenu={handlePaneContextMenu}
@@ -898,7 +1031,7 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
           maxZoom={1.75}
           proOptions={{ hideAttribution: true }}
           defaultEdgeOptions={{
-            type: 'smoothstep',
+            type: 'default',
           }}
           nodesDraggable={!readOnly}
           nodesConnectable={!readOnly}
@@ -907,19 +1040,20 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
         >
           <Background
             variant={BackgroundVariant.Dots}
-            gap={18}
-            size={1.3}
+            gap={16}
+            size={1.2}
             color="var(--canvas-dot)"
           />
-          {/* v9 (2026-12): Controls 移到右下，避免与左下 MiniMap 重叠；样式见 workflow.css */}
-          <Controls position="bottom-right" showInteractive={false} />
+          {/* v13 (2026-12-21，n8n 式画布): 左下横向缩放工具条 + 右下迷你地图（玻璃卡），
+              与 n8n 参考的角落工具条布局对齐；样式见 workflow.css */}
+          <Controls position="bottom-left" orientation="horizontal" showInteractive={false} />
           {/* v9 (2026-12): 空图不渲染空框（W3）；显式传入主题色修正默认 #fff 白块，
               mask 半透明 + 墨蓝视口描边，节点按层级墨色，避免绿/蓝/红玩具色块 */}
           {nodes.length > 0 && (
             <MiniMap
               className="workflow-minimap"
-              style={{ width: 176, height: 122 }}
-              position="bottom-left"
+              style={{ width: 160, height: 100 }}
+              position="bottom-right"
               bgColor="var(--wf-minimap-bg)"
               maskColor="var(--wf-minimap-mask)"
               maskStrokeColor="var(--wf-minimap-mask-stroke)"
@@ -927,7 +1061,7 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
               nodeStrokeWidth={1}
               nodeColor={miniMapColor}
               nodeStrokeColor="var(--wf-minimap-node-stroke)"
-              nodeBorderRadius={2}
+              nodeBorderRadius={3}
               nodeClassName="workflow-minimap-node"
               ariaLabel="流水线缩略图"
               zoomable
@@ -936,30 +1070,28 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
           )}
           <CanvasZoomReadout />
         </ReactFlow>
+        </WorkflowActionsCtx.Provider>
 
         </ReadOnlyCtx.Provider>
 
-        {/* v9 (2026-12): 画布内浮层工具栏（布局 / 适应 / 导出 + dirty 提示）
-            查看模式仅保留「适应」；不再占用通栏纵向空间，按钮降为 ghost 层级，层级低于页面主操作。
-            v12 (2026-12-18，第五轮 Apple × Vercel/Linear 去 AI 感)：工具条改为悬浮玻璃胶囊
-            （rounded-full + 背景 75% + backdrop-blur-xl + 极轻浮层阴影），去掉内部分隔线；
-            图标尺寸交给 Button 的 data-icon 规则，按钮文字 muted、hover 才提亮，不抢画布内容。 */}
+        {/* v13 (2026-12-21，n8n 式画布): 右上竖排玻璃工具条（icon-only + Tooltip）。
+            n8n 参考的右侧竖排工具栏是画布唯一常驻工具组；保留「有未保存的修改」状态文本。 */}
         <div
           data-testid="workflow-toolbar"
-          className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between gap-3 p-4"
+          className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-end gap-3 p-4"
         >
-          <div className="pointer-events-auto flex items-center gap-0.5 rounded-full border border-border/70 bg-background/75 p-1 shadow-[var(--shadow-soft)] backdrop-blur-xl">
+          <div className="pointer-events-auto flex flex-col items-center gap-0.5 rounded-full border border-border/70 bg-background/80 p-1 shadow-[var(--shadow-soft)] backdrop-blur-xl">
             {!readOnly && (
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
                     variant="ghost"
-                    size="sm"
-                    className="gap-1.5 rounded-full px-3 text-muted-foreground hover:text-foreground"
+                    size="icon-sm"
+                    aria-label="自动布局"
+                    className="rounded-full text-muted-foreground hover:text-foreground"
                     onClick={handleAutoLayout}
                   >
-                    <LayoutTemplate data-icon="inline-start" aria-hidden="true" />
-                    布局
+                    <LayoutTemplate aria-hidden="true" />
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent>自动布局</TooltipContent>
@@ -969,12 +1101,12 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
               <TooltipTrigger asChild>
                 <Button
                   variant="ghost"
-                  size="sm"
-                  className="gap-1.5 rounded-full px-3 text-muted-foreground hover:text-foreground"
+                  size="icon-sm"
+                  aria-label="适应窗口"
+                  className="rounded-full text-muted-foreground hover:text-foreground"
                   onClick={handleFitView}
                 >
-                  <Maximize2Icon data-icon="inline-start" aria-hidden="true" />
-                  适应
+                  <Maximize2Icon aria-hidden="true" />
                 </Button>
               </TooltipTrigger>
               <TooltipContent>适应窗口</TooltipContent>
@@ -984,12 +1116,12 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
                 <TooltipTrigger asChild>
                   <Button
                     variant="ghost"
-                    size="sm"
-                    className="gap-1.5 rounded-full px-3 text-muted-foreground hover:text-foreground"
+                    size="icon-sm"
+                    aria-label="导出为图片"
+                    className="rounded-full text-muted-foreground hover:text-foreground"
                     onClick={handleExportImage}
                   >
-                    <ImageDown data-icon="inline-start" aria-hidden="true" />
-                    导出
+                    <ImageDown aria-hidden="true" />
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent>导出为图片</TooltipContent>
@@ -999,13 +1131,27 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
           {!readOnly && isDirty && (
             <span
               role="status"
-              className="pointer-events-auto inline-flex h-8 items-center gap-1.5 rounded-full border border-border/70 bg-background/75 px-3 text-xs font-medium text-foreground shadow-[var(--shadow-soft)] backdrop-blur-xl"
+              className="pointer-events-auto inline-flex h-8 items-center gap-1.5 self-start rounded-full border border-border/70 bg-background/80 px-3 text-xs font-medium text-foreground shadow-[var(--shadow-soft)] backdrop-blur-xl"
             >
               <span className="size-1.5 rounded-full bg-warning" aria-hidden="true" />
               有未保存的修改
             </span>
           )}
         </div>
+
+        {/* v13: 底部居中 n8n 式 Execute 胶囊；由父页面的触发运行处理器统一守卫 dirty */}
+        {onRun && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-4 z-20 flex justify-center">
+            <Button
+              type="button"
+              onClick={onRun}
+              className="pointer-events-auto h-10 gap-2 rounded-full px-5 shadow-[var(--shadow-float)]"
+            >
+              <Play data-icon="inline-start" aria-hidden="true" />
+              执行
+            </Button>
+          </div>
+        )}
 
         {/* 注意(2026-07): 右键菜单仅保留自定义绝对定位 div 一份，移除冗余的旧版 Dropdown 块。
             原因：原先同时存在旧版 Dropdown（zIndex 1000）与自定义 div（zIndex 1001）两套菜单，
@@ -1058,6 +1204,19 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
           </DropdownMenu>
         )}
       </div>
+
+      {/* v13: Add next 节点选择弹层（n8n 节点选择器） */}
+      <AddNextNodeDialog
+        open={addNextSourceId !== null}
+        onOpenChange={(open) => {
+          if (!open) setAddNextSourceId(null);
+        }}
+        sourceLabel={
+          (addNextSource?.data as EditorNodeData | undefined)?.task?.name
+          ?? (addNextSource?.data as EditorNodeData | undefined)?.label
+        }
+        onSelect={handleAddNextSelect}
+      />
     </div>
   );
 });

@@ -104,3 +104,19 @@
 - 最终截图 `docs/review/screenshots/final/` 16 张（8 页 × light/dark，对 26522 重建后 Docker）：0 横向溢出 / 0 console error；状态/弹窗/1280/迭代截图见 `docs/review/screenshots/round5/`（80 张）。
 - **Impeccable 终检（用户要求“最后用 impeccable 过一遍”）**：`/home/admin/.impeccable/bin/0.1.27/impeccable detect` 首轮扫 16 页面态（7 页 + 登录 × light/dark）发现 44 条（29 warning + 15 advisory）：low-contrast 25、undersized-ui-text 12、nested-cards 2、side-tab 2、tiny-text 2、radial-halo 1；全部逐项修复后，对最终 Docker 重扫 **16/16 页面态 0 findings**，`/login` URL 直扫 0 findings（证据 `.debug/round5/impeccable/final2-*.json`；详情 `docs/review/round5-impeccable.md`）。
 - 未 commit / 未 push：HEAD 仍 `dffaf29`，全部改动留在工作区（`git status` 262 项）。
+
+## 9. v13 流水线画布（n8n 式编辑器，2026-12-21）
+
+> 用户要求把 pipeline YAML 的可视化渲染做成 n8n 风格，并在确认的 A/B/C 方案中选择 **C（完整 n8n 编辑器体验）**。真实参考：在 10.98.72.23 临时同镜像 `n8nio/n8n:2.45.6` 影子实例实拍 5 张（`docs/review/screenshots/round6/reference-n8n/`），研究后已清理临时容器/数据卷，未动线上 n8n（5678/56788）。审计与验收见 `docs/review/round6-audit.md`。
+
+- **方向**：画布从 TB 文本卡片改为 **LTR（左→右）** 图标瓦片节点语言；页面壳层、v10 暖中性 token、字体与公共组件保持不变，不引入 n8n 品牌色/依赖。
+- **节点（`NodeTile`）**：80px 圆角瓦片（`rounded-[22px]`、`bg-card`、发丝边、轻浮层阴影）+ 居中 32px 任务类型图标（`TASK_TYPE_META.colorClass` 复用 `--chart-*` 分类色）+ 瓦片下方 14px/600 名称 + 12px muted 单行摘要（title 全文）。`when` 条件为瓦片右上角 11px「when」角标（sr-only 条件全文 + title）。选中 ＝ 系统蓝 4px 柔环 + 浮层阴影；hover 轻微上浮。Start/End ＝ 64px 瓦片（Play/Square，START 带 6px 蓝点）+ 下方 START/END 标签。Task/PostChild 尺寸 116×128（`nodeMetrics`）。
+- **分组**：SubPipeline/PostParent 仍为透明分组 + 36px 标题栏（图标 + 13px/600 名称 + 12px 顺序/并行文本 + 折叠按钮 + 标题下 hairline），选中 2px 蓝 ring；Pipeline 根容器完全透明（sr-only 标题），消除与页面 h1 重复的标题与 Card 套 Card。折叠态为 220×48 小卡（保留 NodeResizer；任务瓦片同样保留 resize 契约）。
+- **端口与连线**：端口常显 12px 白底圆点（1.5px `--edge` 边框，左 in / 右 out / 右 75% post），hover/选中加系统蓝柔环；只读仍保留锚点但透明。连线统一贝塞尔（`type: 'default'`）+ 8px 箭头；隐式边短虚线、跨容器边主色虚线（v10 既有语义保留）。
+- **画布 chrome**：16px 点阵（`size 1.2`、`--canvas-dot`）；左下横向玻璃缩放工具条（React Flow Controls）+ 缩放读数（紧邻右侧）；右下 160×100 玻璃 MiniMap；右上竖排 icon-only 玻璃工具条（自动布局/适应窗口/导出为图片，Tooltip + aria-label）；底部居中「执行」胶囊主操作（黑/白 primary，与页头「触发运行」共用 dirty 守卫 handler）；「有未保存的修改」状态胶囊在右上。
+- **节点悬浮工具条**：React Flow `NodeToolbar`（portal 到 `.react-flow__renderer`，故不再用父节点 hover 选择器隐藏；默认随节点选中渲染）——属性（Pencil）/添加下一步（Plus，仅任务）/删除（Trash2），aria-label 完整，只读不渲染。编辑模式单击仅选中，双击 / 工具条 / 右键「属性」打开 NDV。
+- **左侧节点面板（`NodePalette`）**：编辑模式移到画布左侧 252px，行内 28px 图标瓦片 + 名称/说明两行；保留搜索/清空/分类折叠/拖拽 dataTransfer 协议与原有 aria 名称。
+- **Add next**：`AddNextNodeDialog`（Dialog 460px，SearchField 过滤四类任务 CMD/STEPS/PLUGIN/INVOKE）→ 在当前子流水线创建唯一命名任务 + explicit 源→新边 + `layoutGraph` 自动布局 + dirty + success toast；节点坐标不持久化（YAML 仍唯一事实源）。
+- **三栏 NDV（`PropertyPanel`）**：Dialog `1120×704`（`h-[min(760px,calc(100vh-96px))] w-[min(1160px,calc(100vw-160px))]`），左输入（真实上游依赖：edges + `depends_on`；when 条件；Post 触发时机）、中参数（原 RHF/zod 表单 + 分组 + 校验 + 删除/取消/确认，字段与 aria 不变）、右输出（真实下游任务 + 节点字段：类型/超时/重试/失败处理/执行方式）。不伪造运行期 input/output 数据。
+- **fitView**：`getCanvasFitOptions` 更新为 padding 0.05 / maxZoom 1.15 / 典型 minZoom 0.7 / >14 节点 0.5 / >24 节点 0.12；1440 查看 90%，1440 编辑（左侧面板占宽）70%，1280 查看 77%、编辑 70%（可平移）。
+- **验收**：`tsc` 0 error；lint 0 error/22 既有 warning；build 成功（`index-DmQ0L_2u.js` / `index-DalfoRwF.css`）；`vitest src/features/pipelines` 56 files / 680 tests 通过；`playwright e2e/pipeline-detail.spec.ts` 1/1 通过；Docker `taskpps-review:latest` 重建 `502eb48cef35` healthy；最终截图/证据 `docs/review/screenshots/round6/final/`（12 张 + `visual-evidence.json`，`verify-visual-evidence.mjs` ok，0 溢出 / 0 console error）。

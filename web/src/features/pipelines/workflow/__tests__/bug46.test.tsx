@@ -40,11 +40,11 @@ describe('Bug #46 — 自动布局后子节点 position 应为相对父容器的
     );
 
     await waitFor(() => {
-      expect(screen.getByText('布局')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '自动布局' })).toBeInTheDocument();
     });
 
     // 点击布局按钮 → 触发 handleAutoLayout
-    const layoutBtn = screen.getByText('布局');
+    const layoutBtn = screen.getByRole('button', { name: '自动布局' });
     await userEvent.setup().click(layoutBtn);
 
     // 通过 onGraphChange 回调捕获布局后的 nodes
@@ -74,8 +74,9 @@ describe('Bug #46 — 自动布局后子节点 position 应为相对父容器的
     expect(Number.isFinite(taskNode!.position.y)).toBe(true);
     expect(taskNode!.position.x).toBeGreaterThanOrEqual(0);
     expect(taskNode!.position.y).toBeGreaterThanOrEqual(0);
-    expect(taskNode!.position.x + 180).toBeLessThanOrEqual(subW);
-    expect(taskNode!.position.y + 56).toBeLessThanOrEqual(subH);
+    // v13 (2026-12-21): 任务瓦片尺寸改为 116×128（nodeMetrics），断言使用最新尺寸
+    expect(taskNode!.position.x + 116).toBeLessThanOrEqual(subW);
+    expect(taskNode!.position.y + 128).toBeLessThanOrEqual(subH);
 
     unmount();
   });

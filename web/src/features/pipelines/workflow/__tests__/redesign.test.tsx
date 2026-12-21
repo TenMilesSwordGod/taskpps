@@ -55,14 +55,14 @@ describe('节点卡片 — 可读性与墨线语言', () => {
     );
     const root = container.querySelector('[data-testid="workflow-node"]') as HTMLElement;
     expect(root).toHaveAttribute('data-node-kind', 'task');
-    // v10 (2026-12): 参考 Railway 收敛 —— 标题 13px/600（text-[13px]），命令 12px mono（text-xs）
-    // 紧凑布局 + fitView 可达 1.0 倍，13px 标题与 12px 命令按原尺寸渲染
+    // v13 (2026-12-21，n8n 式瓦片): 标题位于瓦片下方，14px/600（text-[14px]）；摘要 12px（text-xs）
     const title = screen.getByText('install-dependencies');
-    expect(title).toHaveClass('text-[13px]');
+    expect(title).toHaveClass('text-[14px]');
     // 命令：保留完整文本（不再 slice(0,20)），CSS ellipsis 截断 + title 提供全文
     const command = screen.getByText(longCommand);
     expect(command).toHaveAttribute('title', longCommand);
-    expect(command).toHaveClass('font-mono');
+    // v13 (2026-12-21): n8n 参考的节点副标题使用正文字体（Geist/Inter），命令摘要不再用 mono 字体；
+    // 完整命令仍通过 title 提供
     expect(command).toHaveClass('text-xs');
     // v10: 节点卡片去掉类型文字徽章，只保留 14px 墨线图标（title 带「CMD · Shell 命令」中文说明）
     expect(root.querySelector('svg')).not.toBeNull();
@@ -112,7 +112,8 @@ describe('节点卡片 — 可读性与墨线语言', () => {
     expect(root).toHaveAttribute('data-node-kind', 'post-child');
     expect(root).toHaveAttribute('data-variant', 'on_fail');
     expect(root.className).not.toContain('border-l');
-    expect(root.className).toContain('bg-card');
+    // v13: 白色瓦片是 bg-card 的视觉主体（root 本身透明，承载标签与端口）
+    expect(root.querySelector('.bg-card')).not.toBeNull();
     expect(screen.getByText('失败时')).toBeInTheDocument();
     expect(screen.getByText('alert')).toBeInTheDocument();
   });
@@ -133,8 +134,9 @@ describe('fitView 可读下限与只读维度回写', () => {
   it('典型 2–3 组流程 fit 后不低于 0.72 倍；大图才放宽下限', () => {
     const typical = getCanvasFitOptions(13);
     // v10: 典型流程 minZoom 0.9（紧凑布局下 1440×900 fit 可达 1.0 倍）
-    expect(typical).toMatchObject({ padding: 0.06, maxZoom: 1, minZoom: 0.9, includeHiddenNodes: false });
-    expect(getCanvasFitOptions(20).minZoom).toBe(0.55);
+    // v13 (2026-12-21): LTR + 图标瓦片后的可读缩放下限（见 getCanvasFitOptions 注释）
+    expect(typical).toMatchObject({ padding: 0.05, maxZoom: 1.15, minZoom: 0.7, includeHiddenNodes: false });
+    expect(getCanvasFitOptions(20).minZoom).toBe(0.5);
     const huge = getCanvasFitOptions(60);
     expect(huge.minZoom).toBe(0.12);
     expect(huge.padding).toBe(0.04);
@@ -206,7 +208,7 @@ describe('MiniMap 主题化与布局位置', () => {
     const toolbar = container.querySelector('[data-testid="workflow-toolbar"]');
     expect(toolbar).not.toBeNull();
     expect(toolbar!.className).toContain('absolute');
-    expect(screen.getByRole('button', { name: '适应' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '适应窗口' })).toBeInTheDocument();
   });
 
   it('空图时不渲染空的 MiniMap 框', async () => {

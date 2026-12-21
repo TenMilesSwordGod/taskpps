@@ -210,7 +210,11 @@ export function nodesToYaml(
 
   const serializeTasks = (tns: Node<EditorNodeData>[]): TaskYAML[] => {
     // 按画布 y 坐标排序，保留用户看到的顺序
-    const sorted = [...tns].sort((a, b) => a.position.y - b.position.y);
+    // v13 (2026-12-21): 画布改为 LTR，先后顺序改由 x 坐标表达（同一 rank 的并行分支再按 y 排序）；
+    // 若仍只按 y 排序，所有同排任务 y 相同，YAML 顺序会退化为不稳定顺序。
+    const sorted = [...tns].sort(
+      (a, b) => a.position.x - b.position.x || a.position.y - b.position.y,
+    );
     return sorted.map((tn) => {
       const originalTask = tn.data?.task as TaskYAML;
       return {

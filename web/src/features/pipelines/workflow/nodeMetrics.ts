@@ -7,40 +7,57 @@
  * - 重设计后画布节点更宽（320px）、更高（60px，含 when 82px），同时压缩容器与层间距，
  *   让 1440×900 首屏 fitView 后仍保持可读字号；这些数字必须由布局、反序列化与组件共同引用。
  * - 这里的尺寸是「画布坐标系」像素，fitView 缩放后才是屏幕像素。
+ *
+ * v13 (2026-12-21，第六轮 n8n 式画布)：节点从「280×50 文本卡片」改为 n8n 式「图标瓦片 + 下方标签」，
+ * 布局改为 LTR。为什么尺寸缩到 116 宽：瓦片 80px 居中后两侧留 18px 给名称/摘要省略；
+ * 6 列任务 + 3 个分组容器 + START/END 在 1440×900 画布内 fitView 后仍可保持 ~0.9 倍可读缩放。
  */
 export const WORKFLOW_NODE_SIZES = {
-  // v10 (2026-12): 参考 Railway deployment canvas / GitHub Actions graph 收敛为真实开发者工具尺寸：
-  // 平直卡片 280×50（含 when 68）、8px 圆角；配合紧凑间距（header 30 / padding 8 / rank 14），
-  // 典型 3 组流程总高约 666，在 1440×900 画布高度 ≥704 时 fitView 可达 1.0 倍，
-  // 标题 13px、命令 12px 按原尺寸渲染（W1 可读下限）；1280×800 下约 0.9 倍 + 可平移。
-  task: { width: 280, height: 50, withWhenHeight: 68 },
-  postChild: { width: 280, height: 50 },
-  startEnd: { width: 72, height: 24 },
+  // v13 (2026-12-21): 图标瓦片节点（80px 瓦片 + 8px 间距 + 14px 名称 + 12px 摘要）
+  task: { width: 116, height: 128, withWhenHeight: 128 },
+  postChild: { width: 116, height: 128 },
+  // v13: START/END 从整行胶囊改为 64px 圆角瓦片 + 下方标签
+  startEnd: { width: 88, height: 100 },
   postParent: { width: 280, height: 140 },
-  subPipeline: { width: 320, height: 140 },
-  pipeline: { width: 640, height: 360 },
+  subPipeline: { width: 300, height: 140 },
+  pipeline: { width: 800, height: 400 },
   /** 折叠态容器：需要容纳图标 + 名称 + 任务计数 + 展开按钮 */
-  collapsed: { width: 260, height: 40 },
+  collapsed: { width: 220, height: 48 },
 } as const;
 
 export const WORKFLOW_LAYOUT = {
   /** 容器内侧留白（左/右/底） */
-  padding: 8,
-  /** 容器标题栏高度：与节点组件 h-[30px] 对齐，子节点从 header + padding 开始 */
-  headerHeight: 30,
-  /** 同层节点水平间距 */
-  nodeSep: 14,
-  /** 层与层之间的垂直间距 */
-  rankSep: 14,
+  padding: 14,
+  /** 容器标题栏高度：与节点组件 h-[36px] 对齐，子节点从 header + padding 开始
+   * v13 (2026-12-21): 30→36，容纳分组标题的 28px 折叠按钮与图标 */
+  headerHeight: 36,
+  /** 同层节点间距（LR 下为垂直间距） */
+  nodeSep: 18,
+  /** 层与层之间的间距（LR 下为水平间距） */
+  rankSep: 26,
   /** 无连线孤立节点的堆叠间距 */
-  isolatedGap: 8,
+  isolatedGap: 10,
 } as const;
 
 /**
  * 任务节点高度随 when 条件行变化。
- * 为什么不做固定高度：旧实现固定 56px 把 when 徽章挤出卡片边界；
- * 让高度随内容走，既保住 when 的完整可读，又不让无 when 的卡片虚高。
+ * v13 (2026-12-21): when 条件改为瓦片角上的小标记（完整条件在 title 与 NDV 输入栏），
+ * 不再占用卡片高度；保留函数签名，避免 yamlToNodes/layoutGraph 调用方大改。
  */
 export function taskNodeHeight(hasWhen: boolean): number {
-  return hasWhen ? WORKFLOW_NODE_SIZES.task.withWhenHeight : WORKFLOW_NODE_SIZES.task.height;
+  // v13: 保留参数以兼容调用方（when 不再改变节点高度）；void 避免 no-unused-vars
+  void hasWhen;
+  return WORKFLOW_NODE_SIZES.task.height;
+}
+
+/**
+ * 容器标题栏高度（v13 2026-12-21）
+ *
+ * 为什么单独成函数：n8n 画布没有「流水线根容器」这一层视觉框，根容器只是结构占位；
+ * 若布局仍为它预留 36px 标题栏，根容器会比内容高出一截并留下无意义空白。
+ * 子流水线/Post 容器需要标题栏，根容器为 0。
+ */
+export function containerHeaderHeight(containerType: string | undefined): number {
+  if (containerType === 'editorPipeline') return 0;
+  return WORKFLOW_LAYOUT.headerHeight;
 }

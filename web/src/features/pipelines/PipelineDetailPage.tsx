@@ -299,17 +299,23 @@ export default function PipelineDetailPage() {
   }, [editMode]);
 
   // 编辑器节点选择处理
+  // v13 (2026-12-21，n8n 式画布): 单击只选中（节点上方显示悬浮工具条），不再立即弹出属性面板；
+  // 双击节点 / 悬浮条「节点属性」/ 右键「属性」才打开三栏 NDV。
   const handleEditorNodeSelect = useCallback((nodeId: string | null) => {
     setSelectedTaskId(nodeId);
-    if (nodeId) {
-      const node = editNodes.find(n => n.id === nodeId);
-      if (node) {
-        setEditingNode(node);
-        setPropertyPanelVisible(true);
-      }
-    } else {
+    if (!nodeId) {
       setPropertyPanelVisible(false);
       setEditingNode(null);
+    }
+  }, []);
+
+  // v13: 打开节点三栏详情（NDV）—— 选中并把最新节点数据交给 PropertyPanel
+  const handleEditorNodeOpenDetails = useCallback((nodeId: string) => {
+    setSelectedTaskId(nodeId);
+    const node = editNodes.find((n) => n.id === nodeId);
+    if (node) {
+      setEditingNode(node);
+      setPropertyPanelVisible(true);
     }
   }, [editNodes]);
 
@@ -567,6 +573,15 @@ export default function PipelineDetailPage() {
     };
   }, [yamlText, agentsWithConfig, credentials, hasCredentialRef, isAdmin]);
 
+  // v13 (2026-12-21): 页面顶栏与画布底部 Execute 胶囊共用的触发入口，统一做 dirty 守卫
+  const handleTriggerRun = useCallback(() => {
+    if (editMode && workflowEditorRef.current?.isDirty) {
+      setPendingConfirm('trigger-with-dirty');
+      return;
+    }
+    setTriggerOpen(true);
+  }, [editMode]);
+
   // 加载状态
   const isLoading = isFileMode ? fileLoading : pipelineLoading;
 
@@ -794,13 +809,7 @@ export default function PipelineDetailPage() {
                   type="button"
                   // v6 (2026-08): critique P2 — 高风险时机守卫：编辑模式有未保存修改时，
                   // 运行的将是服务器上已保存的旧版本，须让用户显式确认而非静默执行
-                  onClick={() => {
-                    if (editMode && workflowEditorRef.current?.isDirty) {
-                      setPendingConfirm('trigger-with-dirty');
-                      return;
-                    }
-                    setTriggerOpen(true);
-                  }}
+                  onClick={handleTriggerRun}
                 >
                   <Play data-icon="inline-start" aria-hidden="true" />
                   触发运行
@@ -965,6 +974,7 @@ export default function PipelineDetailPage() {
                 pipeline={displayPipeline}
                 selectedNodeId={selectedTaskId}
                 onNodeSelect={handleViewNodeSelect}
+                onRun={handleTriggerRun}
                 readOnly
               />
             </div>
@@ -974,6 +984,9 @@ export default function PipelineDetailPage() {
         {/* 编辑模式 — 可编辑画布 + 右侧节点面板（NodePalette/PropertyPanel 由 workflow 域维护） */}
         {!isFileMode && editMode && (
           <>
+            {/* v13 (2026-12-21，n8n 式编辑器): 节点选择面板移到左栏（n8n 左栏语义），画布居中，
+                属性/NDV 改为居中三栏弹层，不再与左栏挤占右侧空间。 */}
+            <NodePalette />
             {/* v10.2 (Impeccable nested-cards)：编辑画布同样是工作台表面（无卡片外框），节点/组框不再嵌套卡片。 */}
             <div
               role="region"
@@ -986,16 +999,19 @@ export default function PipelineDetailPage() {
                   pipeline={displayPipeline}
                   selectedNodeId={selectedTaskId}
                   onNodeSelect={handleEditorNodeSelect}
+                  onNodeOpenDetails={handleEditorNodeOpenDetails}
                   onGraphChange={handleGraphChange}
                   onDirtyChange={setEditorDirty}
+                  onRun={handleTriggerRun}
                   readOnly={!editMode}
                 />
               </div>
             </div>
-            <NodePalette />
             <PropertyPanel
               selectedNode={editingNode}
               visible={propertyPanelVisible}
+              nodes={editNodes}
+              edges={editEdges}
               onClose={() => {
                 setPropertyPanelVisible(false);
                 setEditingNode(null);

@@ -3,7 +3,7 @@ import { FormProvider, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { Trash2Icon, XIcon } from 'lucide-react';
-import type { Node } from '@xyflow/react';
+import type { Edge, Node } from '@xyflow/react';
 import type { TaskYAML } from '@/types';
 import { Form } from '@/components/form/form';
 import { FormField } from '@/components/form/form-field';
@@ -19,17 +19,15 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import {
-  Sheet,
-  SheetClose,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet';
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Textarea } from '@/components/ui/textarea';
-import type { EditorNodeData } from './yamlToNodes';
-import { nodeIdentity } from './nodeMeta';
+import type { EditorEdgeData, EditorNodeData } from './yamlToNodes';
+import { POST_VARIANT_META, nodeIdentity } from './nodeMeta';
 
 /**
  * v7 (2026-08): 运行期只识别 fail/continue（runner: `on_failure != "continue"` 即按 fail），
@@ -158,9 +156,53 @@ interface PropertyPanelProps {
   onClose: () => void;
   onSave: (updatedNode: Node<EditorNodeData>) => void;
   onDelete: (nodeId: string) => void;
+  /**
+   * v13 (2026-12-21，n8n 式 NDV 三栏详情)：画布当前节点/连线，用于在「输入 / 输出」两栏展示
+   * 真实上下游依赖与节点元数据。均为可选：旧调用方（单测只关心参数表单）不传也能渲染。
+   */
+  nodes?: Node<EditorNodeData>[];
+  edges?: Edge<EditorEdgeData>[];
 }
 
-export default function PropertyPanel({ selectedNode, visible, onClose, onSave, onDelete }: PropertyPanelProps) {
+/** NDV 侧栏的只读分区标题（v13） */
+function DetailSection({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="flex flex-col gap-2" aria-label={title}>
+      <h3 className="text-[12px] font-semibold text-muted-foreground">{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+/** NDV 侧栏的依赖列表（v13）：只展示真实图中的上下游节点名，无数据时明确说明 */
+function DetailList({ items, empty }: { items: string[]; empty: string }) {
+  if (items.length === 0) {
+    return <p className="text-[13px] leading-5 text-muted-foreground">{empty}</p>;
+  }
+  return (
+    <ul className="flex flex-col gap-1.5">
+      {items.map((item) => (
+        <li
+          key={item}
+          title={item}
+          className="truncate rounded-lg border border-border/60 bg-card px-2.5 py-1.5 text-[13px] leading-5 text-foreground"
+        >
+          {item}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export default function PropertyPanel({
+  selectedNode,
+  visible,
+  onClose,
+  onSave,
+  onDelete,
+  nodes,
+  edges,
+}: PropertyPanelProps) {
   const form = useForm<PropertyFormValues>({
     resolver: zodResolver(propertySchema),
     defaultValues: EMPTY_FORM_VALUES,
@@ -224,6 +266,37 @@ export default function PropertyPanel({ selectedNode, visible, onClose, onSave, 
     return task?.name || selectedNode.data?.label || '节点属性';
   }, [selectedNode]);
 
+  /*
+   * v13 (2026-12-21): NDV 输入/输出两栏的数据源。
+   * 为什么从 edges 推导：画布上的连线就是当前 YAML/graph 的真实依赖关系（yamlToNodes 生成的显式边 +
+   * 用户手工连线）；每个任务还会把 YAML 的 depends_on 合并进来，保证即便边尚未绘制也能看到依赖。
+   */
+  const graphNodes = useMemo(() => nodes ?? [], [nodes]);
+  const graphEdges = useMemo(() => edges ?? [], [edges]);
+  const upstream = useMemo(() => {
+    if (!selectedNode) return [] as string[];
+    const found = new Set<string>();
+    for (const dep of selectedNode.data?.task?.depends_on ?? []) found.add(dep);
+    for (const edge of graphEdges) {
+      if (edge.target !== selectedNode.id) continue;
+      const source = graphNodes.find((n) => n.id === edge.source);
+      if (!source) continue;
+      found.add(source.data?.task?.name || source.data?.label || source.id);
+    }
+    return [...found];
+  }, [graphEdges, graphNodes, selectedNode]);
+  const downstream = useMemo(() => {
+    if (!selectedNode) return [] as string[];
+    const found = new Set<string>();
+    for (const edge of graphEdges) {
+      if (edge.source !== selectedNode.id) continue;
+      const target = graphNodes.find((n) => n.id === edge.target);
+      if (!target) continue;
+      found.add(target.data?.task?.name || target.data?.label || target.id);
+    }
+    return [...found];
+  }, [graphEdges, graphNodes, selectedNode]);
+
   if (!selectedNode) return null;
 
   const nodeType = selectedNode.type;
@@ -232,36 +305,61 @@ export default function PropertyPanel({ selectedNode, visible, onClose, onSave, 
   const isPost = nodeType === 'editorPostChild';
   const identity = nodeIdentity(nodeType, selectedNode.data);
   const IdentityIcon = identity.icon;
+  const selectedTask = selectedNode.data?.task;
+  const whenCondition = selectedTask?.when;
+  const postVariant = selectedNode.data?.postVariant as keyof typeof POST_VARIANT_META | undefined;
+  /** NDV 右栏「节点信息」行：全部为真实字段值，不编造运行数据（运行态在运行详情页展示） */
+  const metaRows: Array<{ label: string; value: string }> = [{ label: '节点类型', value: identity.label }];
+  if (isTask) {
+    metaRows.push(
+      { label: '超时', value: selectedTask?.timeout != null ? `${selectedTask.timeout} 秒` : '默认' },
+      { label: '重试', value: `${selectedTask?.retry ?? 0} 次` },
+      { label: '失败处理', value: selectedTask?.on_failure ?? '继承上层' },
+    );
+  } else if (isContainer) {
+    metaRows.push({
+      label: '执行方式',
+      value:
+        selectedNode.data?.executionStrategy === 'parallel'
+          ? `并发${selectedNode.data?.maxConcurrentTasks ? ` · 最大 ${selectedNode.data.maxConcurrentTasks}` : ''}`
+          : '顺序',
+    });
+  } else if (isPost) {
+    metaRows.push({
+      label: '触发时机',
+      value: (postVariant && POST_VARIANT_META[postVariant]?.tag) || '—',
+    });
+  }
 
   return (
-    <Sheet
+    <Dialog
       open={visible}
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
     >
-      <SheetContent
-        side="right"
+      {/* v13 (2026-12-21，n8n 式 NDV)：三栏覆盖面板 —— 左输入 / 中参数 / 右输出。
+          为什么从右侧 Sheet 改为居中 Dialog：n8n 双击节点打开的是横跨视口的三栏详情，
+          输入/输出数据与参数编辑可同时对照；右滑 Sheet 在 LTR 画布上与右侧工具条/属性入口语义冲突。 */}
+      <DialogContent
         showCloseButton={false}
-        // v10 (2026-12): 参考 Vercel 设置面板，收敛到 380px 标准表单密度
-        className="gap-0 border-l border-border/70 bg-card/95 p-0 backdrop-blur-xl data-[side=right]:w-[380px] data-[side=right]:sm:max-w-[380px] [&_svg.lucide]:stroke-[1.75]"
+        className="flex h-[min(760px,calc(100vh-96px))] w-[min(1160px,calc(100vw-160px))] max-w-none flex-col gap-0 overflow-hidden rounded-3xl border border-border/70 bg-card/95 p-0 shadow-[var(--shadow-float)] backdrop-blur-xl sm:max-w-none [&_svg.lucide]:stroke-[1.75]"
       >
-        <SheetHeader className="gap-1.5 border-b border-border/60 bg-transparent px-6 py-5 pr-14">
-          {/* v10 (2026-12): 去掉 kicker 身份行，图标与标题同一行（参考 Vercel 设置面板），信息更克制；
-              v12 (2026-12-18): 再去掉 icon 灰色瓦片，只留 14px 单色图标，标题 17/600。 */}
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="inline-flex shrink-0 items-center text-muted-foreground" title={identity.label}>
-              <IdentityIcon className="size-4" strokeWidth={1.75} aria-hidden="true" />
-            </span>
-            <SheetTitle className="min-w-0 truncate pr-2 text-[17px] font-semibold leading-6 tracking-[-0.02em] text-foreground">
+        <div className="flex shrink-0 items-center gap-2 border-b border-border/60 px-5 py-4 pr-14">
+          <span className="inline-flex shrink-0 items-center text-muted-foreground" title={identity.label}>
+            <IdentityIcon className="size-4" strokeWidth={1.75} aria-hidden="true" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <DialogTitle className="truncate text-[17px] font-semibold leading-6 tracking-[-0.02em] text-foreground">
               属性编辑 — {title}
-            </SheetTitle>
+            </DialogTitle>
+            <DialogDescription className="mt-0.5 text-[13px] leading-5 text-muted-foreground">
+              修改节点属性，确认后同步到画布。
+            </DialogDescription>
           </div>
-          <SheetDescription className="text-[13px] leading-5">
-            修改节点属性，确认后同步到画布。
-          </SheetDescription>
-          <SheetClose asChild>
+          <DialogClose asChild>
             <Button
+              type="button"
               variant="ghost"
               size="icon-sm"
               aria-label="关闭属性面板"
@@ -269,9 +367,43 @@ export default function PropertyPanel({ selectedNode, visible, onClose, onSave, 
             >
               <XIcon aria-hidden="true" />
             </Button>
-          </SheetClose>
-        </SheetHeader>
+          </DialogClose>
+        </div>
 
+        <div className="grid min-h-0 flex-1 grid-cols-[248px_minmax(0,1fr)_248px]">
+          {/* 左：输入（真实上游依赖 + when 条件） */}
+          <aside aria-label="输入" className="flex min-h-0 flex-col border-r border-border/50 bg-muted/20">
+            <div className="shrink-0 px-5 pb-2 pt-5">
+              <h2 className="text-[13px] font-semibold text-foreground">输入</h2>
+              <p className="mt-0.5 text-[12px] leading-4 text-muted-foreground">上游依赖与触发条件</p>
+            </div>
+            <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-5 pb-5">
+              <DetailSection title="上游依赖">
+                <DetailList items={upstream} empty="无上游依赖" />
+              </DetailSection>
+              {isTask && (
+                <DetailSection title="触发条件">
+                  {whenCondition ? (
+                    <code className="break-words rounded-lg border border-border/60 bg-card px-2.5 py-1.5 font-mono text-[12px] leading-5 text-foreground">
+                      {whenCondition}
+                    </code>
+                  ) : (
+                    <p className="text-[13px] leading-5 text-muted-foreground">未设置</p>
+                  )}
+                </DetailSection>
+              )}
+              {isPost && (
+                <DetailSection title="触发时机">
+                  <p className="text-[13px] leading-5 text-foreground">
+                    {postVariant && POST_VARIANT_META[postVariant]?.tag}
+                  </p>
+                </DetailSection>
+              )}
+            </div>
+          </aside>
+
+          {/* 中：参数（沿用原有 RHF/zod 表单与分组，不改变字段/校验/保存契约） */}
+          <div className="flex min-h-0 min-w-0 flex-col">
         <FormProvider {...form}>
           <Form
             onSubmit={form.handleSubmit(handleSave)}
@@ -525,7 +657,7 @@ export default function PropertyPanel({ selectedNode, visible, onClose, onSave, 
 
             {/* 操作按钮（v10 2026-12）: 版本控制面板式平静 footer —— 32px 高按钮，
                 确认是唯一主操作；删除为 destructive 文本 ghost，不与主操作抢权重 */}
-            <SheetFooter className="flex-row items-center justify-between gap-2 border-t border-border/60 bg-transparent px-6 py-4">
+            <div className="flex shrink-0 flex-row items-center justify-between gap-2 border-t border-border/60 bg-transparent px-6 py-4">
               <Button
                 type="button"
                 variant="ghost"
@@ -543,10 +675,37 @@ export default function PropertyPanel({ selectedNode, visible, onClose, onSave, 
                   确认
                 </Button>
               </div>
-            </SheetFooter>
+            </div>
           </Form>
         </FormProvider>
-      </SheetContent>
-    </Sheet>
+          </div>
+
+          {/* 右：输出（真实下游任务 + 节点元数据） */}
+          <aside aria-label="输出" className="flex min-h-0 flex-col border-l border-border/50 bg-muted/20">
+            <div className="shrink-0 px-5 pb-2 pt-5">
+              <h2 className="text-[13px] font-semibold text-foreground">输出</h2>
+              <p className="mt-0.5 text-[12px] leading-4 text-muted-foreground">下游任务与节点信息</p>
+            </div>
+            <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-5 pb-5">
+              <DetailSection title="下游任务">
+                <DetailList items={downstream} empty="无下游任务" />
+              </DetailSection>
+              <DetailSection title="节点信息">
+                <dl className="flex flex-col gap-2">
+                  {metaRows.map((row) => (
+                    <div key={row.label} className="flex items-baseline justify-between gap-3">
+                      <dt className="shrink-0 text-[12px] text-muted-foreground">{row.label}</dt>
+                      <dd className="min-w-0 truncate text-right text-[13px] text-foreground">
+                        {row.value}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              </DetailSection>
+            </div>
+          </aside>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }

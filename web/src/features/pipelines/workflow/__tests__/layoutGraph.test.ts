@@ -7,8 +7,11 @@ import { layoutGraph } from '../layoutGraph';
  *
  * 目标（对应现有渲染的三个症状）:
  *   1. 节点重叠/越界 —— 同层节点矩形不相交，子节点必须落在父容器内
- *   2. 布局错位 —— 层级方向正确（TB），容器尺寸由内容撑开
+ *   2. 布局错位 —— 层级方向正确，容器尺寸由内容撑开
  *   3. 布局跳动 —— 同输入两次布局结果必须完全一致
+ *
+ * v13 (2026-12-21，第六轮 n8n 式画布): 主流程由 TB 改为 LTR（左→右），
+ * 这里的几何断言随之改为「后者在右方 / 同 rank 水平对齐（x 相同）+ 垂直不重叠」。
  */
 
 /** 测试辅助：构造节点（默认无测量尺寸，走类型默认值） */
@@ -34,9 +37,9 @@ function makeEdge(id: string, source: string, target: string): Edge {
 function nodeRect(n: Node): { x: number; y: number; w: number; h: number } {
   const style = n.style as { width?: number; height?: number } | undefined;
   const measured = (n as { measured?: { width?: number; height?: number } }).measured;
-  // v10 (2026-12): 与 nodeMetrics 对齐的未测量回退尺寸（卡片 280×50）
-  const w = measured?.width ?? (typeof style?.width === 'number' ? style.width : undefined) ?? 280;
-  const h = measured?.height ?? (typeof style?.height === 'number' ? style.height : undefined) ?? 50;
+  // v13 (2026-12-21): 与 nodeMetrics 对齐的未测量回退尺寸（任务瓦片 116×128）
+  const w = measured?.width ?? (typeof style?.width === 'number' ? style.width : undefined) ?? 116;
+  const h = measured?.height ?? (typeof style?.height === 'number' ? style.height : undefined) ?? 128;
   return { x: n.position.x, y: n.position.y, w, h };
 }
 
@@ -68,15 +71,15 @@ describe('layoutGraph — 基础行为', () => {
     expect(nodes[0].position).toEqual({ x: 7, y: 9 });
   });
 
-  it('链式 a→b：b 在 a 下方（rankdir=TB）', () => {
+  it('链式 a→b：b 在 a 右方（rankdir=LR）', () => {
     const nodes = [makeNode('a', 'editorTask'), makeNode('b', 'editorTask')];
     const out = layoutGraph(nodes, [makeEdge('e1', 'a', 'b')]);
     const a = nodeRect(find(out, 'a'));
     const b = nodeRect(find(out, 'b'));
-    expect(b.y).toBeGreaterThan(a.y);
+    expect(b.x).toBeGreaterThan(a.x);
   });
 
-  it('分支 a→b, a→c：b/c 同 rank（y 相同）且水平不相交', () => {
+  it('分支 a→b, a→c：b/c 同 rank（x 相同）且垂直不相交', () => {
     const nodes = [
       makeNode('a', 'editorTask'),
       makeNode('b', 'editorTask'),
@@ -85,12 +88,12 @@ describe('layoutGraph — 基础行为', () => {
     const out = layoutGraph(nodes, [makeEdge('e1', 'a', 'b'), makeEdge('e2', 'a', 'c')]);
     const b = nodeRect(find(out, 'b'));
     const c = nodeRect(find(out, 'c'));
-    expect(b.y).toBe(c.y);
-    const overlap = b.x < c.x + c.w && c.x < b.x + b.w;
+    expect(b.x).toBe(c.x);
+    const overlap = b.y < c.y + c.h && c.y < b.y + b.h;
     expect(overlap).toBe(false);
   });
 
-  it('START → Pipeline → END：END 在最底部', () => {
+  it('START → Pipeline → END：END 在最右方', () => {
     const nodes = [
       makeNode('__start__', 'editorStartEnd', { data: { variant: 'start' } }),
       makeNode('__pipeline__', 'editorPipeline', { style: { width: 400, height: 200 } }),
@@ -104,8 +107,8 @@ describe('layoutGraph — 基础行为', () => {
     const start = nodeRect(find(out, '__start__'));
     const pipeline = nodeRect(find(out, '__pipeline__'));
     const end = nodeRect(find(out, '__end__'));
-    expect(pipeline.y).toBeGreaterThan(start.y);
-    expect(end.y).toBeGreaterThan(pipeline.y);
+    expect(pipeline.x).toBeGreaterThan(start.x);
+    expect(end.x).toBeGreaterThan(pipeline.x);
   });
 });
 
@@ -205,7 +208,7 @@ describe('layoutGraph — 容器包裹与嵌套', () => {
 });
 
 describe('layoutGraph — 跨容器与方向', () => {
-  it('build → deploy 跨容器依赖：deploy 在 build 下方且容器不重叠', () => {
+  it('build → deploy 跨容器依赖：deploy 在 build 右方且容器不重叠', () => {
     const nodes = [
       makeNode('__pipeline__', 'editorPipeline', { style: { width: 800, height: 400 } }),
       makeNode('build', 'editorSubPipeline', { parentId: '__pipeline__' }),
@@ -219,7 +222,7 @@ describe('layoutGraph — 跨容器与方向', () => {
     const deploy = nodeRect(find(out, 'deploy'));
     const buildStyle = find(out, 'build').style as { width: number; height: number };
     const deployStyle = find(out, 'deploy').style as { width: number; height: number };
-    expect(deploy.y).toBeGreaterThan(build.y);
+    expect(deploy.x).toBeGreaterThan(build.x);
     const overlap =
       build.x < deploy.x + deployStyle.width &&
       deploy.x < build.x + buildStyle.width &&
@@ -245,8 +248,8 @@ describe('layoutGraph — 跨容器与方向', () => {
     const subB = nodeRect(find(out, 'subB'));
     const a1 = nodeRect(find(out, 'a1'));
     const a2 = nodeRect(find(out, 'a2'));
-    expect(subB.y).toBeGreaterThan(subA.y);
-    expect(a2.y).toBeGreaterThan(a1.y);
+    expect(subB.x).toBeGreaterThan(subA.x);
+    expect(a2.x).toBeGreaterThan(a1.x);
   });
 });
 
@@ -274,7 +277,7 @@ describe('layoutGraph — 确定性与健壮性', () => {
     const out = layoutGraph(nodes, edges);
     const a = nodeRect(find(out, 'a'));
     const b = nodeRect(find(out, 'b'));
-    expect(b.y).toBeGreaterThan(a.y);
+    expect(b.x).toBeGreaterThan(a.x);
   });
 
   it('未测量节点使用默认尺寸，无 NaN', () => {

@@ -57,13 +57,16 @@ function DraggableCard({ type, nodeType, label, description, icon }: DraggableCa
       draggable
       onDragStart={handleDragStart}
       title={`${label} · ${description}`}
-      className="group flex h-8 cursor-grab items-center gap-2 rounded-lg px-2 text-[13px] text-foreground select-none transition-colors hover:bg-accent active:cursor-grabbing active:bg-accent"
+      /* v13 (2026-12-21，n8n 式节点面板)：恢复 28px 图标瓦片 + 名称/说明两行，hover 显示拖拽手柄 */
+      className="group flex min-h-11 cursor-grab items-center gap-2.5 rounded-xl px-2 py-1.5 text-left text-foreground select-none transition-colors hover:bg-accent active:cursor-grabbing active:bg-accent"
     >
-      {/* v12 (2026-12-18): 去掉 20px 灰底 icon 瓦片，只留单色图标（Apple/Linear 的克制列表行） */}
-      <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground transition-colors group-hover:text-foreground">
+      <span className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-muted/30 text-muted-foreground transition-colors group-hover:border-border group-hover:text-foreground">
         {icon}
       </span>
-      <span className="min-w-0 flex-1 truncate">{label}</span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[13px] font-medium leading-5">{label}</span>
+        <span className="block truncate text-[11.5px] leading-4 text-muted-foreground">{description}</span>
+      </span>
       <GripVerticalIcon
         className="size-3.5 shrink-0 text-muted-foreground/50 opacity-0 transition-opacity group-hover:opacity-100"
         aria-hidden="true"
@@ -127,10 +130,11 @@ export default function NodePalette() {
   return (
     <aside
       aria-label="节点面板"
-      className="flex h-full w-[236px] shrink-0 flex-col border-l border-border/70 bg-card/80 backdrop-blur-xl [&_svg.lucide]:stroke-[1.75]"
+      className="flex h-full w-[252px] shrink-0 flex-col border-r border-border/70 bg-card/80 backdrop-blur-xl [&_svg.lucide]:stroke-[1.75]"
     >
       {/* v8 (2026-12): 面板标题与搜索对齐官方 Card/InputGroup 语言；
-          v12 (2026-12-18): 标题 15/600、说明 12.5 muted，与 Apple/Linear inspector 层级一致 */}
+          v12 (2026-12-18): 标题 15/600、说明 12.5 muted，与 Apple/Linear inspector 层级一致；
+          v13 (2026-12-21，n8n 式编辑器)：面板移到画布左侧，作为 n8n 左栏节点选择面板 */}
       <div className="border-b border-border/60 px-5 pb-4 pt-5">
         <h2 className="text-[15px] font-semibold leading-5 tracking-[-0.015em] text-foreground">节点面板</h2>
         <p className="mt-1 text-[12.5px] leading-5 text-muted-foreground">
@@ -149,7 +153,7 @@ export default function NodePalette() {
         />
       </div>
 
-      {/* 分组列表：分类行 30px、节点行 32px */}
+      {/* 分组列表：分类行紧凑、节点行 44px 图标瓦片列表（n8n 节点选择器语义） */}
       <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2">
         {search && totalMatched === 0 && (
           <div

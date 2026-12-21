@@ -429,8 +429,9 @@ describe('数据层补充: 节点视觉验证', () => {
     );
     const root = container.querySelector('[data-testid="workflow-node"]') as HTMLElement;
     expect(root).toHaveAttribute('data-node-kind', 'task');
-    expect(root).toHaveClass('bg-card');
-    expect(root).toHaveClass('border-border');
+    // v13 (2026-12-21): 图标瓦片节点 —— root 为透明容器，白色瓦片（bg-card + hairline）是视觉主体
+    expect(root.querySelector('.bg-card')).not.toBeNull();
+    expect(root.querySelector('.border-border\\/80')).not.toBeNull();
     expect(root).not.toHaveClass('border-success');
     expect(root).not.toHaveClass('border-dashed');
     unmount();
@@ -457,7 +458,8 @@ describe('数据层补充: 节点视觉验证', () => {
     );
     const root = container.querySelector('[data-testid="workflow-node"]') as HTMLElement;
     expect(root).toHaveAttribute('data-variant', 'on_fail');
-    expect(root).toHaveClass('bg-card');
+    // v13: 沿用 NodeTile 图标瓦片（bg-card 在瓦片上），不再整卡染色
+    expect(root.querySelector('.bg-card')).not.toBeNull();
     expect(root).not.toHaveClass('border-l-destructive');
     expect(root.querySelector('.border-l-destructive')).toBeNull();
     expect(root.textContent).toContain('失败时');
@@ -483,8 +485,8 @@ describe('数据层补充: 节点视觉验证', () => {
       <EditorSubPipelineNode data={{ label: 'build' }} />,
     );
     const root = container.querySelector('[data-testid="workflow-node"]') as HTMLElement;
-    // v8 (2026-12): shadcn 官方圆角体系下，节点用 rounded-xl，组框用 rounded-2xl 保持层级
-    expect(root).toHaveClass('rounded-2xl');
+    // v13 (2026-12-21): 分组容器使用更大的 rounded-3xl，保持「组框 > 瓦片 rounded-[22px]」层级
+    expect(root).toHaveClass('rounded-3xl');
     unmount();
   });
 });

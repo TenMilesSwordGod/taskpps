@@ -146,7 +146,7 @@ describe('工具栏 — isDirty 状态与脏标记', () => {
       expect(container.querySelector('.react-flow')).toBeInTheDocument();
     });
 
-    const fitBtn = screen.getByText('适应');
+    const fitBtn = screen.getByRole('button', { name: '适应窗口' });
     expect(fitBtn).toBeInTheDocument();
 
     await user.click(fitBtn);
@@ -169,7 +169,7 @@ describe('工具栏 — isDirty 状态与脏标记', () => {
       expect(container.querySelector('.react-flow')).toBeInTheDocument();
     });
 
-    const layoutBtn = screen.getByText('布局');
+    const layoutBtn = screen.getByRole('button', { name: '自动布局' });
     expect(layoutBtn).toBeInTheDocument();
     await user.click(layoutBtn);
 
@@ -197,9 +197,9 @@ describe('工具栏 — 只读模式', () => {
     // v2 (2026-07): 查看模式保留"适应窗口" —— 大图在只读画布上无法用编辑工具，
     // 没有适应按钮时只能看到局部（复杂场景压力测试暴露的 UX 问题）。
     // 布局/导出仍仅编辑模式可用。
-    expect(screen.queryByText('布局')).not.toBeInTheDocument();
-    expect(screen.getByText('适应')).toBeInTheDocument();
-    expect(screen.queryByText('导出')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '自动布局' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '适应窗口' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '导出为图片' })).not.toBeInTheDocument();
 
     unmount();
   });
@@ -219,9 +219,9 @@ describe('工具栏 — 按钮完整性', () => {
       expect(container.querySelector('.react-flow')).toBeInTheDocument();
     });
 
-    expect(screen.getByText('布局')).toBeInTheDocument();
-    expect(screen.getByText('适应')).toBeInTheDocument();
-    expect(screen.getByText('导出')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '自动布局' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '适应窗口' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '导出为图片' })).toBeInTheDocument();
 
     unmount();
   });
@@ -238,7 +238,7 @@ describe('工具栏 — 迁移后交互反馈', () => {
       />,
     );
 
-    const layoutBtn = await screen.findByRole('button', { name: '布局' });
+    const layoutBtn = await screen.findByRole('button', { name: '自动布局' });
     await user.click(layoutBtn);
 
     // sonner 会在 toast 与无障碍区域内重复渲染同一文本，用 findAllByText 避免多匹配报错
@@ -256,9 +256,9 @@ describe('工具栏 — 迁移后交互反馈', () => {
       />,
     );
 
-    expect(await screen.findByRole('button', { name: '布局' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '适应' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '导出' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: '自动布局' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '适应窗口' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '导出为图片' })).toBeInTheDocument();
     unmount();
   });
 });

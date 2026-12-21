@@ -1,6 +1,11 @@
 /*
  * 工作流画布主题层（v11 2026-12，第四轮参考产品重设计：Airflow/Prefect 画布层次 + v9 深蓝灰主题）
  *
+ * v13 (2026-12-21，第六轮 n8n 式画布)：
+ * - 画布控件改 n8n 布局：左下横向缩放工具条 + 缩放读数，右下玻璃 MiniMap；
+ * - 节点端口常显（12px 白底圆点），hover/focus 放大；悬浮节点操作条仅 hover/选中/focus-within 显示；
+ * - 保持全部颜色由语义 token 派生，不写死 hex，不写 dark: 覆盖。
+ *
  * 为什么放在 workflow/ 内部而不是改 index.css：
  * - 画布是唯一使用 React Flow 的界面，其 minimap / controls / resizer 覆盖不应污染全局；
  * - 所有颜色仍从 index.css 的语义 token 派生（color-mix），不写死 hex，也不写 dark: 覆盖，
@@ -46,7 +51,8 @@
   background-color: var(--canvas);
 }
 
-/* 点阵背景在纸面上保持低对比；点色由 Background 组件的 --canvas-dot 内联变量控制 */
+/* v13 (2026-12-21): 点阵背景在纸面上保持低对比；点色由 Background 组件的 --canvas-dot 内联变量控制。
+   n8n 参考的网格更密（16px）更淡，具体 gap/size 在 WorkflowEditor 的 <Background> 设置。 */
 
 /* 缩略图：纸白/墨蓝表面 + 发丝边 + 轻浮层阴影，修正默认 background:#fff 造成的白色空块 */
 .workflow-canvas .react-flow__minimap {
@@ -81,11 +87,12 @@
   /* v8 (2026-12): 官方 Card 化控件组，按键共享容器边界；
      v12 (2026-12-18): 改成大圆角玻璃卡片（rounded-2xl + 柔阴影），不再用重浮层阴影抢画布焦点。 */
   display: flex;
-  flex-direction: column;
+  /* v13 (2026-12-21，n8n 式画布): 控件从右下竖排改为左下横向工具条，与参考一致 */
+  flex-direction: row;
   gap: 0;
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: var(--radius-2xl);
+  border-radius: 9999px;
   background: color-mix(in oklch, var(--card) 88%, transparent);
   box-shadow: var(--shadow-soft);
   margin: 16px;
@@ -98,7 +105,8 @@
   height: 32px;
   padding: 0;
   border: 0;
-  border-bottom: 1px solid var(--border);
+  /* v13: 横向工具条的分隔线改到右侧 */
+  border-right: 1px solid var(--border);
   border-radius: 0;
   background: transparent;
   color: var(--muted-foreground);
@@ -106,6 +114,7 @@
 
 .workflow-canvas .react-flow__controls button:last-child {
   border-bottom: 0;
+  border-right: 0;
 }
 
 .workflow-canvas .react-flow__controls button:hover {
@@ -118,9 +127,9 @@
   max-height: 12px;
 }
 
-/* 缩放读数：紧邻左下 MiniMap 右侧（12px 边距 + 176px 宽 + 12px 间隙），不遮挡底部节点 */
+/* 缩放读数：v13 紧邻左下横向缩放工具条右侧（3×32px + 16px 边距 + 12px 间隙） */
 .workflow-canvas .react-flow__panel.workflow-zoom-readout {
-  margin-left: 204px;
+  margin-left: 124px;
   margin-bottom: 16px;
 }
 
@@ -149,8 +158,7 @@
 
 .workflow-canvas .react-flow__node:hover .react-flow__resize-control,
 .workflow-canvas .react-flow__node:focus-within .react-flow__resize-control,
-.workflow-canvas .react-flow__node.resizing .react-flow__resize-control,
-.workflow-canvas .react-flow__node:has([data-selected="true"]) .react-flow__resize-control {
+.workflow-canvas .react-flow__node.resizing .react-flow__resize-control {
   opacity: 1;
 }
 
@@ -160,13 +168,15 @@
 }
 
 /*
- * 编辑模式端口收敛（v10 2026-12）：参考 Railway 画布不在静置节点上铺满连接点。
- * 端口仍在 DOM 中、位置不变（边锚点与测试契约保持），只在 hover / 选中 / 拖线时显形；
- * 只读模式的端口由内联 opacity:0 控制，内联样式优先级高于这里的规则，不会被误显示。
+ * 端口显隐
+ * v10 (2026-12): 编辑模式曾把端口收敛为 hover/选中才显示（参考 Railway 画布）。
+ * v13 (2026-12-21，n8n 式画布)：n8n 的端口是常显的 12px 白底圆点，是「可连线」的核心视觉提示；
+ * 因此编辑模式端口恢复常显（不透明度 0.9），hover/focus/拖线时放大并加系统蓝柔环。
+ * 只读模式的端口由内联 opacity:0 控制（内联样式优先级更高），不会被误显示。
  */
 .workflow-canvas .react-flow__node .react-flow__handle {
-  opacity: 0;
-  transition: opacity 120ms ease;
+  opacity: 0.9;
+  transition: opacity 120ms ease, box-shadow 120ms ease;
 }
 
 .workflow-canvas .react-flow__node:hover .react-flow__handle,
@@ -175,6 +185,34 @@
 .workflow-canvas .react-flow__node:has(.react-flow__handle.connectingfrom) .react-flow__handle,
 .workflow-canvas .react-flow__node:has(.react-flow__handle.connectingto) .react-flow__handle {
   opacity: 1;
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--ring) 18%, transparent);
+}
+
+/* 悬浮节点操作条（v13）
+ * 注意(2026-12-21): NodeToolbar 通过 portal 渲染到 .react-flow__renderer（不在 .react-flow__node 子树内），
+ * 因此不能沿用 v10 的「父节点 hover/selected 才显示」CSS 选择器；React Flow 仅在节点被选中时渲染它
+ * （默认 isVisible 逻辑），这里只补一个轻微淡入，不再用 opacity:0 隐藏，否则工具条永远不会出现。 */
+.workflow-canvas .workflow-node-toolbar {
+  animation: workflow-toolbar-in 120ms ease-out;
+}
+
+@keyframes workflow-toolbar-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* 连线：n8n 参考为圆滑曲线 + 小箭头；hover/选中时提亮/变蓝 */
+.workflow-canvas .react-flow__edge-path {
+  transition: stroke 120ms ease, stroke-width 120ms ease;
+}
+
+.workflow-canvas .react-flow__edge:hover .react-flow__edge-path {
+  stroke: var(--foreground);
+}
+
+.workflow-canvas .react-flow__edge.selected .react-flow__edge-path {
+  stroke: var(--ring);
+  stroke-width: 2;
 }
 
 /* 连线端帽与选中态：让边在纸面上更利落 */

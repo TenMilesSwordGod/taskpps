@@ -41,19 +41,31 @@ export interface TaskTypeMeta {
   /** 面板里的中文说明 */
   description: string;
   icon: IconComponent;
+  /**
+   * 画布图标分类色（v13 2026-12-21，n8n 式图标瓦片）
+   * 为什么使用 chart token：n8n 画布靠节点图标色区分类型；v10 的中性单色图标在「图标瓦片」形态下
+   * 缺少辨识度。复用已有 --chart-1..5 语义色板（浅/深主题成对），不新增硬编码颜色，也不滥用
+   * success/destructive 状态色；命令节点保持前景墨色（最高频、最克制）。
+   */
+  colorClass: string;
 }
 
 export const TASK_TYPE_META: Record<string, TaskTypeMeta> = {
-  command: { label: 'CMD', description: 'Shell 命令', icon: TerminalIcon },
-  steps: { label: 'STEPS', description: '多步骤脚本', icon: ListChecksIcon },
-  plugin: { label: 'PLUGIN', description: '插件任务', icon: Puzzle },
-  invoke: { label: 'INVOKE', description: '调用子任务', icon: Link2Icon },
-  git: { label: 'GIT', description: '代码拉取', icon: GitBranchIcon },
-  nexus: { label: 'NEXUS', description: '制品库操作', icon: PackageIcon },
-  ssh: { label: 'SSH', description: '远程命令', icon: ServerIcon },
+  command: { label: 'CMD', description: 'Shell 命令', icon: TerminalIcon, colorClass: 'text-foreground' },
+  steps: { label: 'STEPS', description: '多步骤脚本', icon: ListChecksIcon, colorClass: 'text-chart-2' },
+  plugin: { label: 'PLUGIN', description: '插件任务', icon: Puzzle, colorClass: 'text-chart-4' },
+  invoke: { label: 'INVOKE', description: '调用子任务', icon: Link2Icon, colorClass: 'text-chart-3' },
+  git: { label: 'GIT', description: '代码拉取', icon: GitBranchIcon, colorClass: 'text-chart-4' },
+  nexus: { label: 'NEXUS', description: '制品库操作', icon: PackageIcon, colorClass: 'text-chart-5' },
+  ssh: { label: 'SSH', description: '远程命令', icon: ServerIcon, colorClass: 'text-chart-2' },
 };
 
-const FALLBACK_TASK_TYPE: TaskTypeMeta = { label: 'TASK', description: '任务', icon: BoxesIcon };
+const FALLBACK_TASK_TYPE: TaskTypeMeta = {
+  label: 'TASK',
+  description: '任务',
+  icon: BoxesIcon,
+  colorClass: 'text-muted-foreground',
+};
 
 export function taskTypeMeta(taskType?: string): TaskTypeMeta {
   return (taskType && TASK_TYPE_META[taskType]) || FALLBACK_TASK_TYPE;
@@ -103,16 +115,20 @@ export const POST_VARIANT_META = {
     // Post 变体不再使用 success/destructive 红绿装饰，改用中性标签 + 区分性图标 + 中文文案；
     // 语义由「失败时 / 成功时 / 始终」文字与图标承载，不靠颜色。
     chipClass: 'bg-muted text-muted-foreground',
+    // v13 (2026-12-21): n8n 式图标瓦片用分类色区分三种 Post 分支（仍复用 chart token，不引入新色）
+    colorClass: 'text-chart-5',
   },
   on_success: {
     tag: '成功时',
     icon: CircleCheckIcon,
     chipClass: 'bg-muted text-muted-foreground',
+    colorClass: 'text-chart-3',
   },
   always: {
     tag: '始终',
     icon: RotateCwIcon,
     chipClass: 'bg-muted text-muted-foreground',
+    colorClass: 'text-chart-4',
   },
 } as const;
 
