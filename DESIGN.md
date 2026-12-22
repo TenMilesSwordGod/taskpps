@@ -179,3 +179,16 @@
 - **手动保存 / 草稿**：画布与 YAML 共享唯一页头「保存」（dirty 才可点）与 `Ctrl+S`；改动仅进前端草稿（未保存标记 + beforeunload 守卫），保存成功才清 dirty；YAML 折叠/展开保留草稿、不弹退出确认；触发运行在 dirty 时先确认「使用服务器已保存版本」；非法 YAML 保留上一次有效画布并锁定编辑；文件模式（非法草稿）保持原有编辑器与文件保存流程。
 - **只读属性框移除**：查看模式不再存在，点击任意节点始终打开可编辑三栏 NDV（START/END 与 PostParent 仍为只读说明，无保存表单）；`PropertyPanel` 的 readOnly 能力保留给组件测试与复用。
 - **测试同步**：重写 `unifiedEdit.test.tsx`、`yamlDraft.test.tsx` 为直接编辑契约；更新 `PipelineDetailPage.rawContent/ux.test.tsx`、`bug39.test.tsx`、`triggerGuard.test.tsx`、`yamlSaveFlow.test.tsx` 与 `e2e/pipeline-detail.spec.ts`（覆盖无编辑/查看按钮、初始并排、画布+YAML 实时联动、折叠保留草稿、改名实时写回、真实点击保存/刷新持久化）。验证：`tsc` 0 error；lint 0 error / 22 既有 warning；`vitest src/features/pipelines` 58 files / 693 tests 通过；全量 e2e **17/17 通过**（对 dev 构建）；真实浏览器临时流水线验证「打开即编辑 → 点节点改名 → 未保存时后端不变 → 点保存落盘 → 刷新仍显示改名后节点、保存按钮禁用、无 console error」；Docker 重建见提交后验证记录；截图与 `visual-evidence.json` 见 `docs/review/screenshots/round11/final/`。
+
+## 15. v19 节点卡片/文字加宽 + 改画布后保存修复（2026-12-22，用户反馈）
+
+> 用户反馈：「can we more wide ? node display so yongji」以及「and after i changed the huabu, save meet internel error!」；经确认选择**加宽节点卡片/文字**。完整记录见 `docs/review/round12-audit.md`，截图/回执在 `docs/review/screenshots/round12/final/`（对比基线 round11）。
+
+- **节点加宽**：`nodeMetrics.ts` 中 Task / PostChild 节点盒宽 80→104（瓦片 80×80→104×80，图标仍居中）；标签宽 116→140；标签溢出仍为 (140-104)/2=18，与 `WORKFLOW_LAYOUT.padding=18` 对齐，容器宽度自动随内容增长。Handle 垂直中心与 post 端口 y 不变（44/64），水平贴瓦片边缘；START/END 保持 64×64。
+- **fitView**：节点加宽后典型流程在 1440×900 + YAML 并排需要约 0.66、1280×800 需要约 0.58；若 minZoom 仍为 0.7 会把 START/END 裁出画布（1440 约 5px、1280 更明显）。典型流程图 `minZoom` 0.7→0.58，1440 实际 fit≈66%（瓦片屏幕 68.6px，比旧 80×0.75=60px 宽约 14%；标签 92.3px vs 旧 87px）、1280 实际 fit≈58%（瓦片 60.3px，整图完整显示）；medium 0.5 / crowded 0.12 不变。
+- **改画布后保存失败（两个具体缺陷）**：
+  1. `nodesToYaml` 对空 SubPipeline 直接报「SubPipeline "..." 不能为空」并返回 null，导致画布上新增空分组、或把某组任务删空后点保存只出现前端 toast、无写盘。v19 允许空分组（后端 `PipelineLoader`/Pydantic 接受 `tasks: []`），先保存草稿、之后可继续补任务。
+  2. 允许空分组后发现 `pipelineToYaml` 的 `stripDefaults` 会把空数组整个删掉，输出缺少 `pipelines[].tasks`，后端返回 400 `Field required`（提示 pydantic 校验错误）。v19 在清理后为每个 SubPipeline 显式保留 `tasks` 数组（空数组也输出），其余裁剪规则不变。
+  - 真实浏览器验证：临时流水线 `demos/_round12-save-evidence.yaml` 在 YAML 并排下右键添加空 SubPipeline → 保存 PUT 200 → 删除 demo 最后一个任务 → 保存 PUT 200 → 刷新后两个空分组与 `tasks: []` 仍在、保存按钮禁用；临时流水线已删除。
+  - 说明：用户反馈时段 26522 容器访问日志中没有到达后端的 PUT/500；本轮复现到的是上述前端校验阻断（无请求）及补丁后暴露的后端 400。若用户看到的是另一条错误文案（如 `Internal Server Error`），仍需提供 toast 原文/流水线名进一步定位。
+- **测试与验收**：`npx tsc --noEmit` 0 error；`npm run lint` 0 error / 22 既有 warning；`vitest run src/features/pipelines src/utils/__tests__` **66 files / 780 tests 通过**（更新 layoutGraph/bug46/boundary/errorHandling/redesign 断言，新增节点 104×80 + 140 标签测试与空 SubPipeline `tasks: []` 序列化断言）；全量 e2e **17/17 通过**（生产 26522 部署镜像）；`pipeline-detail` e2e 1/1；Docker `taskpps-review:latest` 由 commit `1dbe8af` 重建 **`962aa303ad6d`** healthy；`round12` 8 项视觉/交互检查 + `visual-evidence.json`（`verify-visual-evidence.mjs` ok，13 files）；1440/1280 light/dark 均 0 横向溢出、0 console error、START/END 完整显示。
