@@ -1,0 +1,274 @@
+{
+  "schemaVersion": "uizze.visual-evidence.v1",
+  "scope": "v23 画布视觉重做 + v24 节点悬浮信息卡（用户反馈「丑的要死/看审美 skill/命令全是省略号」）。参考 n8n 2.31 Canvas Groups 官方截图（round15/reference/n8n-canvas-groups.png）与 CanvasHandleMainInput/Output 源码：YAML 收到画布下方使 1440 画布宽 832→1156、fitView 61%→84%；分组改浅灰 body + 白色 header 卡片；端口改白底灰边 12px 圆点；CMD 图标蓝色；节点名称/摘要 16/13px；折叠 YAML 不再自动弹出 252px 节点面板（页头按钮显式开关）。v24：节点下方命令移除，只留名称+类型；Task/PostChild hover 280ms 显示 Radix HoverCard（类型、完整命令/步骤、条件/重试/超时/环境变量等），node 文本不再含命令，测试覆盖浅/深色与干货内容。未做：分组/START/END hover 卡、n8n 输出 + 按钮、smoothstep 反向绕行、edge hover toolbar、NodeResizer hover 手柄改造；YAML 上下分栏为本次布局取舍。",
+  "platform": "web",
+  "sources": [
+    {
+      "path": "../../../../../web/src/features/pipelines/PipelineDetailPage.tsx",
+      "sha256": "822a54f8184b732436c91536445e8d00207ddc3eb1642ab53885639f891927c1"
+    },
+    {
+      "path": "../../../../../web/src/features/pipelines/workflow/nodes/EditorSubPipelineNode.tsx",
+      "sha256": "6bb8cb3c1277d3fada29d00459c1b2836516deec1b5bd6b16e04b9bb65fc89ab"
+    },
+    {
+      "path": "../../../../../web/src/features/pipelines/workflow/nodes/EditorPostParentNode.tsx",
+      "sha256": "991891358e8eb5ec9d715021407770518d9b7dc534f94207d87012332904269a"
+    },
+    {
+      "path": "../../../../../web/src/features/pipelines/workflow/nodes/EditorStartEndNode.tsx",
+      "sha256": "345170347db60f11d00ab00c4f4d40beedbb80901de3f836c5e1e7db4114356b"
+    },
+    {
+      "path": "../../../../../web/src/features/pipelines/workflow/nodes/EditorTaskNode.tsx",
+      "sha256": "38028cd65b55aa9cc4df148b7c22773f195aef7ebb5e0164c96b52eaaa9ad5d5"
+    },
+    {
+      "path": "../../../../../web/src/features/pipelines/workflow/nodes/EditorPostChildNode.tsx",
+      "sha256": "0c6e26dde915273f8cc63c2f8c6f38106ac1b41736f53e3400542dde7c13984a"
+    },
+    {
+      "path": "../../../../../web/src/features/pipelines/workflow/nodes/NodeTile.tsx",
+      "sha256": "6c6f0da445a52eac19be9879bed29557a8b4e8b61d847020bb424f742465542e"
+    },
+    {
+      "path": "../../../../../web/src/features/pipelines/workflow/nodes/WorkflowHandle.tsx",
+      "sha256": "72a6591468efe0ddbae959bbd8ff0aa89b644030a686f2f74d7c9eb7120131bf"
+    },
+    {
+      "path": "../../../../../web/src/features/pipelines/workflow/nodeMeta.tsx",
+      "sha256": "c82e0509588f84bd8b5a83f05fbfd15e1a5cb4f4a815f01c35c1083ec8e7e506"
+    },
+    {
+      "path": "../../../../../web/src/features/pipelines/workflow/workflow.css",
+      "sha256": "794ebe45721934f1d806a13c261808ceaf4645642d975c7d8b46cbcd93940e3c"
+    },
+    {
+      "path": "../../../../../web/src/features/pipelines/workflow/nodeHover.ts",
+      "sha256": "79c41cbf364e3b3c8d3eac2189729a6c823f608ea1ef5044f46bb7d791831c79"
+    },
+    {
+      "path": "../../../../../web/src/features/pipelines/workflow/nodes/NodeHoverCard.tsx",
+      "sha256": "ccb1e2014797e1ab92966fe4222999d045eb91207bc2180b09014c6734589296"
+    },
+    {
+      "path": "../../../../../web/src/components/ui/hover-card.tsx",
+      "sha256": "aeda13e54f402d07071abd6e9abe1c114c25352fabce555124b1ee40ea6f8e13"
+    }
+  ],
+  "comparison": "existing-system",
+  "requiredChecks": [
+    {
+      "id": "v23-light-1440",
+      "kind": "visual"
+    },
+    {
+      "id": "v23-dark-1440",
+      "kind": "visual"
+    },
+    {
+      "id": "v23-light-1280",
+      "kind": "visual"
+    },
+    {
+      "id": "v23-dark-1280",
+      "kind": "visual"
+    },
+    {
+      "id": "v23-yaml-hidden",
+      "kind": "interaction"
+    },
+    {
+      "id": "v23-hover-edge",
+      "kind": "interaction"
+    },
+    {
+      "id": "v24-hover-node-light",
+      "kind": "interaction"
+    },
+    {
+      "id": "v24-hover-node-dark",
+      "kind": "interaction"
+    }
+  ],
+  "checks": [
+    {
+      "id": "v23-light-1440",
+      "status": "pass",
+      "state": "种子 ci/build-and-test，1440×900 浅色，YAML 在画布下方",
+      "environment": {
+        "kind": "browser",
+        "name": "Chromium",
+        "width": 1440,
+        "height": 900
+      },
+      "observed": "画布 1156×466.5、YAML 1156×199.9（yaml.top=668.1≥canvas.bottom=667.1）、fitView 84%、节点卡片屏幕 80.9×80.9、名称屏幕 13.48px（round14 基线为画布 832×667、61%、58.5px、8.54px）；8 条边全 dash=none/cap=square/屏幕 2px；端口 12×12 rgb(255,255,255) 白圆点；START/END 均在画布内；0 横向溢出、0 console error。",
+      "artifacts": [
+        {
+          "path": "v23-light-1440.png",
+          "kind": "image",
+          "sha256": "39731e929dbd0b48f973afb457cfb0231ea220830dceae7b6fd306d5c525e31b"
+        }
+      ]
+    },
+    {
+      "id": "v23-dark-1440",
+      "status": "pass",
+      "state": "1440×900 深色",
+      "environment": {
+        "kind": "browser",
+        "name": "Chromium",
+        "width": 1440,
+        "height": 900
+      },
+      "observed": "同浅色几何（84%、画布 1156×466.5、YAML 1156×199.9）；端口 rgb(19,19,20) 深色卡片底 + rgb(152,152,157) 灰边；分组底 rgb(32,32,34)；边仍 2px 屏幕实线；0 溢出/错误。",
+      "artifacts": [
+        {
+          "path": "v23-dark-1440.png",
+          "kind": "image",
+          "sha256": "902bb439bfa8c9008df71f26a10456edf9e81d21083729cce427ac8252812bf7"
+        }
+      ]
+    },
+    {
+      "id": "v23-light-1280",
+      "status": "pass",
+      "state": "1280×800 浅色",
+      "environment": {
+        "kind": "browser",
+        "name": "Chromium",
+        "width": 1280,
+        "height": 800
+      },
+      "observed": "画布 996×396.5、YAML 996×169.9、fitView 73%、卡片 69.7px、名称屏幕 11.62px；边屏幕 2px、端口 12px；START/END 完整；0 溢出/错误。",
+      "artifacts": [
+        {
+          "path": "v23-light-1280.png",
+          "kind": "image",
+          "sha256": "4ea7757d36d6b687b330d258d1b4b8ba3c790b2e012b0d97bb61882d78ae9a39"
+        }
+      ]
+    },
+    {
+      "id": "v23-dark-1280",
+      "status": "pass",
+      "state": "1280×800 深色",
+      "environment": {
+        "kind": "browser",
+        "name": "Chromium",
+        "width": 1280,
+        "height": 800
+      },
+      "observed": "同浅色 1280 几何；深色 token 下端口/分组/边清晰可辨；0 溢出/错误。",
+      "artifacts": [
+        {
+          "path": "v23-dark-1280.png",
+          "kind": "image",
+          "sha256": "b7abfbec2d7f78b74ade78f3e07b96ed1d6d0c6f64931640fcffcd2dde5c10bd"
+        }
+      ]
+    },
+    {
+      "id": "v23-yaml-hidden",
+      "status": "pass",
+      "state": "点击『隐藏 YAML』（不打开节点面板）",
+      "environment": {
+        "kind": "browser",
+        "name": "Chromium",
+        "width": 1440,
+        "height": 900
+      },
+      "observed": "画布 1100×667.4、fitView 80%、卡片 76.9px、名称屏幕 12.82px（修复前隐藏 YAML 会弹出 252px 节点面板并掉回 61%）；节点面板 palette=false，页头出现「节点面板」显式按钮（e2e 断言打开后恢复 palette 并重挂 fitView）；START/END 完整、0 溢出/错误。",
+      "steps": [
+        "打开种子流水线",
+        "点击『隐藏 YAML』",
+        "断言画布增宽、无节点面板、fitView≈80%",
+        "点击页头『节点面板』断言面板出现，再关闭"
+      ],
+      "artifacts": [
+        {
+          "path": "v23-yaml-hidden-1440.png",
+          "kind": "image",
+          "sha256": "cff7210679461bc42e94c454eaa4f053f0b46d48bdacba4f28c5ab6f36fc4102"
+        }
+      ]
+    },
+    {
+      "id": "v23-hover-edge",
+      "status": "pass",
+      "state": "hover install-deps→lint 连线",
+      "environment": {
+        "kind": "browser",
+        "name": "Chromium",
+        "width": 1440,
+        "height": 900
+      },
+      "observed": "连线 hover 后路径 stroke 由 rgb(184,184,189) 变深（--muted-foreground），边宽保持屏幕 2px、cap square、dash none；0 错误。",
+      "steps": [
+        "打开种子流水线",
+        "将鼠标移到 install-deps→lint 的 interaction path 中点",
+        "读取 hover 后的 stroke 并截图"
+      ],
+      "artifacts": [
+        {
+          "path": "v23-hover-edge-1440.png",
+          "kind": "image",
+          "sha256": "a95f0c5f64caeaec2f522a59652c7dcfb236cfe4548cfa2589124a760c58e532"
+        }
+      ]
+    },
+    {
+      "id": "v24-hover-node-light",
+      "status": "pass",
+      "state": "1440×900 浅色，hover install-deps 节点",
+      "environment": {
+        "kind": "browser",
+        "name": "Chromium",
+        "width": 1440,
+        "height": 900
+      },
+      "observed": "节点文本仅 `install-deps\\nShell 命令`（无命令/省略号）；hover 后出现自定义 Radix HoverCard，文本完整包含 `install-deps / CMD · Shell 命令 / 执行命令 / echo \"[build] 开始安装依赖...\" && sleep 1 && echo \"[build] 依赖安装完成\"`；长命令完整显示无省略；移开鼠标卡片关闭；e2e 亦断言 pointerdown/点击属性面板不冲突；0 console error。",
+      "steps": [
+        "打开种子流水线",
+        "断言节点文本不含 echo",
+        "hover 节点",
+        "等待 /node-hover-card 出现并断言完整命令",
+        "移开鼠标断言隐藏"
+      ],
+      "artifacts": [
+        {
+          "path": "v24-hover-node-1440.png",
+          "kind": "image",
+          "sha256": "c3ab7e9bd80d70c3325decf422793f5037e7a26365ec13cde152a99e0be2d524"
+        }
+      ]
+    },
+    {
+      "id": "v24-hover-node-dark",
+      "status": "pass",
+      "state": "1440×900 深色，hover install-deps 节点",
+      "environment": {
+        "kind": "browser",
+        "name": "Chromium",
+        "width": 1440,
+        "height": 900
+      },
+      "observed": "深色下同一悬浮卡 token 正常（popover 底、muted 命令块、白/灰文字可读），命令文本与浅色一致；0 console error。",
+      "artifacts": [
+        {
+          "path": "v24-hover-node-dark-1440.png",
+          "kind": "image",
+          "sha256": "60458e93db81c0db22fdce000eaef8ff0c00400f27597babb8933f9f05a47d32"
+        }
+      ],
+      "steps": [
+        "深色主题打开种子流水线",
+        "断言节点文本仅名称+Shell 命令",
+        "hover install-deps",
+        "断言 /node-hover-card 完整命令文本",
+        "截图并移开鼠标"
+      ]
+    }
+  ],
+  "unresolved": []
+}

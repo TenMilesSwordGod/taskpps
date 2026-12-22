@@ -85,6 +85,7 @@
   - **画布（v10.2，Impeccable nested-cards 修复）**：画布不是内容 Card，而是**全幅工作台表面** `flex-1 overflow-hidden bg-canvas`（无外框圆角/描边/阴影，点阵极淡）；展开的 Pipeline/SubPipeline/PostParent 分组容器只是透明分组（`bg-transparent`、无边框/无底色，保留标题下 hairline 与间距；“Structure should be felt not seen”），**不再与内部任务卡形成 Card 套 Card**；选中只画 Apple 蓝 ring（`ring-2 ring-ring/25`），折叠态保持紧凑小卡；任务节点白/黑卡 + soft 阴影；START/END 安静胶囊 + 6px 蓝点；悬浮**玻璃胶囊工具条**、玻璃 2xl MiniMap/Controls、缩放读数玻璃胶囊；NodePalette 236px 玻璃面板 + SearchField；PropertyPanel 380px Sheet 毛玻璃、字段填充、胶囊按钮；HelpPanel 收起 40px 玻璃胶囊；YAML 编辑高亮用 `--link/--ring`。
 - **运行历史**：`p-8 gap-6`；PageHeader + 刷新 ghost/黑白色「触发运行」/ghost 删除历史；Card 顶部**一行 13px 真实统计**（共 N 次运行 · 各状态点+文本+计数 · 成功率；无 ribbon/无堆叠条）+ `SegmentedControl` 状态筛选（全部/运行中/成功/失败/已取消/部分完成，aria + 测试值映射保留）+ 项目/流水线 Combobox + 日期范围 + `SearchField`；Table 6 列：运行（mono 前景色）/流水线+项目·文件副行/状态/开始时间/耗时/操作；行高 56；失败 2.5% 淡红底（v10.1 去侧边条，只靠红点/文字）；保留分页/每页条数/空/无匹配清除/删除确认。
 - **运行详情**：`p-8 gap-6`；页内面包屑 + mono 28px 运行名 + StatusBadge 点+文字 + 安静 meta（细进度条+读数、耗时、开始于、任务数）；动作 刷新 ghost/ Debug / Artifacts / 取消；失败 Alert 保留；左任务树 Card（240–256px；头部无装饰、阶段单色 Layers 16、CMD 改安静 11px mono、选中 `bg-accent` + 2px `bg-ring` 左条、保留 tree 角色/键盘/重试/结果页）；右终端日志 Card（保留 `.log-viewer`/深色终端、Geist Mono 12px/20px 行高、任务过滤、级别胶囊多选、搜索胶囊、清空/复制/导出、状态点+文字、虚拟滚动、SSE、复制/导出）；重试版本/产物抽屉用 v10 Sheet/Card。
+  - **v12（2026-12-22）任务树与收起态**：任务树降噪为「状态点 + 任务名」主读——阶段行去掉 Layers 装饰图标（chevron + 12px 分组名 + 等宽数量），任务行去掉常驻 `CMD`（非 command 类型在右侧留 `INV/STP/GIT/NEX`），移除树内任务调色细条与竖向 rail 线（日志任务名仍保留 `taskColor` 映射），行高 36→32px、分组间距 8px、结果页与任务分组留 8px 视觉间距；保留选中中性 accent 底 + 2px `bg-ring` 左条、失败红点/红字/错误图标、重试数、右键重试、tree 语义与键盘导航。修复 Radix ScrollArea 隐式 content 的 `display: table` 导致任务树在 246px 视口内被 max-content 撑到 269px 并被裁切的问题（`index.css` 仅对 `.task-tree-scroll` 改回 block，实测 1440/1280 明暗均 `scrollWidth = clientWidth = 246`）。收起态由 44px 空卡改为 40px 全高 rail：图标 + 逐字堆叠的「任务树」标签，整条 rail 是 `显示任务树` 按钮（aria-label + Tooltip 保留），hover/focus 只高亮内容胶囊。
 - **服务器**：`p-6 lg:p-8 gap-6`；PageHeader 32px + 描述第二行安静统计（在线/离线/总计/更新时间，只出现一次）；动作 = 刷新/探测圆形 ghost + 凭据管理 outline 胶囊 + 新增服务器黑/白胶囊；`SegmentedControl` 全部/在线/离线 + `SearchField`（`清除搜索`）；正文为**项目分组列表行**（折叠项目头 + `Card` 内 `divide-y` 行，约 72px）：状态点 + 单色 Server 图标 + 名称/在线状态 + `agent_id · SSH` mono；地址（IP mono + 系统/架构/版本次行）；执行环境（`/bin/bash`、`ENV`、`排队`，队列 Popover 保留）；最近执行（时间切换、连接/未连接、网络可达/不可达）；操作 icon ghost `主机详情`/`客户端设置` + outline `Web REPL` 胶囊 + `更多操作` 菜单（编辑/删除/部署/更新）；全部弹窗/权限/探测/凭据/REPL 保留。
 - **插件**：`p-6 lg:p-8 gap-6`；PageHeader 32px；Card 工具条 = `SegmentedControl` 类型筛选（全部/触发器/通知器/执行器）+ `SearchField`（`清空搜索`）+ 刷新 ghost；干净 Table（aria 插件列表，行高约 58）：名称 14/500 + 摘要 12.5 muted 单行、类型单色图标+中文、版本 mono、官方 Switch、状态点+文本+可聚焦 Tooltip（已加载/仅数据库登记/已崩溃/未加载/已停用/未知原文）、眼睛 ghost `查看详情`；空态 `无匹配的插件` + 清除筛选/清空搜索；CardFooter 安静汇总；详情 Dialog 20px/600 + 单色类型图标、hairline 元数据行、帮助区 + 净化 Markdown prose。
 
@@ -215,3 +216,31 @@
 - **n8n 细节**：`stroke-linecap` round→square；edge hover 改 `--muted-foreground`；选中仍用系统蓝；`interactionWidth` 40px；connection line 改中性灰、2px 补偿、round；edge hover/selected 的 `stroke` 必须 `!important`（路径有创建时内联 `stroke`，普通 CSS 覆盖不到——本轮实测修复了此前 hover 实际不生效的问题）。
 - **未复制项**：n8n 的反向主连接 `smoothstep` 绕行（本应用布局是 LTR DAG，边均正向，暂不需要）；edge hover 中点的 + / 删除工具条暂未实现。
 - **验收**：`tsc` 0 error；`lint` 0 error / 22 既有 warning；`vitest run src/features/pipelines src/utils/__tests__` **66 files / 782 tests 通过**；生产 26522 全量 e2e **17/17 通过**；`pipeline-detail` 1/1（新增无虚线、square cap、屏幕线宽 2px、`comp*zoom≈1`、edge hover 变色断言）；镜像 **`5b0c3b36da0c`** healthy；`round14` 7 项视觉/交互检查 + `visual-evidence.json`（`verify-visual-evidence.mjs` ok）；1440/1280 light/dark 0 横向溢出、0 console error；8 条边全部 `dash: none`、`cap: square`、屏幕线宽 2px（zoom 61%/52%/105%），端口屏幕尺寸恒定 11px / 5×12，hover 边色 rgb(184,184,189)→rgb(99,99,104)。
+
+## 18. v23 画布优先的视觉重做（2026-12-22，用户反馈「丑的要死」并要求看审美 skill）
+
+> 用户反馈：「丑的要死 你有没有审美的？ 能不能自己去网上看看提升审美的skill？」—— 本轮不再只改局部样式，而是按审美 skill + n8n 当前官方截图做一次整体视觉重做。审计与证据见 `docs/review/round15-audit.md`、`docs/review/screenshots/round15/`。
+
+- **先找 skill / 参考（原文读取见 round15 audit）**：用 `npx skills find "ui ux design"` 查到 Uizze UI（465.9K）、Impeccable（504.6K）、high-end-visual-design（459K）等热门 skill；实际加载并使用本地的 `ui-taste`（Uizze）、`ui-ux-pro-max`、`find-skills`、`web-design-guidelines`、`shadcn`。从 n8n 官方 [Canvas Groups](https://docs.n8n.io/build/understand-workflows/workflow-components/canvas-groups) 下载 2.31 截图作参考帧（`docs/review/screenshots/round15/reference/n8n-canvas-groups.png`）。
+- **画布优先的布局（根因修复）**：旧版 YAML 右侧并排把画布压到 832px，7 个任务 fitView 只能到 61%（屏幕卡片 58px、名称 8.5px，这是「挤/丑」的根因）。改为画布在上、YAML 在下（`orientation="vertical"`，默认 70/30，可拖拽 18–55%，可折叠），1440 画布 **1156×466**、fitView **84%**（卡片 80.9px、名称屏幕 13.48px），1280 画布 996×397、fitView 73%。YAML 仍同时可见，边看画布边改。
+- **折叠 YAML 不再把画布挤回 61%**：v23 发现隐藏 YAML 会自动恢复 252px 节点面板，画布又从 1156 缩回 832；改为页头「节点面板」按钮显式开关（默认关闭），隐藏 YAML 后画布 1100×667、fitView 80%，需要节点面板时再打开。
+- **n8n Canvas Groups 分组**：展开组从「透明大描边圆角框」改为**浅灰分组底（`bg-muted`，屏幕约 rgb(242,242,241)）+ 内缩白色 8px header 卡片**；折叠组为白底细边 10px 卡片；分组端口默认隐藏（`workflow-handle-secondary`），hover/选中才显形，静态画布只剩任务/START/END 的圆点。
+- **当前 n8n 2.31 端口**：重新核对官方截图与 `CanvasHandleMainInput/Output` 源码（两者都渲染 `CanvasHandleDot`，右边未连接输出另挂方形 +）——v20 依据旧文档做的灰矩形/灰点是旧版本；v23 改回**白底灰边 12px 圆点（屏幕恒定）**，保留 16px 透明命中区与 hover 放大。输出 `+` 暂未实现。
+- **图标与字号**：CMD 图标由纯黑改 `--chart-2` 蓝（种子流水线以 CMD 为主，n8n 图标是彩色的）；Task/PostChild 名称 16px、摘要 13px（屏幕约 13.5px/11px），START/END 同步 16px；分组标题 14px。节点卡片仍 96×96、8px 圆角、1.5px 细边（v21）。
+- **验收**：`tsc --noEmit` 0 error；`lint` 0 error / 22 既有 warning；`vitest run src/features/pipelines src/utils/__tests__` **67 files / 786 tests 通过**；生产 26522 全量 e2e **17/17**；`round15` 8 项视觉/交互检查 + `visual-evidence.json`（`verify-visual-evidence.mjs` ok）；镜像 **`d21d0d4a050fe`** healthy；1440/1280 light/dark 0 横向溢出、0 console error；8 条边仍实线/square/2px 屏幕；START/END 均在画布内。
+- **未做/限制**：没有删掉 START/END 哨兵节点（保留产品语义）；未实现 n8n 输出的方形 + 连接按钮；未做反向连接的 smoothstep 绕行与 edge hover toolbar。YAML 从右侧并排改为下方停靠是明确的布局取舍，如用户更想保留右侧并排可再切回（画布会回到约 61%）。
+
+## 19. v24 节点悬浮信息卡（2026-12-22，用户反馈）
+
+> 用户反馈：「命令不应该直接显示在节点下方，因为基本上都是省略号，我们应该优化下，鼠标悬浮到 Node 上，有一个你自己做的悬浮窗能看到一些大概的信息，执行的命令啥的」。
+
+- **节点下方只保留「名称 + 类型」**：Task 副标题由命令摘要改为类型说明（`Shell 命令`/`多步骤脚本`/`插件任务`…）；PostChild 副标题只保留时机标签（失败时/成功时/始终）；去掉原生命名/图标 `title` 提示，避免与自定义悬浮卡双提示（`data-node-label` 保留给 e2e/辅助技术）。
+- **自定义悬浮信息卡**：新增 `components/ui/hover-card.tsx`（Radix HoverCard primitive，沿用项目 `cn`/语义 token）与 `workflow/nodes/NodeHoverCard.tsx`（展示）、`workflow/nodeHover.ts`（数据组装，避免 Fast Refresh warning）。Task/PostChild hover（280ms 延迟）显示：
+  - 类型图标（带任务分类色）、名称、`CMD · Shell 命令`；
+  - 执行命令（完整、等宽字体、可换行/滚动，`max-h-36`）；多步骤显示 `1. ... / 2. ...`；其他类型显示配置摘要；
+  - 条件、重试次数、超时、环境变量项数、工作目录、依赖数（有则显示）；
+  - PostChild 额外显示时机 Badge（失败时/成功时/始终）。
+- **交互**：Radix portal 不受 React Flow 缩放影响；指针可移入卡内读长命令；`pointerdown` 立即收起（不干扰拖拽/点击打开属性面板）；卡片是补充信息，点击节点仍打开三栏属性面板（唯一编辑入口）。仅 Task/PostChild 节点有悬浮卡（分组/START/END 不显示命令，保留原操作条与属性面板）。
+- **验收**：新增 `nodeHoverCard.test.tsx` 4 例（命令不在节点下、Task/steps/PostChild 悬浮内容、pointerdown 收起）；`redesign`/`boundary`/`portBehavior`/`edgeRendering`/`unifiedEdit` 同步更新；生产 e2e 新增断言：节点文本只含 `install-deps`+`Shell 命令`，hover 卡出现完整命令 `echo "[build] 开始安装依赖..." && sleep 1`、`CMD · Shell 命令`、`执行命令`，移开鼠标后隐藏；`e2e/pipeline-detail.spec.ts` 1/1、全量 **17/17**。
+- **验证**：`tsc` 0 error；`lint` 0 error / 22 warning；全量单测 **67 files / 786 tests**；生产 26522 镜像 **`d21d0d4a050fe`** healthy；round15 截图见 `v24-hover-node-1440.png` / `v24-hover-node-dark-1440.png`（浅色/深色 hover 卡，node 文本仅 `install-deps\nShell 命令`，卡内完整命令；0 console error）。
+- **未做/限制**：分组容器、START/END 没有悬浮卡；未实现 n8n 输出端 `+` 按钮；悬浮卡无键盘触发（信息是补充，点击节点打开属性面板仍是完整入口）。

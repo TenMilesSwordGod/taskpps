@@ -1,0 +1,1197 @@
+{
+  "v23-light-1440": {
+    "zoom": 0.8425,
+    "comp": 1.1869,
+    "zoomLabel": "当前缩放 84%",
+    "canvas": {
+      "x": 252,
+      "y": 200.6,
+      "w": 1156,
+      "h": 466.5
+    },
+    "yaml": {
+      "x": 252,
+      "y": 668.1,
+      "w": 1156,
+      "h": 199.9
+    },
+    "vertical": true,
+    "card": {
+      "w": 80.9,
+      "h": 80.9
+    },
+    "titleFont": "16px",
+    "titleLineHeight": "20px",
+    "titleScreen": 13.48,
+    "shapes": [
+      {
+        "w": 12,
+        "h": 12,
+        "bg": "rgb(255, 255, 255)",
+        "border": "1px rgb(99, 99, 104)"
+      },
+      {
+        "w": 12,
+        "h": 12,
+        "bg": "rgb(255, 255, 255)",
+        "border": "1px rgb(99, 99, 104)"
+      },
+      {
+        "w": 12,
+        "h": 12,
+        "bg": "rgb(255, 255, 255)",
+        "border": "1px rgb(99, 99, 104)"
+      },
+      {
+        "w": 12,
+        "h": 12,
+        "bg": "rgb(255, 255, 255)",
+        "border": "1px rgb(99, 99, 104)"
+      }
+    ],
+    "groupBg": "rgb(242, 242, 241)",
+    "edges": [
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      }
+    ],
+    "edgeCount": 8,
+    "start": {
+      "x": 279,
+      "y": 377.7,
+      "w": 80.9,
+      "h": 107.8
+    },
+    "end": {
+      "x": 1300.1,
+      "y": 377.7,
+      "w": 80.9,
+      "h": 107.8
+    },
+    "startInside": true,
+    "endInside": true,
+    "overflowX": 0,
+    "cm": true,
+    "palette": false,
+    "nodeLabelTexts": [
+      "install-deps",
+      "lint",
+      "compile"
+    ],
+    "firstTaskText": "install-deps\nShell 命令",
+    "hoverCardText": null,
+    "errors": []
+  },
+  "v23-dark-1440": {
+    "zoom": 0.8425,
+    "comp": 1.1869,
+    "zoomLabel": "当前缩放 84%",
+    "canvas": {
+      "x": 252,
+      "y": 200.6,
+      "w": 1156,
+      "h": 466.5
+    },
+    "yaml": {
+      "x": 252,
+      "y": 668.1,
+      "w": 1156,
+      "h": 199.9
+    },
+    "vertical": true,
+    "card": {
+      "w": 80.9,
+      "h": 80.9
+    },
+    "titleFont": "16px",
+    "titleLineHeight": "20px",
+    "titleScreen": 13.48,
+    "shapes": [
+      {
+        "w": 12,
+        "h": 12,
+        "bg": "rgb(19, 19, 20)",
+        "border": "1px rgb(152, 152, 157)"
+      },
+      {
+        "w": 12,
+        "h": 12,
+        "bg": "rgb(19, 19, 20)",
+        "border": "1px rgb(152, 152, 157)"
+      },
+      {
+        "w": 12,
+        "h": 12,
+        "bg": "rgb(19, 19, 20)",
+        "border": "1px rgb(152, 152, 157)"
+      },
+      {
+        "w": 12,
+        "h": 12,
+        "bg": "rgb(19, 19, 20)",
+        "border": "1px rgb(152, 152, 157)"
+      }
+    ],
+    "groupBg": "rgb(32, 32, 34)",
+    "edges": [
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      }
+    ],
+    "edgeCount": 8,
+    "start": {
+      "x": 279,
+      "y": 377.7,
+      "w": 80.9,
+      "h": 107.8
+    },
+    "end": {
+      "x": 1300.1,
+      "y": 377.7,
+      "w": 80.9,
+      "h": 107.8
+    },
+    "startInside": true,
+    "endInside": true,
+    "overflowX": 0,
+    "cm": true,
+    "palette": false,
+    "nodeLabelTexts": [
+      "install-deps",
+      "lint",
+      "compile"
+    ],
+    "firstTaskText": "install-deps\nShell 命令",
+    "hoverCardText": null,
+    "errors": []
+  },
+  "v23-light-1280": {
+    "zoom": 0.7263,
+    "comp": 1.3768,
+    "zoomLabel": "当前缩放 73%",
+    "canvas": {
+      "x": 252,
+      "y": 200.6,
+      "w": 996,
+      "h": 396.5
+    },
+    "yaml": {
+      "x": 252,
+      "y": 598.1,
+      "w": 996,
+      "h": 169.9
+    },
+    "vertical": true,
+    "card": {
+      "w": 69.7,
+      "h": 69.7
+    },
+    "titleFont": "16px",
+    "titleLineHeight": "20px",
+    "titleScreen": 11.62,
+    "shapes": [
+      {
+        "w": 12,
+        "h": 12,
+        "bg": "rgb(255, 255, 255)",
+        "border": "1px rgb(99, 99, 104)"
+      },
+      {
+        "w": 12,
+        "h": 12,
+        "bg": "rgb(255, 255, 255)",
+        "border": "1px rgb(99, 99, 104)"
+      },
+      {
+        "w": 12,
+        "h": 12,
+        "bg": "rgb(255, 255, 255)",
+        "border": "1px rgb(99, 99, 104)"
+      },
+      {
+        "w": 12,
+        "h": 12,
+        "bg": "rgb(255, 255, 255)",
+        "border": "1px rgb(99, 99, 104)"
+      }
+    ],
+    "groupBg": "rgb(242, 242, 241)",
+    "edges": [
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      }
+    ],
+    "edgeCount": 8,
+    "start": {
+      "x": 276,
+      "y": 350.1,
+      "w": 69.7,
+      "h": 93
+    },
+    "end": {
+      "x": 1156.3,
+      "y": 350.1,
+      "w": 69.7,
+      "h": 93
+    },
+    "startInside": true,
+    "endInside": true,
+    "overflowX": 0,
+    "cm": true,
+    "palette": false,
+    "nodeLabelTexts": [
+      "install-deps",
+      "lint",
+      "compile"
+    ],
+    "firstTaskText": "install-deps\nShell 命令",
+    "hoverCardText": null,
+    "errors": []
+  },
+  "v23-dark-1280": {
+    "zoom": 0.7263,
+    "comp": 1.3768,
+    "zoomLabel": "当前缩放 73%",
+    "canvas": {
+      "x": 252,
+      "y": 200.6,
+      "w": 996,
+      "h": 396.5
+    },
+    "yaml": {
+      "x": 252,
+      "y": 598.1,
+      "w": 996,
+      "h": 169.9
+    },
+    "vertical": true,
+    "card": {
+      "w": 69.7,
+      "h": 69.7
+    },
+    "titleFont": "16px",
+    "titleLineHeight": "20px",
+    "titleScreen": 11.62,
+    "shapes": [
+      {
+        "w": 12,
+        "h": 12,
+        "bg": "rgb(19, 19, 20)",
+        "border": "1px rgb(152, 152, 157)"
+      },
+      {
+        "w": 12,
+        "h": 12,
+        "bg": "rgb(19, 19, 20)",
+        "border": "1px rgb(152, 152, 157)"
+      },
+      {
+        "w": 12,
+        "h": 12,
+        "bg": "rgb(19, 19, 20)",
+        "border": "1px rgb(152, 152, 157)"
+      },
+      {
+        "w": 12,
+        "h": 12,
+        "bg": "rgb(19, 19, 20)",
+        "border": "1px rgb(152, 152, 157)"
+      }
+    ],
+    "groupBg": "rgb(32, 32, 34)",
+    "edges": [
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      }
+    ],
+    "edgeCount": 8,
+    "start": {
+      "x": 276,
+      "y": 350.1,
+      "w": 69.7,
+      "h": 93
+    },
+    "end": {
+      "x": 1156.3,
+      "y": 350.1,
+      "w": 69.7,
+      "h": 93
+    },
+    "startInside": true,
+    "endInside": true,
+    "overflowX": 0,
+    "cm": true,
+    "palette": false,
+    "nodeLabelTexts": [
+      "install-deps",
+      "lint",
+      "compile"
+    ],
+    "firstTaskText": "install-deps\nShell 命令",
+    "hoverCardText": null,
+    "errors": []
+  },
+  "v23-yaml-hidden-1440": {
+    "zoom": 0.8012,
+    "comp": 1.2481,
+    "zoomLabel": "当前缩放 80%",
+    "canvas": {
+      "x": 252,
+      "y": 200.6,
+      "w": 1100,
+      "h": 667.4
+    },
+    "yaml": null,
+    "vertical": null,
+    "card": {
+      "w": 76.9,
+      "h": 76.9
+    },
+    "titleFont": "16px",
+    "titleLineHeight": "20px",
+    "titleScreen": 12.82,
+    "shapes": [
+      {
+        "w": 12,
+        "h": 12,
+        "bg": "rgb(255, 255, 255)",
+        "border": "1px rgb(99, 99, 104)"
+      },
+      {
+        "w": 12,
+        "h": 12,
+        "bg": "rgb(255, 255, 255)",
+        "border": "1px rgb(99, 99, 104)"
+      },
+      {
+        "w": 12,
+        "h": 12,
+        "bg": "rgb(255, 255, 255)",
+        "border": "1px rgb(99, 99, 104)"
+      },
+      {
+        "w": 12,
+        "h": 12,
+        "bg": "rgb(255, 255, 255)",
+        "border": "1px rgb(99, 99, 104)"
+      }
+    ],
+    "groupBg": "rgb(242, 242, 241)",
+    "edges": [
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      }
+    ],
+    "edgeCount": 8,
+    "start": {
+      "x": 278,
+      "y": 482.8,
+      "w": 76.9,
+      "h": 102.6
+    },
+    "end": {
+      "x": 1249.1,
+      "y": 482.8,
+      "w": 76.9,
+      "h": 102.6
+    },
+    "startInside": true,
+    "endInside": true,
+    "overflowX": 0,
+    "cm": false,
+    "palette": false,
+    "nodeLabelTexts": [
+      "install-deps",
+      "lint",
+      "compile"
+    ],
+    "firstTaskText": "install-deps\nShell 命令",
+    "hoverCardText": null,
+    "errors": []
+  },
+  "v23-zoom100-1440": {
+    "zoom": 1.011,
+    "comp": 0.9891,
+    "zoomLabel": "当前缩放 101%",
+    "canvas": {
+      "x": 252,
+      "y": 200.6,
+      "w": 1156,
+      "h": 466.5
+    },
+    "yaml": {
+      "x": 252,
+      "y": 668.1,
+      "w": 1156,
+      "h": 199.9
+    },
+    "vertical": true,
+    "card": {
+      "w": 97.1,
+      "h": 97.1
+    },
+    "titleFont": "16px",
+    "titleLineHeight": "20px",
+    "titleScreen": 16.18,
+    "shapes": [
+      {
+        "w": 12,
+        "h": 12,
+        "bg": "rgb(255, 255, 255)",
+        "border": "1px rgb(99, 99, 104)"
+      },
+      {
+        "w": 12,
+        "h": 12,
+        "bg": "rgb(255, 255, 255)",
+        "border": "1px rgb(99, 99, 104)"
+      },
+      {
+        "w": 12,
+        "h": 12,
+        "bg": "rgb(255, 255, 255)",
+        "border": "1px rgb(99, 99, 104)"
+      },
+      {
+        "w": 12,
+        "h": 12,
+        "bg": "rgb(255, 255, 255)",
+        "border": "1px rgb(99, 99, 104)"
+      }
+    ],
+    "groupBg": "rgb(242, 242, 241)",
+    "edges": [
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      }
+    ],
+    "edgeCount": 8,
+    "start": {
+      "x": 168.8,
+      "y": 366.5,
+      "w": 97.1,
+      "h": 129.4
+    },
+    "end": {
+      "x": 1394.1,
+      "y": 366.5,
+      "w": 97.1,
+      "h": 129.4
+    },
+    "startInside": false,
+    "endInside": false,
+    "overflowX": 0,
+    "cm": true,
+    "palette": false,
+    "nodeLabelTexts": [
+      "install-deps",
+      "lint",
+      "compile"
+    ],
+    "firstTaskText": "install-deps\nShell 命令",
+    "hoverCardText": null,
+    "errors": []
+  },
+  "v23-hover-edge-1440": {
+    "zoom": 0.8425,
+    "comp": 1.1869,
+    "zoomLabel": "当前缩放 84%",
+    "canvas": {
+      "x": 252,
+      "y": 200.6,
+      "w": 1156,
+      "h": 466.5
+    },
+    "yaml": {
+      "x": 252,
+      "y": 668.1,
+      "w": 1156,
+      "h": 199.9
+    },
+    "vertical": true,
+    "card": {
+      "w": 80.9,
+      "h": 80.9
+    },
+    "titleFont": "16px",
+    "titleLineHeight": "20px",
+    "titleScreen": 13.48,
+    "shapes": [
+      {
+        "w": 12,
+        "h": 12,
+        "bg": "rgb(255, 255, 255)",
+        "border": "1px rgb(99, 99, 104)"
+      },
+      {
+        "w": 12,
+        "h": 12,
+        "bg": "rgb(255, 255, 255)",
+        "border": "1px rgb(99, 99, 104)"
+      },
+      {
+        "w": 12,
+        "h": 12,
+        "bg": "rgb(255, 255, 255)",
+        "border": "1px rgb(99, 99, 104)"
+      },
+      {
+        "w": 12,
+        "h": 12,
+        "bg": "rgb(255, 255, 255)",
+        "border": "1px rgb(99, 99, 104)"
+      }
+    ],
+    "groupBg": "rgb(242, 242, 241)",
+    "edges": [
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      }
+    ],
+    "edgeCount": 8,
+    "start": {
+      "x": 279,
+      "y": 377.7,
+      "w": 80.9,
+      "h": 107.8
+    },
+    "end": {
+      "x": 1300.1,
+      "y": 377.7,
+      "w": 80.9,
+      "h": 107.8
+    },
+    "startInside": true,
+    "endInside": true,
+    "overflowX": 0,
+    "cm": true,
+    "palette": false,
+    "nodeLabelTexts": [
+      "install-deps",
+      "lint",
+      "compile"
+    ],
+    "firstTaskText": "install-deps\nShell 命令",
+    "hoverCardText": null,
+    "errors": []
+  },
+  "v23-hover-group-1440": {
+    "zoom": 0.8425,
+    "comp": 1.1869,
+    "zoomLabel": "当前缩放 84%",
+    "canvas": {
+      "x": 252,
+      "y": 200.6,
+      "w": 1156,
+      "h": 466.5
+    },
+    "yaml": {
+      "x": 252,
+      "y": 668.1,
+      "w": 1156,
+      "h": 199.9
+    },
+    "vertical": true,
+    "card": {
+      "w": 80.9,
+      "h": 80.9
+    },
+    "titleFont": "16px",
+    "titleLineHeight": "20px",
+    "titleScreen": 13.48,
+    "shapes": [
+      {
+        "w": 12,
+        "h": 12,
+        "bg": "rgb(255, 255, 255)",
+        "border": "1px rgb(99, 99, 104)"
+      },
+      {
+        "w": 12,
+        "h": 12,
+        "bg": "rgb(255, 255, 255)",
+        "border": "1px rgb(99, 99, 104)"
+      },
+      {
+        "w": 12,
+        "h": 12,
+        "bg": "rgb(255, 255, 255)",
+        "border": "1px rgb(99, 99, 104)"
+      },
+      {
+        "w": 12,
+        "h": 12,
+        "bg": "rgb(255, 255, 255)",
+        "border": "1px rgb(99, 99, 104)"
+      }
+    ],
+    "groupBg": "oklab(0.960865 -0.000331491 0.00129217 / 0.8)",
+    "edges": [
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      }
+    ],
+    "edgeCount": 8,
+    "start": {
+      "x": 279,
+      "y": 377.7,
+      "w": 80.9,
+      "h": 107.8
+    },
+    "end": {
+      "x": 1300.1,
+      "y": 377.7,
+      "w": 80.9,
+      "h": 107.8
+    },
+    "startInside": true,
+    "endInside": true,
+    "overflowX": 0,
+    "cm": true,
+    "palette": false,
+    "nodeLabelTexts": [
+      "install-deps",
+      "lint",
+      "compile"
+    ],
+    "firstTaskText": "install-deps\nShell 命令",
+    "hoverCardText": null,
+    "errors": []
+  },
+  "v24-hover-node-1440": {
+    "zoom": 0.8425,
+    "comp": 1.1869,
+    "zoomLabel": "当前缩放 84%",
+    "canvas": {
+      "x": 252,
+      "y": 200.6,
+      "w": 1156,
+      "h": 466.5
+    },
+    "yaml": {
+      "x": 252,
+      "y": 668.1,
+      "w": 1156,
+      "h": 199.9
+    },
+    "vertical": true,
+    "card": {
+      "w": 80.9,
+      "h": 80.9
+    },
+    "titleFont": "16px",
+    "titleLineHeight": "20px",
+    "titleScreen": 13.48,
+    "shapes": [
+      {
+        "w": 12,
+        "h": 12,
+        "bg": "rgb(255, 255, 255)",
+        "border": "1px rgb(99, 99, 104)"
+      },
+      {
+        "w": 12,
+        "h": 12,
+        "bg": "rgb(255, 255, 255)",
+        "border": "1px rgb(99, 99, 104)"
+      },
+      {
+        "w": 12,
+        "h": 12,
+        "bg": "rgb(255, 255, 255)",
+        "border": "1px rgb(99, 99, 104)"
+      },
+      {
+        "w": 12,
+        "h": 12,
+        "bg": "rgb(255, 255, 255)",
+        "border": "1px rgb(99, 99, 104)"
+      }
+    ],
+    "groupBg": "rgb(242, 242, 241)",
+    "edges": [
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      }
+    ],
+    "edgeCount": 8,
+    "start": {
+      "x": 279,
+      "y": 377.7,
+      "w": 80.9,
+      "h": 107.8
+    },
+    "end": {
+      "x": 1300.1,
+      "y": 377.7,
+      "w": 80.9,
+      "h": 107.8
+    },
+    "startInside": true,
+    "endInside": true,
+    "overflowX": 0,
+    "cm": true,
+    "palette": false,
+    "nodeLabelTexts": [
+      "install-deps",
+      "lint",
+      "compile"
+    ],
+    "firstTaskText": "install-deps\nShell 命令",
+    "hoverCardText": "install-deps\nCMD · Shell 命令\n执行命令\necho \"[build] 开始安装依赖...\" && sleep 1 && echo \"[build] 依赖安装完成\"",
+    "errors": []
+  },
+  "v24-hover-node-dark-1440": {
+    "zoom": 0.8425,
+    "comp": 1.1869,
+    "zoomLabel": "当前缩放 84%",
+    "canvas": {
+      "x": 252,
+      "y": 200.6,
+      "w": 1156,
+      "h": 466.5
+    },
+    "yaml": {
+      "x": 252,
+      "y": 668.1,
+      "w": 1156,
+      "h": 199.9
+    },
+    "vertical": true,
+    "card": {
+      "w": 80.9,
+      "h": 80.9
+    },
+    "titleFont": "16px",
+    "titleLineHeight": "20px",
+    "titleScreen": 13.48,
+    "shapes": [
+      {
+        "w": 12,
+        "h": 12,
+        "bg": "rgb(19, 19, 20)",
+        "border": "1px rgb(152, 152, 157)"
+      },
+      {
+        "w": 12,
+        "h": 12,
+        "bg": "rgb(19, 19, 20)",
+        "border": "1px rgb(152, 152, 157)"
+      },
+      {
+        "w": 12,
+        "h": 12,
+        "bg": "rgb(19, 19, 20)",
+        "border": "1px rgb(152, 152, 157)"
+      },
+      {
+        "w": 12,
+        "h": 12,
+        "bg": "rgb(19, 19, 20)",
+        "border": "1px rgb(152, 152, 157)"
+      }
+    ],
+    "groupBg": "rgb(32, 32, 34)",
+    "edges": [
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      },
+      {
+        "dash": "none",
+        "cap": "square",
+        "screen": 2
+      }
+    ],
+    "edgeCount": 8,
+    "start": {
+      "x": 279,
+      "y": 377.7,
+      "w": 80.9,
+      "h": 107.8
+    },
+    "end": {
+      "x": 1300.1,
+      "y": 377.7,
+      "w": 80.9,
+      "h": 107.8
+    },
+    "startInside": true,
+    "endInside": true,
+    "overflowX": 0,
+    "cm": true,
+    "palette": false,
+    "nodeLabelTexts": [
+      "install-deps",
+      "lint",
+      "compile"
+    ],
+    "firstTaskText": "install-deps\nShell 命令",
+    "hoverCardText": "install-deps\nCMD · Shell 命令\n执行命令\necho \"[build] 开始安装依赖...\" && sleep 1 && echo \"[build] 依赖安装完成\"",
+    "errors": []
+  }
+}
