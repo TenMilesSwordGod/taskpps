@@ -5,6 +5,7 @@ import type { Node } from '@xyflow/react';
 import type { PipelineDetail } from '@/types';
 import { yamlToNodes } from '../yamlToNodes';
 import { nodesToYaml } from '../nodesToYaml';
+import { pipelineToYaml } from '@/utils/yamlParser';
 import type { EditorNodeData } from '../yamlToNodes';
 import { renderWithProvider } from './test-utils';
 import WorkflowEditor from '../WorkflowEditor';
@@ -45,11 +46,15 @@ describe('边界场景: 空 Pipeline', () => {
     };
 
     const { nodes, edges } = yamlToNodes(p);
-    const { errors } = nodesToYaml(nodes, edges);
+    const { pipeline, errors } = nodesToYaml(nodes, edges);
 
-    // 空 SubPipeline 会产生验证错误
-    expect(errors.length).toBeGreaterThan(0);
-    expect(errors.some(e => e.includes('不能为空'))).toBe(true);
+    // v18 (2026-12-22，用户反馈保存失败): 空 SubPipeline 允许保存（后端接受 tasks: []），
+    // 不再阻断「新增分组后保存 / 删空分组任务后保存」；画布草稿可先落盘再补任务。
+    expect(errors.some(e => e.includes('不能为空'))).toBe(false);
+    expect(errors).toEqual([]);
+    expect(pipeline?.pipelines?.find(s => s.name === 'empty-build')).toMatchObject({ tasks: [] });
+    // v18: 序列化为 YAML 时也必须保留 tasks: []，否则后端 PipelineYAML 校验会 400（Field required）
+    expect(pipelineToYaml(pipeline!)).toMatch(/tasks:\s*\[\]/);
   });
 
   it('空 nodes/edges 序列化返回空 pipeline', () => {

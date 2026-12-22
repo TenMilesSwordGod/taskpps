@@ -80,7 +80,7 @@ export function NodeTile({
     >
       {!readOnly && (
         <NodeResizer
-          minWidth={80}
+          minWidth={WORKFLOW_TILE.taskSize}
           minHeight={112}
           lineClassName="workflow-resize-line"
           handleClassName="workflow-resize-handle"
@@ -90,8 +90,11 @@ export function NodeTile({
 
       {/* 瓦片：保持 n8n 的白/黑方卡 + 轻阴影；选中用 4px 系统蓝柔环而非粗描边 */}
       <div
+        // v18 (2026-12-22，用户反馈节点显示太拥挤): 80×80 方形瓦片改为 104×80 宽瓦片，
+        // 宽度引用 WORKFLOW_TILE.taskSize 与 Handle/布局保持一致；高度不变。
+        style={{ width: WORKFLOW_TILE.taskSize }}
         className={cn(
-          'relative mt-1 flex size-20 shrink-0 items-center justify-center rounded-[22px] border bg-card shadow-[var(--shadow-soft)] transition-[border-color,box-shadow,transform] duration-150',
+          'relative mt-1 flex h-20 shrink-0 items-center justify-center rounded-[22px] border bg-card shadow-[var(--shadow-soft)] transition-[border-color,box-shadow,transform] duration-150',
           selected
             ? 'border-ring ring-4 ring-ring/20 shadow-[var(--shadow-float)]'
             : 'border-border/80 hover:-translate-y-0.5 hover:border-ring/40 hover:shadow-[var(--shadow-float)]',
@@ -108,7 +111,8 @@ export function NodeTile({
 
       {/* 标签：与 n8n 一致放在瓦片下方，居中、单行省略、完整文本在 title。
           v14: 节点盒宽=瓦片宽 80，标签固定 116px 居中溢出（左右各 18px），避免 Handle/连线
-          被标签宽度撑出的空白隔开；容器 padding 18 正好容纳该溢出。 */}
+          被标签宽度撑出的空白隔开；容器 padding 18 正好容纳该溢出。
+          v18: 瓦片/节点盒宽 104，标签 140px，溢出仍为 18px。 */}
       <div
         className="mt-1.5 flex shrink-0 flex-col items-center gap-0.5"
         style={{ width: WORKFLOW_TILE.labelWidth }}

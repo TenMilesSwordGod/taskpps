@@ -311,13 +311,11 @@ export function nodesToYaml(
     : undefined;
 
   // === 验证 ===
-  // 检查空 SubPipeline（隐式 root sub 除外，其 tasks 必非空）
-  for (const sub of subpipelines) {
-    if (sub.tasks.length === 0) {
-      errors.push(`SubPipeline "${sub.name}" 不能为空`);
-    }
-  }
-
+  // v18 (2026-12-22，用户反馈「改画布后保存 internal error」):
+  // 不再拒绝空 SubPipeline（如画布上新增 SubPipeline 后还没加任务、或把某组任务全删了）。
+  // 旧实现直接 errors.push，nodesToYaml 返回 null → 页头保存 toast「保存失败: SubPipeline 不能为空」，
+  // 用户会误以为是后端错误且无法保存草稿；后端 PipelineLoader/Pydantic 接受 tasks: []（已用 API 验证），
+  // 因此允许写出空任务列表，待用户后续补任务再执行。
   // 检查空 Task
   for (const tn of taskNodes) {
     if (!tn.data?.task?.name) {

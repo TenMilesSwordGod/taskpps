@@ -75,7 +75,7 @@ test.describe('流水线详情与工作流', () => {
 
     const handleAlignment = await page.evaluate(() => {
       const node = document.querySelector('.react-flow__node[data-id="__task__prepare.install-deps"]')
-      // v17: 直接编辑态存在 NodeResizer 控件，需精确取 80px 任务瓦片（不含 resize 线/端口）
+      // v17: 直接编辑态存在 NodeResizer 控件，需精确取任务瓦片（不含 resize 线/端口）；v18 瓦片加宽为 104×80
       const tile = node?.querySelector('[data-node-kind="task"] div[class*="rounded-[22px]"]')
       const out = node?.querySelector('.react-flow__handle[data-handleid="out"]')
       if (!node || !tile || !out) return null

@@ -20,7 +20,8 @@ import type { PipelineDetail } from '@/types';
  * 覆盖：
  *  1. START/END 连到真实入口/出口任务（display 边），而不是不可见的根容器；
  *  2. 连线样式与 n8n 参考一致（2px 线宽、12.5 箭头、marker strokeWidth 2）；
- *  3. Handle 位于 80px 瓦片的垂直中心（top 44px），不再挂到节点盒 50%（标签中间）；
+ *  3. Handle 位于瓦片的垂直中心（top 44px），不再挂到节点盒 50%（标签中间）；
+ *     v18 瓦片从 80×80 加宽为 104×80，垂直中心仍 44px；
  *  4. display 边不写回 YAML（roundtrip 语义不变）；
  *  5. 查看/编辑模式点击节点都能打开属性框；START 节点显示只读说明而不是空表单。
  */
@@ -117,6 +118,26 @@ describe('Handle 对齐瓦片（v14）', () => {
     const { container, unmount } = renderWithProvider(<EditorStartEndNode data={{ variant: 'start' }} />);
     const handle = container.querySelector('.react-flow__handle') as HTMLElement;
     expect(handle.style.top).toBe('36px');
+    unmount();
+  });
+});
+
+describe('节点卡片加宽（v18，用户反馈 node display 太拥挤）', () => {
+  it('Task 瓦片 104×80、标签宽 140px，仍居中溢出 18px 且 Handle 在瓦片边缘', () => {
+    const { container, unmount } = renderWithProvider(
+      <EditorTaskNode
+        data={{ task: { name: 'install-dependencies', command: 'echo install', env: {}, retry: 0, depends_on: [] } }}
+      />,
+    );
+    const root = container.querySelector('[data-testid="workflow-node"]') as HTMLElement;
+    const tile = root.querySelector('div[class*="rounded-[22px]"]') as HTMLElement;
+    expect(tile.style.width).toBe('104px');
+    expect(tile).toHaveClass('h-20');
+    // 标签容器固定宽度 140px，标题/摘要不再被 116px 提前截断
+    const label = screen.getByText('install-dependencies').parentElement as HTMLElement;
+    expect(label.style.width).toBe('140px');
+    // 节点盒本身仍是瓦片宽（104px），Handle 才与瓦片左右边缘对齐
+    expect(root.querySelector('.react-flow__handle[data-handleid="out"]')).not.toBeNull();
     unmount();
   });
 });

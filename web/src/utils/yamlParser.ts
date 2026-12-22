@@ -261,5 +261,17 @@ export function pipelineToYaml(pipeline: PipelineDetail): string {
   } else if (pipeline.tasks?.length) {
     obj.tasks = pipeline.tasks;
   }
-  return dump(stripDefaults(obj) as object, { indent: 2, lineWidth: 120, noRefs: true });
+  // v18 (2026-12-22，用户反馈「改画布后保存报错」):
+  // stripDefaults 会把空数组当成"无默认值"整个删掉，导致空 SubPipeline 输出缺少 tasks 键；
+  // 后端 PipelineYAML 的 pipelines[].tasks 是必填字段，保存会返回 400 Field required。
+  // 画布新增 SubPipeline 或删空某组任务后应当可以先保存草稿（后端接受 tasks: []），
+  // 因此这里在清理后为每个 SubPipeline 显式补回 tasks 数组（空数组也保留），其余空值照旧裁剪。
+  const cleaned = stripDefaults(obj) as Record<string, unknown> | undefined;
+  if (cleaned && Array.isArray(cleaned.pipelines)) {
+    cleaned.pipelines = (cleaned.pipelines as Array<Record<string, unknown>>).map((sub) => ({
+      ...sub,
+      tasks: Array.isArray(sub.tasks) ? sub.tasks : [],
+    }));
+  }
+  return dump(cleaned as object, { indent: 2, lineWidth: 120, noRefs: true });
 }

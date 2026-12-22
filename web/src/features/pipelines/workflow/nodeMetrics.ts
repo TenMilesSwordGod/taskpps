@@ -18,8 +18,11 @@ export const WORKFLOW_NODE_SIZES = {
   // v13 (2026-12-21): 图标瓦片节点（80px 瓦片 + 8px 间距 + 14px 名称 + 12px 摘要）
   // v14 (2026-12-21，用户反馈连线/箭头): 节点盒宽从 116 收回为 80（等于瓦片宽度），
   // 让 Handle 正对瓦片左右边缘；标签用 116px 溢出容器居中显示（n8n 同样让标签比瓦片宽）。
-  task: { width: 80, height: 128, withWhenHeight: 128 },
-  postChild: { width: 80, height: 128 },
+  // v18 (2026-12-22，用户反馈节点显示太拥挤): 节点盒宽 80→104（瓦片 104×80 宽瓦片），
+  // 标签宽 116→140；两者仍保持 (140-104)/2=18 的溢出，与容器 padding 对齐。
+  // 高度 128 与 Handle 垂直中心 44 不变，连线可见长度/箭头位置不受影响。
+  task: { width: 104, height: 128, withWhenHeight: 128 },
+  postChild: { width: 104, height: 128 },
   // v13: START/END 从整行胶囊改为 64px 圆角瓦片 + 下方标签
   // v14: 节点盒宽同样收回为瓦片宽 64，Handle 与瓦片边缘对齐
   startEnd: { width: 64, height: 96 },
@@ -38,15 +41,17 @@ export const WORKFLOW_NODE_SIZES = {
  * 连线就像从任务名旁边/瓦片下缘长出来。布局、节点组件与测试统一引用这里的值。
  */
 export const WORKFLOW_TILE = {
-  taskSize: 80,
+  // v18: 瓦片改为 104×80 的宽瓦片（图标仍居中），Handle y 仍落在 80 高瓦片中心。
+  taskSize: 104,
   taskTop: 4,
   taskCenterY: 44,
   taskPostY: 64,
   startEndSize: 64,
   startEndTop: 4,
   startEndCenterY: 36,
-  /** 任务标签宽度：比 80px 瓦片宽，居中溢出到左右各 18px（与容器 padding 对齐） */
-  labelWidth: 116,
+  /** 任务标签宽度：比 104px 瓦片宽，居中溢出到左右各 18px（与容器 padding 对齐）
+   * v18: 116→140，名称/命令摘要多显示约 21% 字符 */
+  labelWidth: 140,
 } as const;
 
 /**
@@ -72,7 +77,8 @@ export function workflowArrow(color: string) {
 }
 
 export const WORKFLOW_LAYOUT = {
-  /** 容器内侧留白（左/右/底）；v14 18 与标签溢出宽度对齐（116-80）/2=18，标签不越出容器 */
+  /** 容器内侧留白（左/右/底）；v14 18 与标签溢出宽度对齐（116-80）/2=18，标签不越出容器
+   * v18 (140-104)/2=18 保持不变。 */
   padding: 18,
   /** 容器标题栏高度：与节点组件 h-[36px] 对齐，子节点从 header + padding 开始
    * v13 (2026-12-21): 30→36，容纳分组标题的 28px 折叠按钮与图标 */

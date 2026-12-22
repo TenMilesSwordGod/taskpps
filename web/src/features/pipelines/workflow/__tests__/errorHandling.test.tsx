@@ -56,7 +56,7 @@ describe('异常处理 — 空/无效 pipeline', () => {
     unmount();
   });
 
-  it('空 SubPipeline（tasks=[]）→ 序列化返回验证错误', () => {
+  it('空 SubPipeline（tasks=[]）→ v18 允许保存为空任务列表', () => {
     const p: PipelineDetail = {
       name: 'empty-sub',
       pipelines: [{ name: 'empty', depends_on: [], tasks: [] }],
@@ -65,8 +65,10 @@ describe('异常处理 — 空/无效 pipeline', () => {
     const { nodes, edges } = yamlToNodes(p);
     const result = nodesToYaml(nodes, edges);
 
-    expect(result.errors.length).toBeGreaterThan(0);
-    expect(result.errors.some(e => e.includes('不能为空'))).toBe(true);
+    // v18 (2026-12-22，用户反馈改画布后保存报错): 空分组不再阻断保存；
+    // 后端接受 tasks: []，新增分组/删空分组后可先保存草稿。
+    expect(result.errors).toEqual([]);
+    expect(result.pipeline?.pipelines?.[0]).toMatchObject({ name: 'empty', tasks: [] });
   });
 
   it('只有一个 name 的 pipeline → 正常渲染', async () => {
