@@ -205,3 +205,13 @@
 - **未复制项**：n8n 未连接输出旁的 24px 方形「+ / Add node」按钮暂未加入（我们保留节点悬浮工具条里的「添加下一步」，避免在容器 padding 22 的紧凑画布里把 + 挤出分组框；需要完全 1:1 可再加）。
 - **fitView**：节点/START/END 尺寸变化后 1440×900 + YAML 并排 fit≈0.61、1280×800 需约 0.54；典型流程图 `minZoom` 0.58→0.52，保证 1280 仍完整显示 START/END（1440 实际 61% 不变）。
 - **验收**：`tsc` 0 error；`lint` 0 error / 22 既有 warning；`vitest run src/features/pipelines src/utils/__tests__` **66 files / 782 tests 通过**（更新 portBehavior/edgeRendering/redesign/boundary/layoutGraph/bug46，增加 96×96/8px/2 行名称/输入矩形输出圆点/z-index/e2e 断言）；全量 e2e **17/17 通过**（生产 26522 镜像 `6c19dbc638737`）；`pipeline-detail` 1/1；`round13` 7 项视觉/交互检查 + `visual-evidence.json`（`verify-visual-evidence.mjs` ok）；1440/1280 light/dark 全部 0 横向溢出、0 console error，START/END 完整显示；100% 缩放截图可看清卡片/2 行名称/输入矩形输出圆点，hover 输出圆点 1.25 倍缩放 + 柔环。对比基线 round12（同款白圆点 + 104×80 宽胶囊）。
+
+## 17. v22 连线对齐 n8n（2026-12-22，用户反馈）
+
+> 用户反馈：「连线也不好看啊」—— 在 v20/v21 节点组件对齐 n8n 后，继续按 n8n `CanvasEdge.vue` / `CanvasArrowHeadMarker.vue` / `getEdgeRenderData.ts` 重做连线。审计与证据见 `docs/review/round14-audit.md`、`docs/review/screenshots/round14/`。
+
+- **实线统一**：n8n 只有非主连接（AI 端口等）才用 `5,6` 虚线，主流程连接全部是 2px 中性灰实线。本应用所有边都是主流程连接，因此移除隐式顺序依赖（`5 4`）、Post 路由（`6 4`）、跨子流水线依赖（`6 4`）的虚线，全部统一实线；手动连线也从墨蓝改为 `--edge` 中性灰（拖拽过程仍有 connection line 反馈）。
+- **屏幕恒定线宽/箭头/端口（zoom compensation）**：n8n 边宽 `calc(2 * --canvas-zoom-compensation-factor)`、箭头 markerWidth 12.5 且 `markerUnits=strokeWidth`、Handle 形状也按 `1/zoom` 反向缩放。`WorkflowEditor` 新增在 React Flow 内的 `CanvasZoomReadout` 副作用，将 `--workflow-zoom-compensation = 1/zoom`（clamp 最小 zoom 0.2）写入 `.workflow-canvas`；`workflow.css` 用 `calc(2 * var)` `!important` 设边宽（内联 `stroke-width` 会被覆盖），箭头随 strokeWidth 保持约 12.5px 屏幕尺寸，Handle 形状 `transform: scale(var)` 保持 11px 圆点 / 5×12 矩形屏幕尺寸。1440 并排（fit 61%）下实测边宽屏幕 2px（此前 1.2px）、端口/箭头不再缩成小点。
+- **n8n 细节**：`stroke-linecap` round→square；edge hover 改 `--muted-foreground`；选中仍用系统蓝；`interactionWidth` 40px；connection line 改中性灰、2px 补偿、round；edge hover/selected 的 `stroke` 必须 `!important`（路径有创建时内联 `stroke`，普通 CSS 覆盖不到——本轮实测修复了此前 hover 实际不生效的问题）。
+- **未复制项**：n8n 的反向主连接 `smoothstep` 绕行（本应用布局是 LTR DAG，边均正向，暂不需要）；edge hover 中点的 + / 删除工具条暂未实现。
+- **验收**：`tsc` 0 error；`lint` 0 error / 22 既有 warning；`vitest run src/features/pipelines src/utils/__tests__` **66 files / 782 tests 通过**；生产 26522 全量 e2e **17/17 通过**；`pipeline-detail` 1/1（新增无虚线、square cap、屏幕线宽 2px、`comp*zoom≈1`、edge hover 变色断言）；镜像 **`5b0c3b36da0c`** healthy；`round14` 7 项视觉/交互检查 + `visual-evidence.json`（`verify-visual-evidence.mjs` ok）；1440/1280 light/dark 0 横向溢出、0 console error；8 条边全部 `dash: none`、`cap: square`、屏幕线宽 2px（zoom 61%/52%/105%），端口屏幕尺寸恒定 11px / 5×12，hover 边色 rgb(184,184,189)→rgb(99,99,104)。
