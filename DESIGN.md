@@ -192,3 +192,16 @@
   - 真实浏览器验证：临时流水线 `demos/_round12-save-evidence.yaml` 在 YAML 并排下右键添加空 SubPipeline → 保存 PUT 200 → 删除 demo 最后一个任务 → 保存 PUT 200 → 刷新后两个空分组与 `tasks: []` 仍在、保存按钮禁用；临时流水线已删除。
   - 说明：用户反馈时段 26522 容器访问日志中没有到达后端的 PUT/500；本轮复现到的是上述前端校验阻断（无请求）及补丁后暴露的后端 400。若用户看到的是另一条错误文案（如 `Internal Server Error`），仍需提供 toast 原文/流水线名进一步定位。
 - **测试与验收**：`npx tsc --noEmit` 0 error；`npm run lint` 0 error / 22 既有 warning；`vitest run src/features/pipelines src/utils/__tests__` **66 files / 780 tests 通过**（更新 layoutGraph/bug46/boundary/errorHandling/redesign 断言，新增节点 104×80 + 140 标签测试与空 SubPipeline `tasks: []` 序列化断言）；全量 e2e **17/17 通过**（生产 26522 部署镜像）；`pipeline-detail` e2e 1/1；Docker `taskpps-review:latest` 由 commit `1dbe8af` 重建 **`962aa303ad6d`** healthy；`round12` 8 项视觉/交互检查 + `visual-evidence.json`（`verify-visual-evidence.mjs` ok，13 files）；1440/1280 light/dark 均 0 横向溢出、0 console error、START/END 完整显示。
+
+## 16. v20/v21 端口语义与节点组件对齐 n8n（2026-12-22，用户反馈）
+
+> 用户反馈：「N8N 应该不是靠这个圆点 代表输入输出吧？」「你写的组件实在是太丑了， 你不行就直接抄N8N 的吧？」—— 本轮停止自创节点样式，按 n8n 官方文档、源码与官方示意图重做。参考与证据见 `docs/review/round13-audit.md`、`docs/review/screenshots/round13/`。
+
+- **先核对参考（不是凭印象）**：
+  - n8n 官方文档 [Connect nodes together](https://docs.n8n.io/build/understand-workflows/workflow-components/connect-nodes-together)：右侧灰色圆点（或 Add node 方形 +）拖到左侧灰色矩形建立连接。
+  - n8n 源码 `CanvasHandleMainInput.vue`、`CanvasHandleMainOutput.vue`、`CanvasHandleDot.vue`、`CanvasHandlePlus.vue`、`_canvasHandleStyles.scss`：输入渲染 target dot、输出渲染 source dot，并在未连接时叠加 24px 方形 +；`CanvasNodeDefault.vue` / `_canvasNodeStyles.scss` / `nodeViewUtils.ts`：默认节点 `GRID_SIZE=16` → **96×96**、`radius--lg`（8px）、**1.5px** 低对比边框、无大阴影、图标 40/48px、名称/摘要放在卡片下方（名称最多 2 行，摘要 1 行省略）、trigger 节点左 36px 大圆角。
+- **端口（v20）**：删除左右同款 10px 白底圆点。输入（target）= 左侧 5×12 竖向灰色小矩形（圆角 2px）；输出（source）= 右侧 11×11 灰色圆点；外层 Handle 仍是 **16×16 透明命中区**（不改变边的锚点坐标）并设 `z-index:2` 避免被卡片盖住；填充 `--muted-foreground`，hover 缩放 1.25 + 系统蓝柔环。次要 post 端口仍 hover/选中/拖线才显形；只读/根容器隐藏契约不变。
+- **节点组件（v21）**：Task/PostChild 卡片改为 n8n 默认节点 **96×96**、`rounded-[8px]`、`border-[1.5px] border-border`、无 iOS 式悬浮位移/大阴影、图标 40px；名称在卡片下方 14px/medium 可折 **2 行**（line-clamp-2 + min-h-10，完整文本在 title），摘要 12px 单行省略。标签宽 140（考虑 YAML 并排的紧凑度，n8n 默认是 2× 卡片宽 192）、容器 padding 22、卡片间距 rankSep 52、节点盒高 160（卡片 96 + 标签区 64）避免并行行标签重叠。START/END 也改 96 卡片（START 采用 n8n trigger 左 36px 圆角、右 8px；END 8px 方卡），去掉自创蓝点与大圆角。
+- **未复制项**：n8n 未连接输出旁的 24px 方形「+ / Add node」按钮暂未加入（我们保留节点悬浮工具条里的「添加下一步」，避免在容器 padding 22 的紧凑画布里把 + 挤出分组框；需要完全 1:1 可再加）。
+- **fitView**：节点/START/END 尺寸变化后 1440×900 + YAML 并排 fit≈0.61、1280×800 需约 0.54；典型流程图 `minZoom` 0.58→0.52，保证 1280 仍完整显示 START/END（1440 实际 61% 不变）。
+- **验收**：`tsc` 0 error；`lint` 0 error / 22 既有 warning；`vitest run src/features/pipelines src/utils/__tests__` **66 files / 782 tests 通过**（更新 portBehavior/edgeRendering/redesign/boundary/layoutGraph/bug46，增加 96×96/8px/2 行名称/输入矩形输出圆点/z-index/e2e 断言）；全量 e2e **17/17 通过**（生产 26522 镜像 `6c19dbc638737`）；`pipeline-detail` 1/1；`round13` 7 项视觉/交互检查 + `visual-evidence.json`（`verify-visual-evidence.mjs` ok）；1440/1280 light/dark 全部 0 横向溢出、0 console error，START/END 完整显示；100% 缩放截图可看清卡片/2 行名称/输入矩形输出圆点，hover 输出圆点 1.25 倍缩放 + 柔环。对比基线 round12（同款白圆点 + 104×80 宽胶囊）。
