@@ -20,10 +20,11 @@ import type { PipelineDetail } from '@/types';
  * 覆盖：
  *  1. START/END 连到真实入口/出口任务（display 边），而不是不可见的根容器；
  *  2. 连线样式与 n8n 参考一致（2px 线宽、12.5 箭头、marker strokeWidth 2）；
- *  3. Handle 位于瓦片的垂直中心（top 44px），不再挂到节点盒 50%（标签中间）；
- *     v18 瓦片从 80×80 加宽为 104×80，垂直中心仍 44px；
+ *  3. Handle 位于卡片的垂直中心（v14: top 44px；v21 n8n 96×96 卡片: top 48px），不再挂到节点盒 50%（标签中间）；
+ *     v18 瓦片从 80×80 加宽为 104×80，垂直中心仍 44px；v21 按 n8n 改回 96×96，垂直中心 48px；
  *  4. display 边不写回 YAML（roundtrip 语义不变）；
  *  5. 查看/编辑模式点击节点都能打开属性框；START 节点显示只读说明而不是空表单。
+ *  6. v20 (2026-12-22，用户反馈): 输入端口是竖向小矩形、输出端口是圆点（对齐 n8n）。
  */
 
 function samplePipeline(): PipelineDetail {
@@ -101,43 +102,94 @@ describe('START/END 展示边与连线视觉（v14）', () => {
 });
 
 describe('Handle 对齐瓦片（v14）', () => {
-  it('Task 仅有 in/out 在瓦片中心 y=44px，无 post 端口（v17 去噪）', () => {
+  it('Task 仅有 in/out 在卡片中心 y=48px，无 post 端口（v17 去噪 / v21 n8n 96 卡片）', () => {
     const { container, unmount } = renderWithProvider(
       <EditorTaskNode data={{ task: { name: 'compile', command: 'echo', env: {}, retry: 0, depends_on: [] } }} />,
     );
     const handles = Array.from(container.querySelectorAll('.react-flow__handle')) as HTMLElement[];
     const byId = Object.fromEntries(handles.map((h) => [h.getAttribute('data-handleid'), h]));
-    expect(byId.in.style.top).toBe('44px');
-    expect(byId.out.style.top).toBe('44px');
+    expect(byId.in.style.top).toBe('48px');
+    expect(byId.out.style.top).toBe('48px');
     expect(byId.post).toBeUndefined();
     expect(handles).toHaveLength(2);
     unmount();
   });
 
-  it('START/END 的 Handle 在 64px 瓦片中心 y=36px', () => {
+  it('START/END 的 Handle 在 96px 卡片中心 y=48px（v21 n8n 规格）', () => {
     const { container, unmount } = renderWithProvider(<EditorStartEndNode data={{ variant: 'start' }} />);
     const handle = container.querySelector('.react-flow__handle') as HTMLElement;
-    expect(handle.style.top).toBe('36px');
+    expect(handle.style.top).toBe('48px');
     unmount();
   });
 });
 
-describe('节点卡片加宽（v18，用户反馈 node display 太拥挤）', () => {
-  it('Task 瓦片 104×80、标签宽 140px，仍居中溢出 18px 且 Handle 在瓦片边缘', () => {
+describe('端口语义（v20，用户反馈 N8N 不是同款圆点）', () => {
+  it('输入是竖向小矩形、输出是圆点（对齐 n8n 灰色 slot / dot）', () => {
+    const { container, unmount } = renderWithProvider(
+      <EditorTaskNode data={{ task: { name: 'compile', command: 'echo', env: {}, retry: 0, depends_on: [] } }} />,
+    );
+    const inputHandle = container.querySelector('[data-handleid="in"]') as HTMLElement;
+    const outputHandle = container.querySelector('[data-handleid="out"]') as HTMLElement;
+    const inputShape = inputHandle.querySelector('.workflow-handle-shape') as HTMLElement;
+    const outputShape = outputHandle.querySelector('.workflow-handle-shape') as HTMLElement;
+
+    // 外层是 16px 透明命中区，形状在子元素上；输入矩形、输出圆点
+    expect(inputHandle.style.width).toBe('16px');
+    // v21: 卡片在 Handle 之后渲染，Handle 必须抬高层级，否则卡片盖住命中区中心、hover 被拦截
+    expect(inputHandle.style.zIndex).toBe('2');
+    expect(outputHandle.style.zIndex).toBe('2');
+    expect(inputShape.getAttribute('data-handle-shape')).toBe('input');
+    expect(inputShape.style.width).toBe('5px');
+    expect(inputShape.style.height).toBe('12px');
+    expect(inputShape.style.borderRadius).toBe('2px');
+    expect(outputShape.getAttribute('data-handle-shape')).toBe('output');
+    expect(outputShape.style.width).toBe('11px');
+    expect(outputShape.style.height).toBe('11px');
+    expect(outputShape.style.borderRadius).toBe('50%');
+    unmount();
+  });
+
+  it('START 只有右侧输出圆点，END 只有左侧输入矩形', () => {
+    const start = renderWithProvider(<EditorStartEndNode data={{ variant: 'start' }} />);
+    expect(start.container.querySelector('[data-handleid="in"]')).toBeNull();
+    expect(start.container.querySelector('[data-handleid="out"] .workflow-handle-shape')?.getAttribute('data-handle-shape')).toBe('output');
+    start.unmount();
+
+    const end = renderWithProvider(<EditorStartEndNode data={{ variant: 'end' }} />);
+    expect(end.container.querySelector('[data-handleid="out"]')).toBeNull();
+    expect(end.container.querySelector('[data-handleid="in"] .workflow-handle-shape')?.getAttribute('data-handle-shape')).toBe('input');
+    end.unmount();
+  });
+});
+
+describe('节点卡片对齐 n8n（v21，用户反馈组件丑、要求直接对齐 n8n）', () => {
+  it('Task 卡片 96×96、8px 圆角、1.5px 细边、40px 图标；标签 140px 且名称可折 2 行', () => {
     const { container, unmount } = renderWithProvider(
       <EditorTaskNode
         data={{ task: { name: 'install-dependencies', command: 'echo install', env: {}, retry: 0, depends_on: [] } }}
       />,
     );
     const root = container.querySelector('[data-testid="workflow-node"]') as HTMLElement;
-    const tile = root.querySelector('div[class*="rounded-[22px]"]') as HTMLElement;
-    expect(tile.style.width).toBe('104px');
-    expect(tile).toHaveClass('h-20');
-    // 标签容器固定宽度 140px，标题/摘要不再被 116px 提前截断
-    const label = screen.getByText('install-dependencies').parentElement as HTMLElement;
+    const card = root.querySelector('[data-node-card="true"]') as HTMLElement;
+    // v21: n8n 默认节点 96×96 方卡（GRID_SIZE*6），不再使用 v18 的 104×80 宽胶囊
+    expect(card.style.width).toBe('96px');
+    expect(card.style.height).toBe('96px');
+    expect(card).toHaveClass('rounded-[8px]');
+    expect(card).toHaveClass('border-[1.5px]');
+    expect(card).toHaveClass('bg-card');
+    // n8n 画布图标尺寸：40px（旧式） / 48（新式），这里取 40px
+    expect(root.querySelector('svg.size-10')).not.toBeNull();
+    // 标签容器 140px（溢出 22px 与容器 padding 对齐），名称 2 行折行、摘要 1 行
+    const name = screen.getByText('install-dependencies');
+    const label = name.parentElement as HTMLElement;
     expect(label.style.width).toBe('140px');
-    // 节点盒本身仍是瓦片宽（104px），Handle 才与瓦片左右边缘对齐
-    expect(root.querySelector('.react-flow__handle[data-handleid="out"]')).not.toBeNull();
+    expect(name).toHaveClass('line-clamp-2');
+    expect(name).toHaveClass('min-h-10');
+    expect(name).toHaveClass('font-medium');
+    // 节点盒本身仍是卡片宽（96px），Handle 才与卡片左右边缘对齐
+    const out = root.querySelector('.react-flow__handle[data-handleid="out"]') as HTMLElement;
+    expect(out).not.toBeNull();
+    expect(out.style.width).toBe('16px');
     unmount();
   });
 });

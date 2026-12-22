@@ -76,7 +76,7 @@ test.describe('流水线详情与工作流', () => {
     const handleAlignment = await page.evaluate(() => {
       const node = document.querySelector('.react-flow__node[data-id="__task__prepare.install-deps"]')
       // v17: 直接编辑态存在 NodeResizer 控件，需精确取任务瓦片（不含 resize 线/端口）；v18 瓦片加宽为 104×80
-      const tile = node?.querySelector('[data-node-kind="task"] div[class*="rounded-[22px]"]')
+      const tile = node?.querySelector('[data-node-kind="task"] [data-node-card="true"]')
       const out = node?.querySelector('.react-flow__handle[data-handleid="out"]')
       if (!node || !tile || !out) return null
       const tileRect = tile.getBoundingClientRect()
@@ -91,6 +91,55 @@ test.describe('流水线详情与工作流', () => {
     expect(handleAlignment).not.toBeNull()
     expect(Math.abs(handleAlignment!.tileCenterY - handleAlignment!.handleCenterY)).toBeLessThan(2)
     expect(Math.abs(handleAlignment!.tileRight - handleAlignment!.handleCenterX)).toBeLessThan(2)
+
+    // v20 (用户反馈 n8n 不是用同款圆点代表输入输出): 输入是左侧竖向小矩形、输出是右侧圆点；
+    // 外层 Handle 仍是透明命中区，视觉形状在 .workflow-handle-shape 上
+    const handleShapes = await page.evaluate(() => {
+      const node = document.querySelector('.react-flow__node[data-id="__task__prepare.install-deps"]')
+      const shape = (selector: string) => {
+        const el = node?.querySelector(selector) as HTMLElement | null
+        if (!el) return null
+        return {
+          shape: el.getAttribute('data-handle-shape'),
+          width: el.style.width,
+          height: el.style.height,
+          radius: el.style.borderRadius,
+        }
+      }
+      return {
+        input: shape('[data-handleid="in"] .workflow-handle-shape'),
+        output: shape('[data-handleid="out"] .workflow-handle-shape'),
+      }
+    })
+    expect(handleShapes?.input).toMatchObject({ shape: 'input', width: '5px', height: '12px', radius: '2px' })
+    expect(handleShapes?.output).toMatchObject({ shape: 'output', width: '11px', height: '11px', radius: '50%' })
+
+    // v21 (用户反馈组件丑、要求直接对齐 n8n): 默认节点卡片 96×96、8px 小圆角、1.5px 细边、
+    // 40px 图标、卡片下方 14px/medium 名称可折 2 行，不再使用 v18 的 104×80 大圆角胶囊
+    const nodeCard = await page.evaluate(() => {
+      const node = document.querySelector('.react-flow__node[data-id="__task__prepare.install-deps"]')
+      const card = node?.querySelector('[data-node-card="true"]') as HTMLElement | null
+      const name = node?.querySelector('span[title="install-deps"]') as HTMLElement | null
+      if (!card || !name) return null
+      return {
+        width: card.style.width,
+        height: card.style.height,
+        radius: getComputedStyle(card).borderRadius,
+        borderClass: card.className.includes('border-[1.5px]'),
+        lineClamp: getComputedStyle(name).webkitLineClamp,
+        fontWeight: getComputedStyle(name).fontWeight,
+        iconWidth: node?.querySelector('[data-node-card="true"] svg')?.getBoundingClientRect().width ?? null,
+      }
+    })
+    expect(nodeCard).toMatchObject({
+      width: '96px',
+      height: '96px',
+      radius: '8px',
+      borderClass: true,
+      lineClamp: '2',
+      fontWeight: '500',
+    })
+    expect(nodeCard!.iconWidth).toBeGreaterThan(20)
 
     // v17 (用户反馈圆点太多太密): Task 只有 in/out 两个端口（无 post）；未配置 post 的分组 post 端口隐藏；
     // 根 Pipeline 容器端口保留锚点但始终不可见

@@ -76,8 +76,9 @@ describe('Bug #46 — 自动布局后子节点 position 应为相对父容器的
     expect(taskNode!.position.y).toBeGreaterThanOrEqual(0);
     // v14 (2026-12-21): 任务节点盒收回为瓦片宽 80×128（nodeMetrics）
     // v18 (2026-12-22): 节点盒加宽为 104×128（瓦片 104×80 + 标签 140）
-    expect(taskNode!.position.x + 104).toBeLessThanOrEqual(subW);
-    expect(taskNode!.position.y + 128).toBeLessThanOrEqual(subH);
+    // v21 (2026-12-22): n8n 96×96 卡片 + 2 行标签区，节点盒 96×160
+    expect(taskNode!.position.x + 96).toBeLessThanOrEqual(subW);
+    expect(taskNode!.position.y + 160).toBeLessThanOrEqual(subH);
 
     unmount();
   });

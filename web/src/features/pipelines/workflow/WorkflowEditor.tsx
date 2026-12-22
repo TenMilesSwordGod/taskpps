@@ -160,7 +160,10 @@ export function getCanvasFitOptions(nodeCount: number) {
     // START/END 各裁掉约 5px；1280×800 并排时需要约 0.58。因此典型流程下限 0.7→0.58：
     // 1440 下实际按 fit 计算约 0.66（节点屏幕宽 68.6px，仍比旧 80×0.75=60px 宽 14%），
     // 1280 下约 0.58 完整显示整图（不裁切 START/END），仍高于 medium 图的 0.5 与 0.12。
-    minZoom: crowded ? 0.12 : medium ? 0.5 : 0.58,
+    // v21 (2026-12-22，按 n8n 重做节点): 卡片 96×96（原 104×80）、标签 140、START/END 也改为
+    // 96 卡片后，1440 下 fit≈0.61；1280 并排需要约 0.54（0.58 会裁切 START/END 各约 21px）。
+    // 典型流程下限 0.58→0.52，保持 1440 实际 fit≈0.61 不变、1280 完整显示；仍高于 medium 0.5。
+    minZoom: crowded ? 0.12 : medium ? 0.5 : 0.52,
   };
 }
 

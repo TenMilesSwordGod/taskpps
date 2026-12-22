@@ -106,30 +106,45 @@ describe('端口视觉隔离', () => {
   // 不再硬编码十六进制；测试断言 token 而非 rgb 字面量。
   // v9 (2026-12): 独立 critique W4 后端口统一为 --edge 墨线（端口语义由位置表达），
   // 不再使用红色/绿色边框，避免编辑模式满屏彩色小圆点。
+  // v20 (2026-12-22，用户反馈 N8N 不是同款圆点): 不再用左右同款白圆点；
+  // 输入=左侧竖向矩形（data-handle-shape="input"），输出=右侧圆点（"output"），
+  // 外层 16px 透明命中区，视觉形状由 .workflow-handle-shape 子元素承担（CSS 填 --muted-foreground）。
 
-  it('Post 父容器 in 端口使用中性墨线边框', () => {
+  function shapeOf(handle: HTMLElement): HTMLElement {
+    const shape = handle.querySelector('.workflow-handle-shape') as HTMLElement | null;
+    expect(shape, '端口应包含 .workflow-handle-shape 视觉形状').not.toBeNull();
+    return shape!;
+  }
+
+  it('Post 父容器 in 端口渲染为输入矩形槽位（v20）', () => {
     const { container, unmount } = renderWithProvider(
       <EditorPostParentNode data={{ label: 'Post' }} />,
     );
     const inHandle = getHandleByType(container, 'in');
     expect(inHandle).not.toBeNull();
-    const style = inHandle!.getAttribute('style') || '';
-    expect(style).toContain('var(--edge)');
+    const shape = shapeOf(inHandle!);
+    expect(shape.getAttribute('data-handle-shape')).toBe('input');
+    expect(shape.style.width).toBe('5px');
+    expect(shape.style.height).toBe('12px');
+    expect(shape.style.borderRadius).toBe('2px');
     unmount();
   });
 
-  it('SubPipeline post 端口使用中性墨线边框（位置区分 Post 连线）', () => {
+  it('SubPipeline post 端口渲染为输出圆点（v20）', () => {
     const { container, unmount } = renderWithProvider(
       <EditorSubPipelineNode data={{ label: 'build' }} />,
     );
     const postHandle = getHandleByType(container, 'post');
     expect(postHandle).not.toBeNull();
-    const style = postHandle!.getAttribute('style') || '';
-    expect(style).toContain('var(--edge)');
+    const shape = shapeOf(postHandle!);
+    expect(shape.getAttribute('data-handle-shape')).toBe('output');
+    expect(shape.style.width).toBe('11px');
+    expect(shape.style.height).toBe('11px');
+    expect(shape.style.borderRadius).toBe('50%');
     unmount();
   });
 
-  it('SubPipeline 普通端口 in/out 使用灰色边框', () => {
+  it('SubPipeline 普通端口 in=矩形 / out=圆点（v20）', () => {
     const { container, unmount } = renderWithProvider(
       <EditorSubPipelineNode data={{ label: 'build' }} />,
     );
@@ -137,14 +152,12 @@ describe('端口视觉隔离', () => {
     const outHandle = getHandleByType(container, 'out');
     expect(inHandle).not.toBeNull();
     expect(outHandle).not.toBeNull();
-    const inStyle = inHandle!.getAttribute('style') || '';
-    const outStyle = outHandle!.getAttribute('style') || '';
-    expect(inStyle).toContain('var(--edge)');
-    expect(outStyle).toContain('var(--edge)');
+    expect(shapeOf(inHandle!).getAttribute('data-handle-shape')).toBe('input');
+    expect(shapeOf(outHandle!).getAttribute('data-handle-shape')).toBe('output');
     unmount();
   });
 
-  it('Task 仅有 in/out 两个端口统一使用中性墨线边框（无 task 级 post，v17）', () => {
+  it('Task 仅有 in/out 两个端口：in 矩形 / out 圆点（无 task 级 post，v17/v20）', () => {
     const { container, unmount } = renderWithProvider(
       <EditorTaskNode data={{ task: { name: 'test', env: {}, retry: 0, depends_on: [] } }} />,
     );
@@ -152,11 +165,8 @@ describe('端口视觉隔离', () => {
     const outHandle = getHandleByType(container, 'out');
     const postHandle = getHandleByType(container, 'post');
 
-    const inStyle = inHandle!.getAttribute('style') || '';
-    const outStyle = outHandle!.getAttribute('style') || '';
-
-    expect(inStyle).toContain('var(--edge)');
-    expect(outStyle).toContain('var(--edge)');
+    expect(shapeOf(inHandle!).getAttribute('data-handle-shape')).toBe('input');
+    expect(shapeOf(outHandle!).getAttribute('data-handle-shape')).toBe('output');
     expect(postHandle).toBeNull();
     unmount();
   });

@@ -34,24 +34,24 @@ function EditorStartEndNode({ data, selected }: { data: EditorStartEndNodeData; 
       data-selected={selected ? 'true' : 'false'}
       className="group/node relative flex h-full w-full flex-col items-center text-center"
     >
+      {/* v21 (2026-12-22，用户反馈组件丑、要求直接对齐 n8n)：START/END 也使用 n8n 默认节点
+          的 96×96 卡片；START 用 n8n trigger 的左 36px 大圆角（右侧仍 8px），END 为普通 8px 卡片；
+          去掉自定义 20px 大圆角、悬浮位移和小蓝点，仅保留图标 + 下方名称。 */}
       <div
+        data-node-card="true"
+        style={{ width: WORKFLOW_TILE.startEndSize, height: WORKFLOW_TILE.startEndSize }}
         className={cn(
-          'relative mt-1 flex size-16 shrink-0 items-center justify-center rounded-[20px] border border-border/80 bg-card shadow-[var(--shadow-soft)] transition-[border-color,box-shadow,transform] duration-150',
+          'relative flex shrink-0 items-center justify-center border-[1.5px] bg-card transition-[border-color,box-shadow] duration-150',
+          isStart ? 'rounded-l-[36px] rounded-r-[8px]' : 'rounded-[8px]',
           isStart ? 'text-ring' : 'text-muted-foreground',
           selected
-            ? 'border-ring ring-4 ring-ring/20 shadow-[var(--shadow-float)]'
-            : 'hover:-translate-y-0.5 hover:border-ring/40 hover:shadow-[var(--shadow-float)]',
+            ? 'border-ring/50 ring-[6px] ring-ring/15'
+            : 'border-border',
         )}
       >
-        <Icon className="size-6" strokeWidth={1.75} aria-hidden="true" />
-        {isStart && (
-          <span
-            className="absolute right-1.5 top-1.5 size-1.5 rounded-full bg-ring"
-            aria-hidden="true"
-          />
-        )}
+        <Icon className="size-9" strokeWidth={1.75} aria-hidden="true" />
       </div>
-      <span className="mt-2 text-xs font-medium leading-4 tracking-[0.04em] text-muted-foreground">
+      <span className="mt-2 text-[14px] font-medium leading-5 text-foreground">
         {isStart ? 'START' : 'END'}
       </span>
 

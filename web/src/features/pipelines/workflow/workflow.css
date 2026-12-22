@@ -162,8 +162,18 @@
   opacity: 1;
 }
 
-/* 端口 hover 的可发现性：只加阴影，不改布局尺寸 */
-.workflow-canvas .react-flow__handle:hover {
+/* 端口 hover 的可发现性：只加阴影，不改布局尺寸
+ * v20 (2026-12-22，用户反馈 n8n 端口语义): 外层 Handle 改为 16px 透明命中区，
+ * 视觉形状在 .workflow-handle-shape 子元素上；hover 动效/柔环改挂在形状上，
+ * 避免在透明命中区外圈出现一圈方形阴影。 */
+.workflow-canvas .react-flow__handle .workflow-handle-shape {
+  background: var(--muted-foreground);
+  transition: transform 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+  transform-origin: center;
+}
+.workflow-canvas .react-flow__handle:hover .workflow-handle-shape {
+  transform: scale(1.25);
+  background: var(--foreground);
   box-shadow: 0 0 0 3px color-mix(in oklch, var(--ring) 22%, transparent);
 }
 
@@ -173,10 +183,12 @@
  * v13 (2026-12-21，n8n 式画布)：n8n 的端口是常显的 12px 白底圆点，是「可连线」的核心视觉提示；
  * 因此编辑模式端口恢复常显（不透明度 0.9），hover/focus/拖线时放大并加系统蓝柔环。
  * 只读模式的端口由内联 opacity:0 控制（内联样式优先级更高），不会被误显示。
+ * v20: 常显 0.9 保留；hover/选中不再给所有端口套蓝环（n8n 只在指向单个端口时反馈），
+ * 仅 hover 到端口自身或拖线中的节点时显形。
  */
 .workflow-canvas .react-flow__node .react-flow__handle {
   opacity: 0.9;
-  transition: opacity 120ms ease, box-shadow 120ms ease;
+  transition: opacity 120ms ease;
 }
 
 /*
@@ -196,7 +208,6 @@
 .workflow-canvas .react-flow__node:has(.react-flow__handle.connectingto) .react-flow__handle {
   opacity: 1;
   pointer-events: auto;
-  box-shadow: 0 0 0 3px color-mix(in oklch, var(--ring) 18%, transparent);
 }
 
 /* 悬浮节点操作条（v13）

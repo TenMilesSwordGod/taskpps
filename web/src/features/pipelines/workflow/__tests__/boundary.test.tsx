@@ -440,8 +440,12 @@ describe('数据层补充: 节点视觉验证', () => {
     const root = container.querySelector('[data-testid="workflow-node"]') as HTMLElement;
     expect(root).toHaveAttribute('data-node-kind', 'task');
     // v13 (2026-12-21): 图标瓦片节点 —— root 为透明容器，白色瓦片（bg-card + hairline）是视觉主体
-    expect(root.querySelector('.bg-card')).not.toBeNull();
-    expect(root.querySelector('.border-border\\/80')).not.toBeNull();
+    // v21 (2026-12-22): 卡片改为 n8n 默认节点样式（96×96、8px 圆角、1.5px 细边）；
+    // 以 data-node-card 定位卡片，断言 bg-card 与中性边框（不再依赖 v13 的 border-border/80 类名）。
+    const card = root.querySelector('[data-node-card="true"]') as HTMLElement;
+    expect(card).not.toBeNull();
+    expect(card).toHaveClass('bg-card');
+    expect(card).toHaveClass('border-border');
     expect(root).not.toHaveClass('border-success');
     expect(root).not.toHaveClass('border-dashed');
     unmount();
@@ -490,12 +494,13 @@ describe('数据层补充: 节点视觉验证', () => {
     unmount();
   });
 
-  it('SubPipeline 容器使用比节点更大的分组圆角（v8: rounded-2xl）', () => {
+  it('SubPipeline 容器使用比节点更大的分组圆角（v8: rounded-2xl / v13: rounded-3xl）', () => {
     const { container, unmount } = renderWithProvider(
       <EditorSubPipelineNode data={{ label: 'build' }} />,
     );
     const root = container.querySelector('[data-testid="workflow-node"]') as HTMLElement;
     // v13 (2026-12-21): 分组容器使用更大的 rounded-3xl，保持「组框 > 瓦片 rounded-[22px]」层级
+    // v21: 节点卡片按 n8n 收回 rounded-[8px]，分组容器仍保留 rounded-3xl
     expect(root).toHaveClass('rounded-3xl');
     unmount();
   });

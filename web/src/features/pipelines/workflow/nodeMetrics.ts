@@ -21,11 +21,16 @@ export const WORKFLOW_NODE_SIZES = {
   // v18 (2026-12-22，用户反馈节点显示太拥挤): 节点盒宽 80→104（瓦片 104×80 宽瓦片），
   // 标签宽 116→140；两者仍保持 (140-104)/2=18 的溢出，与容器 padding 对齐。
   // 高度 128 与 Handle 垂直中心 44 不变，连线可见长度/箭头位置不受影响。
-  task: { width: 104, height: 128, withWhenHeight: 128 },
-  postChild: { width: 104, height: 128 },
+  // v21 (2026-12-22，用户反馈组件丑、要求直接对齐 n8n): 改为 n8n 默认节点规格：
+  // 96×96 方形卡片 + 8px 小圆角 + 大图标（40px）+ 卡片下方 2 行名称（line-clamp-2）
+  // 与 1 行摘要。节点盒 96×160 为「卡片 96 + 标签区 64」预留高度（布局不重叠），
+  // 卡片顶部 0、Handle 垂直中心 48；标签宽 140 仍溢出 22px，容器 padding 同步 18→22。
+  task: { width: 96, height: 160, withWhenHeight: 160 },
+  postChild: { width: 96, height: 160 },
   // v13: START/END 从整行胶囊改为 64px 圆角瓦片 + 下方标签
   // v14: 节点盒宽同样收回为瓦片宽 64，Handle 与瓦片边缘对齐
-  startEnd: { width: 64, height: 96 },
+  // v21: 对齐 n8n 默认节点 96×96 卡片（START 用 trigger 左圆角 36/右 8），下方标签预留高度 128
+  startEnd: { width: 96, height: 128 },
   postParent: { width: 280, height: 140 },
   subPipeline: { width: 300, height: 140 },
   pipeline: { width: 800, height: 400 },
@@ -42,15 +47,17 @@ export const WORKFLOW_NODE_SIZES = {
  */
 export const WORKFLOW_TILE = {
   // v18: 瓦片改为 104×80 的宽瓦片（图标仍居中），Handle y 仍落在 80 高瓦片中心。
-  taskSize: 104,
-  taskTop: 4,
-  taskCenterY: 44,
-  taskPostY: 64,
-  startEndSize: 64,
-  startEndTop: 4,
-  startEndCenterY: 36,
-  /** 任务标签宽度：比 104px 瓦片宽，居中溢出到左右各 18px（与容器 padding 对齐）
-   * v18: 116→140，名称/命令摘要多显示约 21% 字符 */
+  // v21: 按 n8n 默认节点改回 96×96 方形卡片（圆角 8），Handle 垂直中心 48。
+  taskSize: 96,
+  taskTop: 0,
+  taskCenterY: 48,
+  taskPostY: 68,
+  startEndSize: 96,
+  startEndTop: 0,
+  startEndCenterY: 48,
+  /** 任务标签宽度：比 96px 卡片宽，居中溢出到左右各 22px（与容器 padding 对齐）
+   * v18: 116→140，名称/命令摘要多显示约 21% 字符
+   * v21: 保留 140，改为 2 行 line-clamp（长名称可折行，不再半行省略） */
   labelWidth: 140,
 } as const;
 
@@ -78,8 +85,9 @@ export function workflowArrow(color: string) {
 
 export const WORKFLOW_LAYOUT = {
   /** 容器内侧留白（左/右/底）；v14 18 与标签溢出宽度对齐（116-80）/2=18，标签不越出容器
-   * v18 (140-104)/2=18 保持不变。 */
-  padding: 18,
+   * v18 (140-104)/2=18 保持不变。
+   * v21 卡片 96 → (140-96)/2=22，padding 同步 18→22，标签仍不越出容器。 */
+  padding: 22,
   /** 容器标题栏高度：与节点组件 h-[36px] 对齐，子节点从 header + padding 开始
    * v13 (2026-12-21): 30→36，容纳分组标题的 28px 折叠按钮与图标 */
   headerHeight: 36,
@@ -87,8 +95,10 @@ export const WORKFLOW_LAYOUT = {
   nodeSep: 20,
   /** 层与层之间的间距（LR 下为水平间距）
    * v14: 26→44。旧值下相邻 Handle 中心只差约 14px，箭头几乎占满整段线且与节点贴合；
-   * 44 让普通节点连线有约 38px 可见线段，同时整图仍能在 1440×900 编辑模式 fitView 约 0.72 倍。 */
-  rankSep: 44,
+   * 44 让普通节点连线有约 38px 可见线段，同时整图仍能在 1440×900 编辑模式 fitView 约 0.72 倍。
+   * v21: 卡片 96 + 标签 140；44 时中心距 140 会让相邻标签贴边，52 时中心距 148、标签留 8px 间隙，
+   * 同时卡片变小后整图仍略窄于 v18。 */
+  rankSep: 52,
   /** 无连线孤立节点的堆叠间距 */
   isolatedGap: 12,
 } as const;

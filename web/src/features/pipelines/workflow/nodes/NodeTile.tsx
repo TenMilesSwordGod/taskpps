@@ -4,7 +4,7 @@ import { cn } from '@/lib/utils';
 import { useReadOnly } from './ReadOnlyContext';
 import { useWorkflowActions } from '../WorkflowActionsContext';
 import { NodeActionsToolbar } from './NodeActionsToolbar';
-import { WORKFLOW_TILE } from '../nodeMetrics';
+import { WORKFLOW_NODE_SIZES, WORKFLOW_TILE } from '../nodeMetrics';
 
 type TileIcon = ComponentType<{
   className?: string;
@@ -81,44 +81,49 @@ export function NodeTile({
       {!readOnly && (
         <NodeResizer
           minWidth={WORKFLOW_TILE.taskSize}
-          minHeight={112}
+          minHeight={WORKFLOW_NODE_SIZES.task.height}
           lineClassName="workflow-resize-line"
           handleClassName="workflow-resize-handle"
         />
       )}
       {handles}
 
-      {/* 瓦片：保持 n8n 的白/黑方卡 + 轻阴影；选中用 4px 系统蓝柔环而非粗描边 */}
+      {/* 卡片：v21 (2026-12-22，用户反馈组件丑、要求直接对齐 n8n) 对齐 n8n 默认节点：
+          96×96 方形卡片、8px 小圆角、1.5px 低对比边框、无 iOS 式悬浮位移/大阴影；
+          卡片只放 40px 图标，名称/摘要放到卡片下方，避免「白色大圆角胶囊」的割裂感。
+          选中态按 n8n 用柔和光圈而不是粗描边；hover 不位移，保持画布稳定。 */}
       <div
-        // v18 (2026-12-22，用户反馈节点显示太拥挤): 80×80 方形瓦片改为 104×80 宽瓦片，
-        // 宽度引用 WORKFLOW_TILE.taskSize 与 Handle/布局保持一致；高度不变。
-        style={{ width: WORKFLOW_TILE.taskSize }}
+        data-node-card="true"
+        style={{ width: WORKFLOW_TILE.taskSize, height: WORKFLOW_TILE.taskSize }}
         className={cn(
-          'relative mt-1 flex h-20 shrink-0 items-center justify-center rounded-[22px] border bg-card shadow-[var(--shadow-soft)] transition-[border-color,box-shadow,transform] duration-150',
+          'relative flex shrink-0 items-center justify-center rounded-[8px] border-[1.5px] bg-card transition-[border-color,box-shadow] duration-150',
           selected
-            ? 'border-ring ring-4 ring-ring/20 shadow-[var(--shadow-float)]'
-            : 'border-border/80 hover:-translate-y-0.5 hover:border-ring/40 hover:shadow-[var(--shadow-float)]',
+            ? 'border-ring/50 ring-[6px] ring-ring/15'
+            : 'border-border',
         )}
       >
         <span
           className={cn('flex items-center justify-center', iconClassName)}
           title={iconTitle}
         >
-          <Icon className="size-8" strokeWidth={1.6} aria-hidden="true" />
+          <Icon className="size-10" strokeWidth={1.5} aria-hidden="true" />
         </span>
         {badge}
       </div>
 
-      {/* 标签：与 n8n 一致放在瓦片下方，居中、单行省略、完整文本在 title。
+      {/* 标签：与 n8n 一致放在卡片下方；v21 对齐 n8n 的 description：
+          名称 14px/medium 允许折行最多 2 行（line-clamp-2，保留完整名称 title），
+          摘要 12px 单行省略；min-h-10 让单行名称的摘要也与两行名称节点对齐。
           v14: 节点盒宽=瓦片宽 80，标签固定 116px 居中溢出（左右各 18px），避免 Handle/连线
           被标签宽度撑出的空白隔开；容器 padding 18 正好容纳该溢出。
-          v18: 瓦片/节点盒宽 104，标签 140px，溢出仍为 18px。 */}
+          v18: 瓦片/节点盒宽 104，标签 140px，溢出仍为 18px。
+          v21: 卡片 96，标签 140px，溢出 22px（容器 padding 22）。 */}
       <div
         className="mt-1.5 flex shrink-0 flex-col items-center gap-0.5"
         style={{ width: WORKFLOW_TILE.labelWidth }}
       >
         <span
-          className="w-full truncate text-center text-[14px] font-semibold leading-5 text-foreground"
+          className="line-clamp-2 min-h-10 w-full break-words text-center text-[14px] font-medium leading-5 text-foreground"
           title={title}
         >
           {title}

@@ -40,8 +40,9 @@ function nodeRect(n: Node): { x: number; y: number; w: number; h: number } {
   // v14 (2026-12-21): 与 nodeMetrics 对齐的未测量回退尺寸（任务瓦片容器 80×128；
   // 标签宽 116 以溢出方式居中显示，节点盒宽仍等于 80px 瓦片，保证 Handle 贴合瓦片边缘）
   // v18 (2026-12-22): 任务瓦片加宽到 104×80（标签 140），回退宽随之 80→104。
-  const w = measured?.width ?? (typeof style?.width === 'number' ? style.width : undefined) ?? 104;
-  const h = measured?.height ?? (typeof style?.height === 'number' ? style.height : undefined) ?? 128;
+  // v21 (2026-12-22): 对齐 n8n 默认节点 96×96 卡片 + 2 行标签区，节点盒回退 96×160。
+  const w = measured?.width ?? (typeof style?.width === 'number' ? style.width : undefined) ?? 96;
+  const h = measured?.height ?? (typeof style?.height === 'number' ? style.height : undefined) ?? 160;
   return { x: n.position.x, y: n.position.y, w, h };
 }
 

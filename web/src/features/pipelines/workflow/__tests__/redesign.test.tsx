@@ -118,15 +118,26 @@ describe('节点卡片 — 可读性与墨线语言', () => {
     expect(screen.getByText('alert')).toBeInTheDocument();
   });
 
-  it('Start/End 使用墨蓝入口点 + 中性出口点，不再用 success 绿作为静态装饰', () => {
-    const { container } = renderWithProvider(<EditorStartEndNode data={{ variant: 'start' }} />);
-    const root = container.querySelector('[data-testid="workflow-node"]') as HTMLElement;
-    expect(root).toHaveAttribute('data-node-kind', 'start-end');
-    expect(root.className).not.toContain('border-edge');
-    const dot = root.querySelector('span[aria-hidden="true"]');
-    // v12 (2026-12-18): START 入口只留一枚 6px 系统蓝点（bg-ring），文字保持中性 muted
-    expect(dot?.className).toContain('bg-ring');
-    expect(root.textContent).toContain('START');
+  it('Start/End 使用 n8n 卡片：START 为 trigger 左大圆角，END 中性方卡，不再用 success 绿', () => {
+    const start = renderWithProvider(<EditorStartEndNode data={{ variant: 'start' }} />);
+    const startRoot = start.container.querySelector('[data-testid="workflow-node"]') as HTMLElement;
+    expect(startRoot).toHaveAttribute('data-node-kind', 'start-end');
+    expect(startRoot.className).not.toContain('border-edge');
+    // v21 (2026-12-22，用户反馈组件丑要求抄 n8n): 去掉自创 6px 蓝点与 20px 大圆角，
+    // 改为 n8n trigger 节点形状（左 36px 大圆角 + 右 8px）
+    expect(startRoot.querySelector('[data-node-card="true"] span[aria-hidden="true"]')).toBeNull();
+    const startCard = startRoot.querySelector('[data-node-card="true"]') as HTMLElement;
+    expect(startCard).toHaveClass('rounded-l-[36px]');
+    expect(startCard).toHaveClass('rounded-r-[8px]');
+    expect(startRoot.textContent).toContain('START');
+    start.unmount();
+
+    const end = renderWithProvider(<EditorStartEndNode data={{ variant: 'end' }} />);
+    const endRoot = end.container.querySelector('[data-testid="workflow-node"]') as HTMLElement;
+    const endCard = endRoot.querySelector('[data-node-card="true"]') as HTMLElement;
+    expect(endCard).toHaveClass('rounded-[8px]');
+    expect(endRoot.textContent).toContain('END');
+    end.unmount();
   });
 });
 
@@ -136,7 +147,8 @@ describe('fitView 可读下限与只读维度回写', () => {
     // v10: 典型流程 minZoom 0.9（紧凑布局下 1440×900 fit 可达 1.0 倍）
     // v13 (2026-12-21): LTR + 图标瓦片后的可读缩放下限（见 getCanvasFitOptions 注释）
     // v19 (2026-12-22): 节点加宽到 104 后 1440 fit≈0.66、1280 fit≈0.58，下限 0.7→0.58 避免裁切
-    expect(typical).toMatchObject({ padding: 0.05, maxZoom: 1.15, minZoom: 0.58, includeHiddenNodes: false });
+    // v21 (2026-12-22): 节点按 n8n 96×96 + START/END 96 后 1440 fit≈0.61、1280 fit≈0.54，下限 0.58→0.52
+    expect(typical).toMatchObject({ padding: 0.05, maxZoom: 1.15, minZoom: 0.52, includeHiddenNodes: false });
     expect(getCanvasFitOptions(20).minZoom).toBe(0.5);
     const huge = getCanvasFitOptions(60);
     expect(huge.minZoom).toBe(0.12);

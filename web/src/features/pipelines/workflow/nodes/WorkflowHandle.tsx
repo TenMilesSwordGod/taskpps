@@ -12,8 +12,13 @@ import { Handle, Position } from '@xyflow/react';
  * v13 (2026-12-21，n8n 式画布): 端口改为 n8n 参考的常显 12px 白底圆点（1.5px 灰边），
  *   左右布局；hover/focus 由 workflow.css 放大并加柔环。尺寸从 9→12 是 n8n 可发现性的关键，
  *   只读透明契约不变（内联 opacity:0 优先级高于 CSS）。
+ * v20 (2026-12-22，用户反馈「N8N 应该不是靠这个圆点代表输入输出吧？」):
+ *   核对 n8n 官方连接文档、CanvasHandleMainInput/MainOutput/CanvasHandleDot 源码与官方示意图后确认：
+ *   n8n 的输入是左边缘「灰色小矩形（slot）」，输出是右边缘「灰色圆点（dot）」；
+ *   两者形状不同，不是左右各一个同款白圆点。因此把视觉形状拆成子元素 .workflow-handle-shape：
+ *   Handle 外层保留 16px 透明命中区（便于抓取/拖线，不影响 React Flow 锚点坐标），
+ *   输入画 5×12 圆角矩形、输出画 11×11 圆点，填充统一用 --muted-foreground 中性灰。
  */
-const HANDLE_COLOR = 'var(--edge)';
 
 /** 端口方位字符串 → React Flow Position 枚举（避免每个节点文件重复 import 枚举） */
 const POSITION_MAP = {
@@ -62,25 +67,43 @@ export function WorkflowHandle({
   style,
 }: WorkflowHandleProps) {
   // v17: 12→10px 收敛视觉重量；端口数量精简后再略降尺寸，避免 1440/1280 下成片白点
+  // v20: 外层不再绘制圆点，改为 16px 透明命中区 + 子元素视觉形状（输入矩形 / 输出圆点）
   const invisible = readOnly || hidden;
+  const isInput = type === 'target';
+  const shapeStyle: CSSProperties = isInput
+    ? { width: 5, height: 12, borderRadius: 2 }
+    : { width: 11, height: 11, borderRadius: '50%' };
   return (
     <Handle
       id={id}
       type={type}
       position={POSITION_MAP[position]}
       isConnectable={!readOnly && !hidden}
-      className={`workflow-handle${secondary ? ' workflow-handle-secondary' : ''}`}
+      className={`workflow-handle workflow-handle-${isInput ? 'input' : 'output'}${secondary ? ' workflow-handle-secondary' : ''}`}
       data-handle-secondary={secondary ? 'true' : undefined}
       data-handle-hidden={hidden ? 'true' : undefined}
       style={{
-        width: 10,
-        height: 10,
-        background: 'var(--card)',
-        border: `1.5px solid ${HANDLE_COLOR}`,
-        borderRadius: '50%',
+        width: 16,
+        height: 16,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        background: 'transparent',
+        border: 'none',
+        borderRadius: 0,
+        // v21: 卡片在 Handle 之后渲染，若不抬高层级，卡片会盖住命中区中心（hover/拖线落点只剩半圆）；
+        // 与 n8n 的 Handle z-index:1 同理，这里放 2 保证端口在卡片之上。
+        zIndex: 2,
         ...(invisible ? { opacity: 0, pointerEvents: 'none' } : null),
         ...style,
       }}
-    />
+    >
+      <span
+        aria-hidden="true"
+        data-handle-shape={isInput ? 'input' : 'output'}
+        className="workflow-handle-shape"
+        style={shapeStyle}
+      />
+    </Handle>
   );
 }
