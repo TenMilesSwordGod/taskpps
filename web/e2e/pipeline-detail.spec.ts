@@ -150,8 +150,8 @@ test.describe('流水线详情与工作流', () => {
     expect(Math.abs(handleAlignment!.tileCenterY - handleAlignment!.handleCenterY)).toBeLessThan(2)
     expect(Math.abs(handleAlignment!.tileRight - handleAlignment!.handleCenterX)).toBeLessThan(2)
 
-    // v20 (用户反馈 n8n 不是用同款圆点代表输入输出): 输入是左侧竖向小矩形、输出是右侧圆点；
-    // 外层 Handle 仍是透明命中区，视觉形状在 .workflow-handle-shape 上
+    // v20/v23 (用户反馈 n8n 不是用同款圆点代表输入输出，随后要求按审美重做):
+    // 当前 n8n 2.31 输入/输出都是白底灰边圆点；外层 Handle 仍是透明命中区，视觉形状在 .workflow-handle-shape 上
     const handleShapes = await page.evaluate(() => {
       const node = document.querySelector('.react-flow__node[data-id="__task__prepare.install-deps"]')
       const shape = (selector: string) => {
@@ -179,7 +179,7 @@ test.describe('流水线详情与工作流', () => {
     const nodeCard = await page.evaluate(() => {
       const node = document.querySelector('.react-flow__node[data-id="__task__prepare.install-deps"]')
       const card = node?.querySelector('[data-node-card="true"]') as HTMLElement | null
-      const name = node?.querySelector('span[title="install-deps"]') as HTMLElement | null
+      const name = node?.querySelector('[data-node-label="true"]') as HTMLElement | null
       if (!card || !name) return null
       return {
         width: card.style.width,
@@ -200,6 +200,23 @@ test.describe('流水线详情与工作流', () => {
       fontWeight: '500',
     })
     expect(nodeCard!.iconWidth).toBeGreaterThan(20)
+
+    // v24 (用户反馈命令全是省略号): 节点下方只保留「名称 + 类型」，命令不再直接显示；
+    // 鼠标悬浮节点时出现自定义信息卡，完整展示类型/执行命令（长命令可换行/滚动）。
+    const taskNode = page.locator('.react-flow__node[data-id="__task__prepare.install-deps"]')
+    const taskNodeText = await taskNode.innerText()
+    expect(taskNodeText).toContain('install-deps')
+    expect(taskNodeText).toContain('Shell 命令')
+    expect(taskNodeText).not.toContain('echo "[build]')
+    await taskNode.hover()
+    const nodeHoverCard = page.getByTestId('node-hover-card')
+    await expect(nodeHoverCard).toBeVisible()
+    await expect(nodeHoverCard).toContainText('install-deps')
+    await expect(nodeHoverCard).toContainText('CMD · Shell 命令')
+    await expect(nodeHoverCard).toContainText('执行命令')
+    await expect(nodeHoverCard).toContainText('echo "[build] 开始安装依赖..." && sleep 1')
+    await page.mouse.move(10, 10)
+    await expect(nodeHoverCard).toBeHidden()
 
     // v17 (用户反馈圆点太多太密): Task 只有 in/out 两个端口（无 post）；未配置 post 的分组 post 端口隐藏；
     // 根 Pipeline 容器端口保留锚点但始终不可见

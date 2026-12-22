@@ -43,7 +43,7 @@ function nodeOf(partial: Partial<Node> & { type: string; data?: Record<string, u
 }
 
 describe('节点卡片 — 可读性与墨线语言', () => {
-  it('Task 卡片显示类型图标 + 13px 标题 + 12px 命令摘要，完整命令在 title 中可读', () => {
+  it('Task 卡片显示类型图标 + 16px 标题 + 类型副标题；命令不再直接显示在节点下方（v24）', () => {
     const longCommand = 'mkdir -p dist && echo "long command for tooltip"';
     const { container } = renderWithProvider(
       <EditorTaskNode
@@ -57,17 +57,13 @@ describe('节点卡片 — 可读性与墨线语言', () => {
     expect(root).toHaveAttribute('data-node-kind', 'task');
     // v13 (2026-12-21，n8n 式瓦片): 标题位于瓦片下方，14px/600（text-[14px]）；摘要 12px（text-xs）
     // v23 (2026-12-22，用户反馈丑): 画布为整宽后名称/摘要提升到 16px/13px，屏幕约 13.5px/11px（接近 n8n）
+    // v24 (2026-12-22，用户反馈命令全是省略号): 节点下只显示类型副标题，命令改到悬浮信息卡完整展示。
     const title = screen.getByText('install-dependencies');
     expect(title).toHaveClass('text-[16px]');
-    // 命令：保留完整文本（不再 slice(0,20)），CSS ellipsis 截断 + title 提供全文
-    const command = screen.getByText(longCommand);
-    expect(command).toHaveAttribute('title', longCommand);
-    // v13 (2026-12-21): n8n 参考的节点副标题使用正文字体（Geist/Inter），命令摘要不再用 mono 字体；
-    // 完整命令仍通过 title 提供
-    expect(command).toHaveClass('text-[13px]');
-    // v10: 节点卡片去掉类型文字徽章，只保留 14px 墨线图标（title 带「CMD · Shell 命令」中文说明）
+    expect(screen.queryByText(longCommand)).toBeNull();
+    expect(screen.getByText('Shell 命令')).toHaveClass('text-[13px]');
+    // v10: 节点卡片去掉类型文字徽章，只保留图标；v24: 原生 title 提示由自定义悬浮信息卡取代
     expect(root.querySelector('svg')).not.toBeNull();
-    expect(root.querySelector('[title="CMD · Shell 命令"]')).not.toBeNull();
     // 静态结构不再用彩虹描边（旧：border-success / border-dashed）
     expect(root.className).not.toContain('border-success');
     expect(root.className).not.toContain('border-dashed');

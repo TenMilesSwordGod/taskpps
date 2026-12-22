@@ -2,10 +2,12 @@ import { memo } from 'react';
 import { NodeResizer, useNodeId } from '@xyflow/react';
 import { cn } from '@/lib/utils';
 import type { TaskYAML, TaskType } from '@/types';
-import { inferTaskType, taskSummary, taskTypeMeta } from '../nodeMeta';
+import { inferTaskType, taskTypeMeta } from '../nodeMeta';
 import { WorkflowHandle } from './WorkflowHandle';
 import { useReadOnly } from './ReadOnlyContext';
 import { NodeTile } from './NodeTile';
+import { WorkflowNodeHoverCard } from './NodeHoverCard';
+import { buildTaskHoverInfo } from '../nodeHover';
 import { WORKFLOW_TILE } from '../nodeMetrics';
 
 interface EditorTaskNodeData {
@@ -65,13 +67,14 @@ function EditorTaskNode({ data, selected }: { data: EditorTaskNodeData; selected
   const taskName = task?.name || 'Task';
   const taskType = data.taskType || inferTaskType(task);
   const meta = taskTypeMeta(taskType);
-  const summary = taskSummary(task, taskType);
   const collapsed = data.collapsed === true;
-  const typeHint = `${meta.label} · ${meta.description}`;
   const whenText = task?.when;
+  // v24 (2026-12-22，用户反馈命令全是省略号): 命令从节点下方移到悬浮信息卡；
+  // 节点副标题改为任务类型说明，hover/focus 信息卡仍展示完整命令和元信息。
+  const hoverInfo = task ? buildTaskHoverInfo(task, taskType) : undefined;
 
   if (collapsed) {
-    return (
+    const collapsedNode = (
       <div
         data-testid="workflow-node"
         data-node-kind="task"
@@ -95,13 +98,18 @@ function EditorTaskNode({ data, selected }: { data: EditorTaskNodeData; selected
           />
         )}
         <TaskHandles readOnly={readOnly} collapsed />
-        <span className={cn('flex shrink-0 items-center', meta.colorClass)} title={typeHint}>
+        <span className={cn('flex shrink-0 items-center', meta.colorClass)}>
           <meta.icon className="size-4" strokeWidth={1.6} aria-hidden="true" />
         </span>
-        <span className="min-w-0 flex-1 truncate text-[13px] font-semibold leading-[18px] text-foreground" title={taskName}>
+        <span className="min-w-0 flex-1 truncate text-[13px] font-semibold leading-[18px] text-foreground">
           {taskName}
         </span>
       </div>
+    );
+    return hoverInfo ? (
+      <WorkflowNodeHoverCard info={hoverInfo}>{collapsedNode}</WorkflowNodeHoverCard>
+    ) : (
+      collapsedNode
     );
   }
 
@@ -110,10 +118,10 @@ function EditorTaskNode({ data, selected }: { data: EditorTaskNodeData; selected
       nodeId={nodeId}
       kind="task"
       title={taskName}
-      subtitle={summary}
+      subtitle={meta.description}
       icon={meta.icon}
       iconClassName={meta.colorClass}
-      iconTitle={typeHint}
+      hoverInfo={hoverInfo}
       selected={selected}
       handles={<TaskHandles readOnly={readOnly} />}
       allowAddNext

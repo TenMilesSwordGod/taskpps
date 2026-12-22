@@ -5,6 +5,8 @@ import { useReadOnly } from './ReadOnlyContext';
 import { useWorkflowActions } from '../WorkflowActionsContext';
 import { NodeActionsToolbar } from './NodeActionsToolbar';
 import { WORKFLOW_NODE_SIZES, WORKFLOW_TILE } from '../nodeMetrics';
+import { WorkflowNodeHoverCard } from './NodeHoverCard';
+import type { NodeHoverInfo } from '../nodeHover';
 
 type TileIcon = ComponentType<{
   className?: string;
@@ -19,13 +21,14 @@ interface NodeTileProps {
   kind: string;
   title: string;
   subtitle?: ReactNode;
-  /** 副标题的 title 原文（subtitle 为 ReactNode 时不能直接当 title 属性） */
-  subtitleTitle?: string;
   icon: TileIcon;
   /** 图标分类色，来自 nodeMeta 的 chart token 类 */
   iconClassName?: string;
-  /** 图标 wrapper 的 title（如「CMD · Shell 命令」），保留可读的类型说明 */
-  iconTitle?: string;
+  /**
+   * v24 (2026-12-22，用户反馈命令全是省略号): 节点自身不再直接展示命令；
+   * hover 时由自定义信息卡展示完整命令与条件/重试/环境变量等概览。
+   */
+  hoverInfo?: NodeHoverInfo;
   selected?: boolean;
   /** 瓦片右下角的角标（如 when 条件标记） */
   badge?: ReactNode;
@@ -55,10 +58,9 @@ export function NodeTile({
   kind,
   title,
   subtitle,
-  subtitleTitle,
   icon: Icon,
   iconClassName,
-  iconTitle,
+  hoverInfo,
   selected,
   badge,
   attrs,
@@ -69,7 +71,7 @@ export function NodeTile({
   const readOnly = useReadOnly();
   const actions = useWorkflowActions();
 
-  return (
+  const tile = (
     <div
       data-testid="workflow-node"
       data-node-kind={kind}
@@ -102,10 +104,7 @@ export function NodeTile({
             : 'border-border',
         )}
       >
-        <span
-          className={cn('flex items-center justify-center', iconClassName)}
-          title={iconTitle}
-        >
+        <span className={cn('flex items-center justify-center', iconClassName)}>
           <Icon className="size-10" strokeWidth={1.5} aria-hidden="true" />
         </span>
         {badge}
@@ -126,17 +125,16 @@ export function NodeTile({
         className="mt-1.5 flex shrink-0 flex-col items-center gap-0.5"
         style={{ width: WORKFLOW_TILE.labelWidth }}
       >
+        {/* v24: 去掉原生 title 提示，避免与自定义悬浮信息卡同时出现；完整信息以悬浮卡为准。
+            保留 data-node-label 供 e2e/辅助技术定位名称（不用 title 属性）。 */}
         <span
+          data-node-label="true"
           className="line-clamp-2 min-h-10 w-full break-words text-center text-[16px] font-medium leading-5 text-foreground"
-          title={title}
         >
           {title}
         </span>
         {subtitle && (
-          <span
-            className="w-full truncate text-center text-[13px] leading-4 text-muted-foreground"
-            title={subtitleTitle ?? (typeof subtitle === 'string' ? subtitle : undefined)}
-          >
+          <span className="w-full truncate text-center text-[13px] leading-4 text-muted-foreground">
             {subtitle}
           </span>
         )}
@@ -146,5 +144,10 @@ export function NodeTile({
         <NodeActionsToolbar nodeId={nodeId ?? ''} allowAddNext={allowAddNext} />
       )}
     </div>
+  );
+  return hoverInfo ? (
+    <WorkflowNodeHoverCard info={hoverInfo}>{tile}</WorkflowNodeHoverCard>
+  ) : (
+    tile
   );
 }

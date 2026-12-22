@@ -1,10 +1,11 @@
 import { memo } from 'react';
 import { useNodeId } from '@xyflow/react';
 import type { TaskYAML, TaskType } from '@/types';
-import { POST_VARIANT_META, taskSummary } from '../nodeMeta';
+import { POST_VARIANT_META, inferTaskType } from '../nodeMeta';
 import { WorkflowHandle } from './WorkflowHandle';
 import { useReadOnly } from './ReadOnlyContext';
 import { NodeTile } from './NodeTile';
+import { buildTaskHoverInfo } from '../nodeHover';
 import { WORKFLOW_TILE } from '../nodeMetrics';
 
 interface EditorPostChildNodeData {
@@ -31,23 +32,25 @@ function EditorPostChildNode({ data, selected }: { data: EditorPostChildNodeData
   const variant = data.postVariant || 'on_fail';
   const meta = POST_VARIANT_META[variant];
   const VariantIcon = meta.icon;
-  const summary = taskSummary(task, data.taskType);
+  const taskType = data.taskType || inferTaskType(task);
+  // v24: 节点下方只保留时机标签，命令放到悬浮信息卡（与 Task 节点同款）。
+  const hoverInfo = task
+    ? buildTaskHoverInfo(task, taskType, {
+        icon: VariantIcon,
+        iconClassName: meta.colorClass,
+        badge: meta.tag,
+      })
+    : undefined;
 
   return (
     <NodeTile
       nodeId={nodeId}
       kind="post-child"
       title={taskName}
-      subtitle={
-        <>
-          <span>{meta.tag}</span>
-          <span> · {summary}</span>
-        </>
-      }
-      subtitleTitle={`${meta.tag} · ${summary}`}
+      subtitle={meta.tag}
       icon={VariantIcon}
       iconClassName={meta.colorClass}
-      iconTitle={meta.tag}
+      hoverInfo={hoverInfo}
       selected={selected}
       allowAddNext={false}
       handles={<WorkflowHandle id="in" type="target" position="left" readOnly={readOnly} style={{ top: WORKFLOW_TILE.taskCenterY }} />}
