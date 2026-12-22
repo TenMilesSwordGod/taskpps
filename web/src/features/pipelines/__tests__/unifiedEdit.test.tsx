@@ -195,14 +195,22 @@ describe('PipelineDetailPage v17 — 无需编辑模式，直接编辑并手动�
     // YAML 面板打开时隐藏节点面板，避免 1440/1280 下画布被挤窄
     expect(screen.queryByTestId('node-palette')).not.toBeInTheDocument()
 
-    // 折叠 YAML：画布仍在且继续可编辑，节点面板恢复，按钮切为「YAML 编辑器」
+    // 折叠 YAML：画布仍在且继续可编辑，按钮切为「YAML 编辑器」
+    // v23: 折叠 YAML 不再自动弹出节点面板（否则画布被挤窄）；节点面板由页头按钮显式开关
     fireEvent.click(screen.getByRole('button', { name: /隐藏 YAML/ }))
     await waitFor(() => expect(screen.queryByTestId('yaml-editor')).not.toBeInTheDocument())
     expect(screen.getByTestId('workflow-editor')).toBeInTheDocument()
-    expect(screen.getByTestId('node-palette')).toBeInTheDocument()
+    expect(screen.queryByTestId('node-palette')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: /YAML 编辑器/ })).toHaveAttribute('aria-pressed', 'false')
+    const paletteButton = screen.getByRole('button', { name: /节点面板/ })
+    expect(paletteButton).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(paletteButton)
+    expect(screen.getByTestId('node-palette')).toBeInTheDocument()
+    expect(paletteButton).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(paletteButton)
+    expect(screen.queryByTestId('node-palette')).not.toBeInTheDocument()
 
-    // 重新展开：恢复并排
+    // 重新展开：恢复画布 + YAML 上下分栏
     fireEvent.click(screen.getByRole('button', { name: /YAML 编辑器/ }))
     expect(await screen.findByTestId('yaml-editor')).toBeInTheDocument()
     expect(screen.getByTestId('workflow-editor')).toBeInTheDocument()
@@ -284,7 +292,8 @@ describe('PipelineDetailPage v17 — 无需编辑模式，直接编辑并手动�
     await waitFor(() => expect(screen.queryByTestId('yaml-editor')).not.toBeInTheDocument())
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
     expect(screen.getByTestId('workflow-editor')).toBeInTheDocument()
-    expect(screen.getByTestId('node-palette')).toBeInTheDocument()
+    // v23: 折叠 YAML 不再自动恢复节点面板；需要时用页头「节点面板」显式打开
+    expect(screen.queryByTestId('node-palette')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: /^保存$/ })).toBeEnabled()
 
     fireEvent.click(screen.getByRole('button', { name: /YAML 编辑器/ }))

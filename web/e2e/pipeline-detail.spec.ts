@@ -253,11 +253,19 @@ test.describe('流水线详情与工作流', () => {
     await page.keyboard.press('Escape')
     await expect(page.getByRole('dialog')).toBeHidden()
 
-    // 折叠 YAML 面板：画布继续可编辑，节点面板与帮助面板恢复
+    // 折叠 YAML 面板：画布继续可编辑；v23 折叠后画布仍为整宽，节点面板不自动弹出（避免重新挤窄），
+    // 由页头「节点面板」按钮显式开关。
     await page.getByRole('button', { name: /隐藏 YAML/ }).click()
     await expect(page.locator('.cm-editor')).toHaveCount(0)
     await expect(page.getByTestId('workflow-editor-root')).toBeVisible()
+    await expect(page.getByLabel('节点面板')).toHaveCount(0)
+    const paletteToggle = page.getByRole('button', { name: /节点面板/ })
+    await expect(paletteToggle).toHaveAttribute('aria-pressed', 'false')
+    await paletteToggle.click()
     await expect(page.getByLabel('节点面板')).toBeVisible()
+    await expect(page.getByTestId('workflow-editor-root')).toBeVisible()
+    await paletteToggle.click()
+    await expect(page.getByLabel('节点面板')).toHaveCount(0)
 
     // 帮助面板：默认可能收起，展开后切换示例 Pipeline / 变量参考
     const expandHelp = page.getByRole('button', { name: '展开 Help 面板' })

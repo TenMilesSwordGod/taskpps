@@ -1,6 +1,7 @@
 import { lazy, Suspense, useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { useParams } from 'react-router-dom';
 import {
+  Boxes,
   ChevronDown,
   Code,
   Copy,
@@ -154,6 +155,10 @@ export default function PipelineDetailPage() {
   // v16 (2026-12-21，用户反馈「就不能一边看画布 一边编辑渲染吗？」):
   // YAML 面板默认打开，与画布并排同时可见、实时互相渲染，可通过页头开关折叠。
   const [yamlPanelOpen, setYamlPanelOpen] = useState(true);
+  // v23 (2026-12-22，用户反馈画布丑): YAML 收到画布下方后，折叠 YAML 不再自动弹出 252px 节点面板，
+  // 否则画布宽度从 1156 缩回 832、fitView 从 84% 掉回 61%（比打开 YAML 时更挤）。
+  // 节点面板改为显式开关（页头「节点面板」按钮），打开时才占画布宽度；保持画布优先。
+  const [nodePaletteOpen, setNodePaletteOpen] = useState(false);
   // v16: 画布重挂序号 —— YAML 合法改动重建画布结构、或 YAML 面板开合改变画布宽度时递增，
   // 通过 key 让 WorkflowEditor 重新读取 pipeline 并 fitView（不改 workflow 域组件内部状态机）。
   const [canvasRevision, setCanvasRevision] = useState(0);
@@ -359,6 +364,16 @@ export default function PipelineDetailPage() {
     setYamlPanelOpen((open) => !open);
     setCanvasRevision((v) => v + 1);
   }, [yamlPanelOpen]);
+
+  /**
+   * v23 (2026-12-22): 节点面板显式开关。
+   * 为什么递增 canvasRevision：节点面板打开/关闭会改变画布宽度，必须重挂 React Flow 重新 fitView，
+   * 避免还在用旧宽度计算居中的视口导致节点被裁切。
+   */
+  const handleToggleNodePalette = useCallback(() => {
+    setNodePaletteOpen((open) => !open);
+    setCanvasRevision((v) => v + 1);
+  }, []);
 
   // v2 (2026-07): 未保存修改的离开守卫
   // v5 (2026-09, issue #216): 守卫范围从「仅编辑模式」扩展到「编辑模式或查看模式 YAML 编辑器」；
@@ -922,6 +937,24 @@ export default function PipelineDetailPage() {
                       {yamlPanelOpen ? '隐藏 YAML 编辑器' : '显示 YAML 编辑器'}
                     </TooltipContent>
                   </Tooltip>
+                  {!yamlPanelOpen && !yamlError && (
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          aria-pressed={nodePaletteOpen}
+                          onClick={handleToggleNodePalette}
+                        >
+                          <Boxes data-icon="inline-start" aria-hidden="true" />
+                          节点面板
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent side="bottom">
+                        {nodePaletteOpen ? '收起节点面板' : '显示节点面板'}
+                      </TooltipContent>
+                    </Tooltip>
+                  )}
                   <Tooltip>
                     <TooltipTrigger asChild>
                       {/* v8 (2026-12): 保存是唯一实心主按钮，只有 dirty 时才可点；
@@ -1115,8 +1148,10 @@ export default function PipelineDetailPage() {
           <>
             {/* v13 (2026-12-21，n8n 式编辑器): 节点选择面板移到左栏（n8n 左栏语义），画布居中，
                 属性/NDV 改为居中三栏弹层，不再与左栏挤占右侧空间。 */}
-            {/* v16: YAML 面板打开时隐藏节点面板，避免 1440/1280 下画布被挤窄；折叠后恢复 */}
-            {!yamlPanelOpen && !yamlError && <NodePalette />}
+            {/* v16: YAML 面板打开时隐藏节点面板，避免 1440/1280 下画布被挤窄；折叠后恢复
+                v23: 折叠 YAML 后不自动恢复节点面板（会把 84% 画布重新挤到 61%）；
+                改为页头「节点面板」按钮显式打开，默认仍是整宽画布。 */}
+            {!yamlPanelOpen && !yamlError && nodePaletteOpen && <NodePalette />}
             {/* v10.2 (Impeccable nested-cards)：编辑画布同样是工作台表面（无卡片外框），节点/组框不再嵌套卡片。
                 v16 (2026-12-21): 并排时用官方 Resizable 分栏（默认画布 68% / YAML 32%，可拖拽调整），
                 而不是固定百分比 + 节点面板/帮助面板同时占位导致画布被压到不可用。
