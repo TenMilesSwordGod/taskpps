@@ -46,13 +46,24 @@ test.describe('流水线详情与工作流', () => {
     await expect.poll(async () => page.locator('.react-flow__edge').count()).toBeGreaterThan(0)
     const edgeChecks = await page.evaluate(() => {
       const paths = [...document.querySelectorAll('.react-flow__edge-path')]
+      const viewport = document.querySelector('.react-flow__viewport')
+      const matrix = viewport ? new DOMMatrixReadOnly(getComputedStyle(viewport).transform) : null
+      const zoom = matrix ? matrix.a : 1
+      const root = document.querySelector('.workflow-canvas')
+      const compFactor = root
+        ? parseFloat(getComputedStyle(root).getPropertyValue('--workflow-zoom-compensation') || '1')
+        : 1
       return paths.map((p) => {
         const el = p as SVGPathElement
         const cs = getComputedStyle(el)
         return {
           len: el.getTotalLength(),
           strokeWidth: cs.strokeWidth,
+          strokeLinecap: cs.strokeLinecap,
+          strokeDasharray: cs.strokeDasharray,
           marker: el.getAttribute('marker-end') || '',
+          zoom,
+          compFactor,
         }
       })
     })
@@ -60,10 +71,41 @@ test.describe('流水线详情与工作流', () => {
     for (const e of edgeChecks) {
       // 旧版 14px 短线 + 8px 小箭头会让箭头几乎占满整段；新连线最短约 32px、线宽 2px、箭头 12.5
       expect(e.len).toBeGreaterThan(20)
-      expect(e.strokeWidth).toBe('2px')
+      // v22 (用户反馈连线也不好看): n8n 主连接统一实线、square 端帽、2px 屏幕线宽；
+      // CSS 用 calc(2 * --workflow-zoom-compensation) 做缩放补偿，computed 为 calc(Xpx)
+      expect(e.strokeDasharray).toBe('none')
+      expect(e.strokeLinecap).toBe('square')
+      const widthMatch = e.strokeWidth.match(/([\d.]+)px/)
+      expect(widthMatch, `无法解析 stroke-width: ${e.strokeWidth}`).not.toBeNull()
+      expect(parseFloat(widthMatch![1]) * e.zoom).toBeGreaterThan(1.85)
+      expect(parseFloat(widthMatch![1]) * e.zoom).toBeLessThan(2.15)
+      expect(Math.abs(e.compFactor * e.zoom - 1)).toBeLessThan(0.05)
       expect(e.marker).toContain('width=12.5')
       expect(e.marker).toContain('strokeWidth=2')
     }
+
+    // v22: n8n 式 hover 加深（path 的 stroke 是内联样式，必须 CSS !important 才能覆盖）
+    const hoverEdgeId = '__edge__prepare.install-deps_to_prepare.lint'
+    const baseEdgeStroke = await page
+      .locator(`.react-flow__edge[data-id="${hoverEdgeId}"] .react-flow__edge-path`)
+      .evaluate((el) => getComputedStyle(el).stroke)
+    const edgeCenter = await page.evaluate((id) => {
+      const rect = document
+        .querySelector(`.react-flow__edge[data-id="${id}"] .react-flow__edge-interaction`)
+        ?.getBoundingClientRect()
+      return rect ? { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 } : null
+    }, hoverEdgeId)
+    expect(edgeCenter).not.toBeNull()
+    await page.mouse.move(edgeCenter!.x, edgeCenter!.y)
+    await expect
+      .poll(async () =>
+        page
+          .locator(`.react-flow__edge[data-id="${hoverEdgeId}"] .react-flow__edge-path`)
+          .evaluate((el) => getComputedStyle(el).stroke),
+      )
+      .not.toBe(baseEdgeStroke)
+    await page.mouse.move(10, 10)
+
     const edgeIds = await page.evaluate(() =>
       [...document.querySelectorAll('.react-flow__edge')].map((g) => g.getAttribute('data-id') || ''),
     )

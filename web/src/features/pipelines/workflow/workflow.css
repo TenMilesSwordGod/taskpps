@@ -165,14 +165,18 @@
 /* 端口 hover 的可发现性：只加阴影，不改布局尺寸
  * v20 (2026-12-22，用户反馈 n8n 端口语义): 外层 Handle 改为 16px 透明命中区，
  * 视觉形状在 .workflow-handle-shape 子元素上；hover 动效/柔环改挂在形状上，
- * 避免在透明命中区外圈出现一圈方形阴影。 */
+ * 避免在透明命中区外圈出现一圈方形阴影。
+ * v22 (2026-12-22，用户反馈连线也不好看): 与 n8n 一致，端口形状按 1/zoom 反向缩放
+ * （--workflow-zoom-compensation 由 CanvasZoomReadout 写入 .workflow-canvas），
+ * fitView 缩小时端口仍保持 11px 圆点 / 5×12 矩形屏幕尺寸，连线两端不再变成小灰点。 */
 .workflow-canvas .react-flow__handle .workflow-handle-shape {
   background: var(--muted-foreground);
   transition: transform 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
   transform-origin: center;
+  transform: scale(var(--workflow-zoom-compensation, 1));
 }
 .workflow-canvas .react-flow__handle:hover .workflow-handle-shape {
-  transform: scale(1.25);
+  transform: scale(calc(var(--workflow-zoom-compensation, 1) * 1.25));
   background: var(--foreground);
   box-shadow: 0 0 0 3px color-mix(in oklch, var(--ring) 22%, transparent);
 }
@@ -223,28 +227,34 @@
   to { opacity: 1; }
 }
 
-/* 连线：n8n 参考为圆滑曲线 + 小箭头；hover/选中时提亮/变蓝 */
+/* 连线：n8n 参考为圆滑曲线 + 小箭头；hover/选中时加深/变蓝
+ * v22 (2026-12-22，用户反馈连线也不好看): 对齐 n8n CanvasEdge.vue：
+ * - 主连接统一实线（n8n 仅非主连接才使用 5,6 虚线；本应用所有边都是主流程连接）；
+ * - 线宽用 calc(2 * --workflow-zoom-compensation) 保持屏幕 2px；箭头 markerUnits=strokeWidth
+ *   会随之保持约 12.5px 屏幕尺寸，fitView 缩放后不再细成 1.2px；
+ * - linecap 从圆头改为 n8n 的 square。
+ */
 .workflow-canvas .react-flow__edge-path {
   transition: stroke 120ms ease, stroke-width 120ms ease;
+  stroke-width: calc(2 * var(--workflow-zoom-compensation, 1)) !important;
+  stroke-linecap: square;
 }
 
 .workflow-canvas .react-flow__edge:hover .react-flow__edge-path {
-  stroke: var(--foreground);
+  /* v22: path 的 stroke 是创建边时的内联样式（var(--edge)），普通 CSS 覆盖不到；
+     必须 !important 才能让 n8n 式 hover 加深 / 选中变蓝生效。 */
+  stroke: var(--muted-foreground) !important;
 }
 
 .workflow-canvas .react-flow__edge.selected .react-flow__edge-path {
-  stroke: var(--ring);
-  stroke-width: 2;
-}
-
-/* 连线端帽与选中态：让边在纸面上更利落 */
-.workflow-canvas .react-flow__edge-path {
-  stroke-linecap: round;
+  stroke: var(--ring) !important;
 }
 
 .workflow-canvas .react-flow__connection-path {
-  stroke: var(--ring);
-  stroke-width: 1.5;
+  stroke: var(--muted-foreground);
+  stroke-width: calc(2 * var(--workflow-zoom-compensation, 1)) !important;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 /* 节点聚焦态沿用 React Flow 的可聚焦行为，仅去掉默认方框，用卡片自身的 selected ring 表达 */

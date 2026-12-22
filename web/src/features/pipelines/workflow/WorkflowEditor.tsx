@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, DragEvent, useState, useEffect, forwardRef, useImperativeHandle } from 'react';
+import { useCallback, useMemo, useRef, DragEvent, useState, useEffect, forwardRef, useImperativeHandle, type RefObject } from 'react';
 import {
   ReactFlow,
   Background,
@@ -174,8 +174,17 @@ export function getCanvasFitOptions(nodeCount: number) {
  * 仅该读数重渲染，不会把 WorkflowEditor 整棵树拖进每次 pan/zoom 的重渲染。
  * 位置放 bottom-center：左下 MiniMap、右下 Controls 互不遮挡（W2/W3）。
  */
-function CanvasZoomReadout() {
+function CanvasZoomReadout({ canvasRef }: { canvasRef: RefObject<HTMLDivElement | null> }) {
   const zoom = useStore((state) => state.transform[2]);
+  // v22 (2026-12-22，用户反馈「连线也不好看」): n8n 在画布容器上维护 zoom compensation，
+  // 连线/箭头/端口随 zoom 反向缩放，保证 fitView 缩小后连线仍是 2px 屏幕线宽、箭头仍清晰。
+  // 这里用 React Flow store 的实时 zoom 把 1/zoom 写到 .workflow-canvas CSS 变量；
+  // clamp 最小 0.2（现有 minZoom 0.12 的大图下限）避免极端图放大端口到离谱尺寸。
+  useEffect(() => {
+    const el = canvasRef.current;
+    if (!el) return;
+    el.style.setProperty('--workflow-zoom-compensation', String(1 / Math.max(zoom, 0.2)));
+  }, [zoom, canvasRef]);
   // v9 (2026-12): 放在左下 MiniMap 右侧（bottom-left + CSS margin-left），避免与画布底部 END 节点重叠
   return (
     <Panel position="bottom-left" className="workflow-zoom-readout pointer-events-none">
@@ -267,8 +276,10 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
         type: 'default',
         // v8 (2026-12): 连线颜色改用语义 token，跟随 light/dark 主题
         // v9 (2026-12): 用户手动建立的连接用唯一强调色（墨蓝）即时反馈，区别于只读推导出的中性边
-        markerEnd: workflowArrow('var(--primary)'),
-        style: { stroke: 'var(--primary)', strokeWidth: WORKFLOW_EDGE.strokeWidth },
+        // v22 (2026-12-22，用户反馈连线也不好看): 对齐 n8n —— 连线统一中性灰，不再用墨蓝强调色；
+        // 拖拽过程中的反馈由 React Flow connection line 提供，落盘后的边与自动推导边同款。
+        markerEnd: workflowArrow('var(--edge)'),
+        style: { stroke: 'var(--edge)', strokeWidth: WORKFLOW_EDGE.strokeWidth },
         data: {
           edgeType: 'explicit',
           explicit: true,
@@ -1043,6 +1054,8 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
           proOptions={{ hideAttribution: true }}
           defaultEdgeOptions={{
             type: 'default',
+            // v22: n8n 连线交互热区为 40px，细线更容易 hover/点选（视觉宽度仍 2px 补偿）
+            interactionWidth: 40,
           }}
           nodesDraggable={!readOnly}
           nodesConnectable={!readOnly}
@@ -1079,7 +1092,7 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
               pannable
             />
           )}
-          <CanvasZoomReadout />
+          <CanvasZoomReadout canvasRef={wrapperRef} />
         </ReactFlow>
         </WorkflowActionsCtx.Provider>
 

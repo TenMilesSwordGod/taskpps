@@ -304,7 +304,9 @@ export function yamlToNodes(pipeline: PipelineDetail): YamlToNodesResult {
               target: taskId,
               type: 'default',
               markerEnd: workflowArrow('var(--edge)'),
-              style: { stroke: 'var(--edge)', strokeWidth: WORKFLOW_EDGE.strokeWidth, strokeDasharray: '5 4' },
+              // v22 (2026-12-22，用户反馈连线也不好看): n8n 的主流程连接是实线，只有非主连接（AI 端口等）才虚线；
+              // 本应用的隐式顺序依赖属于主流程，去掉短虚线，避免整张画布出现杂乱的虚线箭头。
+              style: { stroke: 'var(--edge)', strokeWidth: WORKFLOW_EDGE.strokeWidth },
               data: {
                 edgeType: 'implicit',
                 subpipelineName: sub.name,
@@ -342,8 +344,10 @@ export function yamlToNodes(pipeline: PipelineDetail): YamlToNodesResult {
           type: 'default',
           // v9 (2026-12): Post 路由边也收敛为中性墨线（独立 critique W4：画布静态结构色 ≤2），
           // 用点划虚线区分于隐式依赖的短虚线，语义由目标 Post 容器承载
+          // v22 (2026-12-22，用户反馈连线也不好看): 对齐 n8n，Post 也是主流程连接 → 改回实线，
+          // 语义继续由目标 Post 容器与箭头表达，整图不再混用两种虚线节奏。
           markerEnd: workflowArrow('var(--edge)'),
-          style: { stroke: 'var(--edge)', strokeWidth: WORKFLOW_EDGE.strokeWidth, strokeDasharray: '6 4' },
+          style: { stroke: 'var(--edge)', strokeWidth: WORKFLOW_EDGE.strokeWidth },
           data: { edgeType: 'post_routing', explicit: true, implicit: false },
         });
 
@@ -396,8 +400,10 @@ export function yamlToNodes(pipeline: PipelineDetail): YamlToNodesResult {
             type: 'default',
             // v14 (2026-12-21，对齐 n8n 参考): 跨子流水线依赖改用与普通连线一致的中性灰虚线，
             // 避免画布上出现抢眼的黑色虚线箭头；分组框现在有细描边，箭头能明确锚定到分组边缘。
+            // v22 (2026-12-22，用户反馈连线也不好看): n8n 的主流程连接全为实线（仅非主连接虚线）；
+            // 跨子流水线依赖也是主流程 → 去掉虚线，和组内连线统一为 2px 中性灰实线。
             markerEnd: workflowArrow('var(--edge)'),
-            style: { stroke: 'var(--edge)', strokeWidth: WORKFLOW_EDGE.strokeWidth, strokeDasharray: '6 4' },
+            style: { stroke: 'var(--edge)', strokeWidth: WORKFLOW_EDGE.strokeWidth },
             data: { edgeType: 'cross_container', explicit: true, implicit: false },
           });
         }

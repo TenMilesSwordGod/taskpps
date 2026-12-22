@@ -77,6 +77,9 @@ describe('START/END 展示边与连线视觉（v14）', () => {
     for (const edge of edges) {
       expect(edge.type).toBe('default');
       expect(edge.style?.strokeWidth).toBe(2);
+      // v22 (2026-12-22，用户反馈连线也不好看): n8n 主流程连接统一实线，不再使用虚线；
+      // 屏幕线宽由 workflow.css 的 --workflow-zoom-compensation 保证 2px。
+      expect(edge.style?.strokeDasharray).toBeUndefined();
       expect(edge.markerEnd).toMatchObject({
         type: 'arrowclosed',
         width: 12.5,
