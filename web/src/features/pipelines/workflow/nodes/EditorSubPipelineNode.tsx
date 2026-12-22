@@ -33,8 +33,11 @@ interface EditorSubPipelineNodeData {
 function SubPipelineHandles({ readOnly, hasPost }: { readOnly: boolean; hasPost: boolean }) {
   return (
     <>
-      <WorkflowHandle id="in" type="target" position="left" readOnly={readOnly} />
-      <WorkflowHandle id="out" type="source" position="right" readOnly={readOnly} />
+      {/* v23 (2026-12-22，用户反馈丑/圆点太密): n8n Canvas Groups 的分组本身不常显端口；
+          我们的分组 in/out 是 subpipeline 依赖的锚点，保留 DOM/连线但改为次要端口，
+          只在 hover / 选中 / 拖线时显形，静态画布只留下任务与 START/END 的圆点。 */}
+      <WorkflowHandle id="in" type="target" position="left" readOnly={readOnly} secondary />
+      <WorkflowHandle id="out" type="source" position="right" readOnly={readOnly} secondary />
       <WorkflowHandle
         id="post"
         type="source"
@@ -99,7 +102,9 @@ function EditorSubPipelineNode({ id, data, selected }: { id: string; data: Edito
         data-selected={selected ? 'true' : 'false'}
         data-collapsed="true"
         className={cn(
-          'group/node relative flex h-full w-full min-h-8 min-w-[160px] items-center gap-2 rounded-2xl border border-border bg-card px-2.5 text-left shadow-[var(--shadow-soft)]',
+          // v23 (2026-12-22，对齐 n8n 2.31 Canvas Groups): 折叠组是白底细边的 header 卡片，
+          // 不再是圆角过大的圆角按钮；hover 只提亮边框，不位移。
+          'group/node relative flex h-full w-full min-h-8 min-w-[160px] items-center gap-2 rounded-[10px] border border-border/70 bg-card px-2.5 text-left shadow-[var(--shadow-soft)]',
           selected ? 'border-ring ring-2 ring-ring/25' : 'hover:border-ring/35',
         )}
       >
@@ -145,7 +150,10 @@ function EditorSubPipelineNode({ id, data, selected }: { id: string; data: Edito
       data-collapsed="false"
       data-strategy={strategy}
       className={cn(
-        'group/container relative h-full w-full min-h-[100px] rounded-3xl border border-border/60 bg-transparent transition-[background-color,border-color,box-shadow] duration-150 hover:bg-muted/15',
+        // v23 (2026-12-22，对齐 n8n 2.31 Canvas Groups 官方截图): 展开组不再是「大透明描边框」，
+        // 而是浅灰画布区域 + 顶部白色 header 卡片。灰底让白色任务卡片跳出来，
+        // 去掉外描边/过大圆角后画布不再像线框稿，层级从「卡片套卡片」变为「画布上的便签区」。
+        'group/container relative h-full w-full min-h-[100px] rounded-[12px] bg-muted transition-[background-color,box-shadow] duration-150 hover:bg-muted/80',
         selectedClass,
       )}
     >
@@ -159,16 +167,18 @@ function EditorSubPipelineNode({ id, data, selected }: { id: string; data: Edito
       )}
       <SubPipelineHandles readOnly={readOnly} hasPost={hasPost} />
 
-      {/* 标题栏：h-9 (36px) 与 nodeMetrics.headerHeight 对齐，布局据此为子节点留位 */}
-      <div className="absolute inset-x-0 top-0 flex h-9 items-center gap-1.5 rounded-t-3xl border-b border-border/40 bg-transparent px-3">
+      {/* 标题栏：h-9 (36px) 与 nodeMetrics.headerHeight 对齐，布局据此为子节点留位
+          v23: 视觉上是 inset 1px 的白色 8px 圆角 header 卡片（h-8+top-1 共 36px），
+          灰色组底从它背后透出 1px，形成 n8n Canvas Groups 的「白 header + 灰 body」层次。 */}
+      <div className="absolute inset-x-1 top-1 flex h-8 items-center gap-1.5 rounded-[8px] border border-border/60 bg-card px-2.5 shadow-[var(--shadow-soft)]">
         <Layers className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
         <span
-          className="min-w-0 flex-1 truncate text-[13px] font-semibold leading-[18px] text-foreground"
+          className="min-w-0 flex-1 truncate text-[14px] font-semibold leading-[18px] text-foreground"
           title={label}
         >
           {label}
         </span>
-        <span className="shrink-0 text-[12px] leading-4 text-muted-foreground">
+        <span className="shrink-0 text-[11.5px] leading-4 text-muted-foreground">
           {strategyText}
         </span>
         {!readOnly && (

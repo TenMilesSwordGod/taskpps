@@ -4,12 +4,14 @@ import { login, navigateTo, expectHealthyPage } from './helpers'
 /**
  * 流水线详情（直接编辑 / 画布 / YAML / 帮助）e2e（真实种子流水线 ci/build-and-test.yaml）
  * 覆盖：从列表进入详情、真实 DAG 画布渲染、帮助面板示例/变量参考、
- * v15/v16（用户反馈）画布 + YAML 并排实时联动。
+ * v15/v16（用户反馈）画布 + YAML 实时联动。
  * v17（用户反馈「N8N 不需要专门的编辑模式，可以直接编辑然后手动保存」）：
  * 打开详情页即为可编辑工作台，无编辑/查看模式切换；改动累积为未保存草稿，手动保存才落盘。
+ * v23（用户反馈丑/要求看审美 skill）：画布拿到整页宽度后，YAML 收到画布下方的可拖拽面板，
+ * 仍同时可见；画布 fitView 从 61% 提到约 84%。
  */
 test.describe('流水线详情与工作流', () => {
-  test('打开种子流水线：直接编辑、画布/YAML 并排、帮助与手动保存入口', async ({ page }) => {
+  test('打开种子流水线：直接编辑、画布在上/YAML 在下、帮助与手动保存入口', async ({ page }) => {
     await login(page)
     await navigateTo(page, '流水线', /\/pipelines$/)
     await expectHealthyPage(page)
@@ -41,6 +43,20 @@ test.describe('流水线详情与工作流', () => {
     await expect(page.locator('.cm-content')).toContainText('Web 前端构建与测试')
     await expect(page.locator('.cm-content')).toContainText('审阅演示')
     await expect(page.getByLabel('节点面板')).toHaveCount(0)
+
+    // v23 (用户反馈丑/要求看审美 skill): 画布优先的上下分栏——画布占满整页宽度，
+    // YAML 面板在其下方、宽度与画布一致；不再是右侧分栏把 7 个任务压到 61%。
+    const v23Layout = await page.evaluate(() => {
+      const canvas = document.querySelector('[aria-label="流水线画布"]')?.getBoundingClientRect()
+      const yaml = document.querySelector('[aria-label="YAML 编辑器面板"]')?.getBoundingClientRect()
+      return canvas && yaml
+        ? { canvas: { w: canvas.width, h: canvas.height, top: canvas.top, bottom: canvas.bottom }, yaml: { w: yaml.width, h: yaml.height, top: yaml.top } }
+        : null
+    })
+    expect(v23Layout).not.toBeNull()
+    expect(v23Layout!.yaml.top).toBeGreaterThanOrEqual(v23Layout!.canvas.bottom - 2)
+    expect(v23Layout!.canvas.w).toBeGreaterThanOrEqual(v23Layout!.yaml.w - 2)
+    expect(v23Layout!.canvas.h).toBeGreaterThan(v23Layout!.yaml.h)
 
     // v14（用户反馈连线/箭头）：画布真实连线、箭头与 Handle 位置检查
     await expect.poll(async () => page.locator('.react-flow__edge').count()).toBeGreaterThan(0)
@@ -153,8 +169,10 @@ test.describe('流水线详情与工作流', () => {
         output: shape('[data-handleid="out"] .workflow-handle-shape'),
       }
     })
-    expect(handleShapes?.input).toMatchObject({ shape: 'input', width: '5px', height: '12px', radius: '2px' })
-    expect(handleShapes?.output).toMatchObject({ shape: 'output', width: '11px', height: '11px', radius: '50%' })
+    // v23 (用户反馈丑/要求按审美重做): 当前 n8n 2.31 的输入/输出都是白底灰边圆点（CanvasHandleDot），
+    // 屏幕恒定 12px（由 --workflow-zoom-compensation 反向缩放）；e2e 断言当前版本的形状契约。
+    expect(handleShapes?.input).toMatchObject({ shape: 'input', width: '12px', height: '12px', radius: '50%' })
+    expect(handleShapes?.output).toMatchObject({ shape: 'output', width: '12px', height: '12px', radius: '50%' })
 
     // v21 (用户反馈组件丑、要求直接对齐 n8n): 默认节点卡片 96×96、8px 小圆角、1.5px 细边、
     // 40px 图标、卡片下方 14px/medium 名称可折 2 行，不再使用 v18 的 104×80 大圆角胶囊

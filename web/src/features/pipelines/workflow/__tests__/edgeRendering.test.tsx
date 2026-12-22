@@ -126,8 +126,8 @@ describe('Handle 对齐瓦片（v14）', () => {
   });
 });
 
-describe('端口语义（v20，用户反馈 N8N 不是同款圆点）', () => {
-  it('输入是竖向小矩形、输出是圆点（对齐 n8n 灰色 slot / dot）', () => {
+describe('端口语义（v20，用户反馈 N8N 不是同款圆点；v23 按当前 n8n 改回白圆点）', () => {
+  it('输入与输出都是 12×12 白底灰边圆点（对齐 n8n 2.31 CanvasHandleDot）', () => {
     const { container, unmount } = renderWithProvider(
       <EditorTaskNode data={{ task: { name: 'compile', command: 'echo', env: {}, retry: 0, depends_on: [] } }} />,
     );
@@ -136,18 +136,18 @@ describe('端口语义（v20，用户反馈 N8N 不是同款圆点）', () => {
     const inputShape = inputHandle.querySelector('.workflow-handle-shape') as HTMLElement;
     const outputShape = outputHandle.querySelector('.workflow-handle-shape') as HTMLElement;
 
-    // 外层是 16px 透明命中区，形状在子元素上；输入矩形、输出圆点
+    // 外层是 16px 透明命中区，形状在子元素上；v23: 输入输出均用当前 n8n 的白圆点
     expect(inputHandle.style.width).toBe('16px');
     // v21: 卡片在 Handle 之后渲染，Handle 必须抬高层级，否则卡片盖住命中区中心、hover 被拦截
     expect(inputHandle.style.zIndex).toBe('2');
     expect(outputHandle.style.zIndex).toBe('2');
     expect(inputShape.getAttribute('data-handle-shape')).toBe('input');
-    expect(inputShape.style.width).toBe('5px');
+    expect(inputShape.style.width).toBe('12px');
     expect(inputShape.style.height).toBe('12px');
-    expect(inputShape.style.borderRadius).toBe('2px');
+    expect(inputShape.style.borderRadius).toBe('50%');
     expect(outputShape.getAttribute('data-handle-shape')).toBe('output');
-    expect(outputShape.style.width).toBe('11px');
-    expect(outputShape.style.height).toBe('11px');
+    expect(outputShape.style.width).toBe('12px');
+    expect(outputShape.style.height).toBe('12px');
     expect(outputShape.style.borderRadius).toBe('50%');
     unmount();
   });

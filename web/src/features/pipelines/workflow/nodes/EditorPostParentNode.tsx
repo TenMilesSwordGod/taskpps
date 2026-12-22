@@ -25,11 +25,13 @@ interface EditorPostParentNodeData {
  */
 function PostParentHandles({ readOnly }: { readOnly: boolean }) {
   return (
+    // v23: 与 SubPipeline 一致，分组锚点默认隐藏，hover/选中/拖线才显形，减少常驻圆点
     <WorkflowHandle
       id="in"
       type="target"
       position="left"
       readOnly={readOnly}
+      secondary
     />
   );
 }
@@ -57,7 +59,8 @@ function EditorPostParentNode({ id, data, selected }: { id: string; data: Editor
         data-selected={selected ? 'true' : 'false'}
         data-collapsed="true"
         className={cn(
-          'group/node relative flex h-full w-full min-h-8 min-w-[140px] items-center gap-2 rounded-2xl border border-border bg-card px-2.5 text-left shadow-[var(--shadow-soft)]',
+          // v23: 与 SubPipeline 一致，折叠后是 n8n Canvas Groups 的白底细边 header 卡片。
+          'group/node relative flex h-full w-full min-h-8 min-w-[140px] items-center gap-2 rounded-[10px] border border-border/70 bg-card px-2.5 text-left shadow-[var(--shadow-soft)]',
           selected ? 'border-ring ring-2 ring-ring/25' : 'hover:border-ring/35',
         )}
       >
@@ -71,7 +74,7 @@ function EditorPostParentNode({ id, data, selected }: { id: string; data: Editor
         )}
         <PostParentHandles readOnly={readOnly} />
         <TriangleAlertIcon className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-        <span className="min-w-0 flex-1 truncate text-[13px] font-semibold leading-[18px] text-foreground" title={label}>
+        <span className="min-w-0 flex-1 truncate text-[14px] font-semibold leading-[18px] text-foreground" title={label}>
           {label}
         </span>
         {!readOnly && <NodeActionsToolbar nodeId={nodeId ?? id} />}
@@ -87,7 +90,8 @@ function EditorPostParentNode({ id, data, selected }: { id: string; data: Editor
       data-selected={selected ? 'true' : 'false'}
       data-collapsed="false"
       className={cn(
-        'group/container relative h-full w-full min-h-[100px] rounded-3xl border border-border/60 bg-transparent transition-[background-color,border-color,box-shadow] duration-150 hover:bg-muted/15',
+        // v23: 与 SubPipeline 同一套 n8n Canvas Groups 语言——浅灰 body + 白 header，去掉大描边框。
+        'group/container relative h-full w-full min-h-[100px] rounded-[12px] bg-muted transition-[background-color,box-shadow] duration-150 hover:bg-muted/80',
         selectedClass,
       )}
     >
@@ -101,10 +105,11 @@ function EditorPostParentNode({ id, data, selected }: { id: string; data: Editor
       )}
       <PostParentHandles readOnly={readOnly} />
 
-      {/* 标题：h-9 (36px) 与 nodeMetrics.headerHeight 对齐 */}
-      <div className="absolute inset-x-0 top-0 flex h-9 items-center gap-1.5 rounded-t-3xl border-b border-border/40 bg-transparent px-3">
+      {/* 标题：h-9 (36px) 与 nodeMetrics.headerHeight 对齐
+          v23: 与 SubPipeline 共用「inset 白色 header 卡片 + 灰色组底」的 n8n Canvas Groups 层次。 */}
+      <div className="absolute inset-x-1 top-1 flex h-8 items-center gap-1.5 rounded-[8px] border border-border/60 bg-card px-2.5 shadow-[var(--shadow-soft)]">
         <TriangleAlertIcon className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-        <span className="min-w-0 flex-1 truncate text-[13px] font-semibold leading-[18px] text-foreground" title={label}>
+        <span className="min-w-0 flex-1 truncate text-[14px] font-semibold leading-[18px] text-foreground" title={label}>
           {label}
         </span>
       </div>

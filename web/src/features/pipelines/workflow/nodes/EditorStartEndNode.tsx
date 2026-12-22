@@ -51,7 +51,8 @@ function EditorStartEndNode({ data, selected }: { data: EditorStartEndNodeData; 
       >
         <Icon className="size-9" strokeWidth={1.75} aria-hidden="true" />
       </div>
-      <span className="mt-2 text-[14px] font-medium leading-5 text-foreground">
+      {/* v23: 与 NodeTile 名称同为 16px（屏幕约 13.5px），避免 START/END 看起来比任务名弱。 */}
+      <span className="mt-2 text-[16px] font-medium leading-5 text-foreground">
         {isStart ? 'START' : 'END'}
       </span>
 

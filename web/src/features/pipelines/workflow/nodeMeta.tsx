@@ -51,7 +51,10 @@ export interface TaskTypeMeta {
 }
 
 export const TASK_TYPE_META: Record<string, TaskTypeMeta> = {
-  command: { label: 'CMD', description: 'Shell 命令', icon: TerminalIcon, colorClass: 'text-foreground' },
+  // v23 (2026-12-22，用户反馈画布丑/要求按审美重做): 种子流水线以 CMD 为主，全黑图标让画布
+  // 看起来像线框稿；n8n 默认节点图标是彩色的。高频 CMD 改用 chart-2 蓝（仍克制，不引入新色），
+  // 由 96×96 白卡片承载，和灰色分组底拉开层次。
+  command: { label: 'CMD', description: 'Shell 命令', icon: TerminalIcon, colorClass: 'text-chart-2' },
   steps: { label: 'STEPS', description: '多步骤脚本', icon: ListChecksIcon, colorClass: 'text-chart-2' },
   plugin: { label: 'PLUGIN', description: '插件任务', icon: Puzzle, colorClass: 'text-chart-4' },
   invoke: { label: 'INVOKE', description: '调用子任务', icon: Link2Icon, colorClass: 'text-chart-3' },

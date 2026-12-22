@@ -56,14 +56,15 @@ describe('节点卡片 — 可读性与墨线语言', () => {
     const root = container.querySelector('[data-testid="workflow-node"]') as HTMLElement;
     expect(root).toHaveAttribute('data-node-kind', 'task');
     // v13 (2026-12-21，n8n 式瓦片): 标题位于瓦片下方，14px/600（text-[14px]）；摘要 12px（text-xs）
+    // v23 (2026-12-22，用户反馈丑): 画布为整宽后名称/摘要提升到 16px/13px，屏幕约 13.5px/11px（接近 n8n）
     const title = screen.getByText('install-dependencies');
-    expect(title).toHaveClass('text-[14px]');
+    expect(title).toHaveClass('text-[16px]');
     // 命令：保留完整文本（不再 slice(0,20)），CSS ellipsis 截断 + title 提供全文
     const command = screen.getByText(longCommand);
     expect(command).toHaveAttribute('title', longCommand);
     // v13 (2026-12-21): n8n 参考的节点副标题使用正文字体（Geist/Inter），命令摘要不再用 mono 字体；
     // 完整命令仍通过 title 提供
-    expect(command).toHaveClass('text-xs');
+    expect(command).toHaveClass('text-[13px]');
     // v10: 节点卡片去掉类型文字徽章，只保留 14px 墨线图标（title 带「CMD · Shell 命令」中文说明）
     expect(root.querySelector('svg')).not.toBeNull();
     expect(root.querySelector('[title="CMD · Shell 命令"]')).not.toBeNull();

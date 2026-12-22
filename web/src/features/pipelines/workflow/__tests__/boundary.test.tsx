@@ -419,7 +419,7 @@ describe('数据层补充: 节点视觉验证', () => {
   // v9 (2026-12): 视觉重设计 —— 节点改为中性墨线卡片，不再用蓝/绿/红色描边做类型装饰
   // （独立 critique W4：画布静态结构色 ≤2 种）。以下断言改为验证「中性表面 + 语义 data 属性」，
   // 类型信息由图标/文字标签承载，而不是彩虹描边。
-  it('SubPipeline 节点使用中性透明分组容器而非蓝色描边（v10.2 去扁平卡片嵌套）', () => {
+  it('SubPipeline 节点使用 n8n Canvas Groups 分组容器（浅灰 body + 白 header），不使用语义类型描边', () => {
     const { container, unmount } = renderWithProvider(
       <EditorSubPipelineNode data={{ label: 'build' }} />,
     );
@@ -427,9 +427,16 @@ describe('数据层补充: 节点视觉验证', () => {
     expect(root).toHaveAttribute('data-node-kind', 'subpipeline');
     // v10.2 (2026-12-18，Impeccable nested-cards)：组框不再做成描边卡片，分组感交给标题 hairline 与间距；
     // 仍保持 rounded-2xl 几何与透明中性底，不使用语义类型描边
-    expect(root).toHaveClass('bg-transparent');
+    // v23 (2026-12-22，用户反馈丑/要求按审美重做): 对齐 n8n 2.31 Canvas Groups——浅灰分组底
+    // + inset 白色 header 卡片，去掉外描边与巨大圆角；仍不使用语义类型描边。
+    expect(root).toHaveClass('bg-muted');
+    expect(root).toHaveClass('rounded-[12px]');
     expect(root).not.toHaveClass('border-info');
     expect(root).not.toHaveClass('border-border');
+    const header = root.querySelector('div.absolute') as HTMLElement;
+    expect(header).not.toBeNull();
+    expect(header).toHaveClass('bg-card');
+    expect(header).toHaveClass('rounded-[8px]');
     unmount();
   });
 
@@ -451,14 +458,16 @@ describe('数据层补充: 节点视觉验证', () => {
     unmount();
   });
 
-  it('Post 父容器节点使用中性透明容器而非红色描边（v10.2）', () => {
+  it('Post 父容器节点使用 n8n Canvas Groups 分组容器而非红色描边', () => {
     const { container, unmount } = renderWithProvider(
       <EditorPostParentNode data={{ label: 'Post' }} />,
     );
     const root = container.querySelector('[data-testid="workflow-node"]') as HTMLElement;
     expect(root).toHaveAttribute('data-node-kind', 'post-parent');
     // v10.2 (Impeccable nested-cards)：展开的 Post 组框去描边/底色，不再与内部任务卡片形成卡片嵌套
-    expect(root).toHaveClass('bg-transparent');
+    // v23: 与 SubPipeline 共用浅灰 body + 白色 header 的 Canvas Groups 语言。
+    expect(root).toHaveClass('bg-muted');
+    expect(root).toHaveClass('rounded-[12px]');
     expect(root).not.toHaveClass('border-destructive');
     expect(root).not.toHaveClass('border-border');
     unmount();
@@ -494,14 +503,16 @@ describe('数据层补充: 节点视觉验证', () => {
     unmount();
   });
 
-  it('SubPipeline 容器使用比节点更大的分组圆角（v8: rounded-2xl / v13: rounded-3xl）', () => {
+  it('SubPipeline 容器使用 n8n Canvas Groups 圆角（v23: rounded-[12px]，header 卡片 rounded-[8px]）', () => {
     const { container, unmount } = renderWithProvider(
       <EditorSubPipelineNode data={{ label: 'build' }} />,
     );
     const root = container.querySelector('[data-testid="workflow-node"]') as HTMLElement;
     // v13 (2026-12-21): 分组容器使用更大的 rounded-3xl，保持「组框 > 瓦片 rounded-[22px]」层级
     // v21: 节点卡片按 n8n 收回 rounded-[8px]，分组容器仍保留 rounded-3xl
-    expect(root).toHaveClass('rounded-3xl');
+    // v23: 按 n8n 2.31 Canvas Groups 改为 12px 圆角浅灰组底 + 8px 白色 header 卡片。
+    expect(root).toHaveClass('rounded-[12px]');
+    expect(root.querySelector('div.absolute')).toHaveClass('rounded-[8px]');
     unmount();
   });
 });

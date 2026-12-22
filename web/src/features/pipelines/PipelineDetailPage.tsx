@@ -832,6 +832,9 @@ export default function PipelineDetailPage() {
   /**
    * v16: 编辑模式并排 YAML 面板内容 —— 与画布同高、可拖拽宽度（ResizablePanel 包裹），
    * 仍使用页头唯一保存按钮（showSaveButton=false），避免重复保存入口。
+   * v23 (2026-12-22，用户反馈画布丑/节点连线都挤在一起): 面板改为画布下方停靠（可拖拽高度），
+   * 画布拿到整页宽度（1440 下 832→约 1100px），仍同时可见 YAML；这是本轮把 n8n 式大画布
+   * 真正还给用户的关键——不改节点规格也能把 fitView 从 61% 提到约 80%。
    */
   const editYamlCard = (
     <Card
@@ -916,7 +919,7 @@ export default function PipelineDetailPage() {
                       </Button>
                     </TooltipTrigger>
                     <TooltipContent side="bottom">
-                      {yamlPanelOpen ? '隐藏 YAML 编辑器' : '显示 YAML 编辑器并排渲染'}
+                      {yamlPanelOpen ? '隐藏 YAML 编辑器' : '显示 YAML 编辑器'}
                     </TooltipContent>
                   </Tooltip>
                   <Tooltip>
@@ -1116,25 +1119,31 @@ export default function PipelineDetailPage() {
             {!yamlPanelOpen && !yamlError && <NodePalette />}
             {/* v10.2 (Impeccable nested-cards)：编辑画布同样是工作台表面（无卡片外框），节点/组框不再嵌套卡片。
                 v16 (2026-12-21): 并排时用官方 Resizable 分栏（默认画布 68% / YAML 32%，可拖拽调整），
-                而不是固定百分比 + 节点面板/帮助面板同时占位导致画布被压到不可用。 */}
+                而不是固定百分比 + 节点面板/帮助面板同时占位导致画布被压到不可用。
+                v23 (2026-12-22，用户反馈丑 + 要求参考 n8n): 并排把画布压到 832px，7 个任务被 fitView 缩到 61%
+                （卡片屏幕 58px、标签 8.5px），这正是「挤/丑」的根因。改为画布在上、YAML 在下：
+                - 画布获得整页宽度（1440 下约 1100px），fitView 提到约 80%，卡片/标签/连线同时变大；
+                - YAML 仍同时可见、可拖拽高度、可折叠；收起后画布工作区回到整页；
+                - n8n 的画布优先于配置面板，这里用上下分栏而不是左右分栏来保留「边看边改」。
+                为什么不是 overlay 抽屉：overlay 会盖住右侧 verify/END 节点，上下分栏两者都不遮挡。 */}
             {yamlPanelOpen ? (
               <ResizablePanelGroup
-                orientation="horizontal"
+                orientation="vertical"
                 className="min-h-0 min-w-0 flex-1"
-                // v16: 初始布局结算与拖拽松手后重挂画布（canvasRevision++），
-                // 让 React Flow 在新宽度下重新 fitView，避免按旧宽度居中导致节点被裁切
+                // v16/v23: 初始布局结算与拖拽松手后重挂画布（canvasRevision++），
+                // 让 React Flow 在新宽高下重新 fitView，避免按旧尺寸居中导致节点被裁切
                 onLayoutChanged={() => setCanvasRevision((v) => v + 1)}
               >
                 {/* 注意(react-resizable-panels v4): 数字按像素解释，百分比必须用字符串 */}
-                <ResizablePanel defaultSize="72" minSize="45" className="min-w-0">
+                <ResizablePanel defaultSize="70" minSize="42" className="min-h-0 min-w-0">
                   {editCanvasRegion}
                 </ResizablePanel>
-                <ResizableHandle withHandle className="mx-0 bg-border" />
+                <ResizableHandle withHandle className="mx-0 my-0 bg-border" />
                 <ResizablePanel
-                  defaultSize="28"
-                  minSize="22"
-                  maxSize="50"
-                  className="min-w-0"
+                  defaultSize="30"
+                  minSize="18"
+                  maxSize="55"
+                  className="min-h-0 min-w-0"
                 >
                   {editYamlCard}
                 </ResizablePanel>

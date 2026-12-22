@@ -18,6 +18,13 @@ import { Handle, Position } from '@xyflow/react';
  *   两者形状不同，不是左右各一个同款白圆点。因此把视觉形状拆成子元素 .workflow-handle-shape：
  *   Handle 外层保留 16px 透明命中区（便于抓取/拖线，不影响 React Flow 锚点坐标），
  *   输入画 5×12 圆角矩形、输出画 11×11 圆点，填充统一用 --muted-foreground 中性灰。
+ * v23 (2026-12-22，用户反馈丑、要求按审美重做)：重新对照 n8n **当前 2.31** 的
+ *   CanvasHandleMainInput.vue / CanvasHandleMainOutput.vue 源码与官方 Canvas Groups 截图：
+ *   左右两侧实际都渲染 CanvasHandleDot（白底、灰边圆点，输出未连接时旁边再挂一个方形 +），
+ *   "输入灰色矩形"是官网 Connect nodes 页的旧版示意。此前 v20 按旧文档做的 5×12 灰矩形，
+ *   在 61% 缩放下看起来像灰条，确实是整张图显旧的原因之一。本轮改回当前 n8n 的白圆点，
+ *   并保持 12px 屏幕恒定（由 workflow.css 的 --workflow-zoom-compensation 反向缩放）。
+ *   输出未连接时的 + 按钮暂不实现，保留工具栏「添加下一步」。
  */
 
 /** 端口方位字符串 → React Flow Position 枚举（避免每个节点文件重复 import 枚举） */
@@ -68,11 +75,10 @@ export function WorkflowHandle({
 }: WorkflowHandleProps) {
   // v17: 12→10px 收敛视觉重量；端口数量精简后再略降尺寸，避免 1440/1280 下成片白点
   // v20: 外层不再绘制圆点，改为 16px 透明命中区 + 子元素视觉形状（输入矩形 / 输出圆点）
+  // v23: 按当前 n8n 2.31 改回左右一致的白底灰边圆点（12px 屏幕恒定），外形由 workflow.css 绘制。
   const invisible = readOnly || hidden;
   const isInput = type === 'target';
-  const shapeStyle: CSSProperties = isInput
-    ? { width: 5, height: 12, borderRadius: 2 }
-    : { width: 11, height: 11, borderRadius: '50%' };
+  const shapeStyle: CSSProperties = { width: 12, height: 12, borderRadius: '50%' };
   return (
     <Handle
       id={id}

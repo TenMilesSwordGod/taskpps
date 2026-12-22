@@ -170,14 +170,18 @@
  * （--workflow-zoom-compensation 由 CanvasZoomReadout 写入 .workflow-canvas），
  * fitView 缩小时端口仍保持 11px 圆点 / 5×12 矩形屏幕尺寸，连线两端不再变成小灰点。 */
 .workflow-canvas .react-flow__handle .workflow-handle-shape {
-  background: var(--muted-foreground);
-  transition: transform 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+  /* v23: 当前 n8n 2.31 的 CanvasHandleDot 是「卡片底 + 1.5px 灰边」白圆点；
+     旧版灰填充在 fitView 缩小时像灰条/灰点，是画布显脏的原因之一。 */
+  background: var(--card);
+  border: 1.5px solid var(--muted-foreground);
+  transition: transform 150ms ease, box-shadow 150ms ease, border-color 150ms ease, background-color 150ms ease;
   transform-origin: center;
   transform: scale(var(--workflow-zoom-compensation, 1));
 }
 .workflow-canvas .react-flow__handle:hover .workflow-handle-shape {
   transform: scale(calc(var(--workflow-zoom-compensation, 1) * 1.25));
-  background: var(--foreground);
+  background: var(--card);
+  border-color: var(--foreground);
   box-shadow: 0 0 0 3px color-mix(in oklch, var(--ring) 22%, transparent);
 }
 

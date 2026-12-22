@@ -117,20 +117,24 @@ export function NodeTile({
           v14: 节点盒宽=瓦片宽 80，标签固定 116px 居中溢出（左右各 18px），避免 Handle/连线
           被标签宽度撑出的空白隔开；容器 padding 18 正好容纳该溢出。
           v18: 瓦片/节点盒宽 104，标签 140px，溢出仍为 18px。
-          v21: 卡片 96，标签 140px，溢出 22px（容器 padding 22）。 */}
+          v21: 卡片 96，标签 140px，溢出 22px（容器 padding 22）。
+          v23 (2026-12-22，用户反馈丑/要求按 n8n 审美重做): 画布拿满宽度后 fitView 约 84%，
+          14px 名称在屏幕上只有 11.8px；把流内字号提到 16px/13px，屏幕约 13.5px/11px，
+          与 n8n 节点 14px 名称 + 12px 副标题的视觉比例一致（卡片仍 96px，标签区
+          2×20px + 16px 仍在 160px 节点盒内，不撑破布局）。 */}
       <div
         className="mt-1.5 flex shrink-0 flex-col items-center gap-0.5"
         style={{ width: WORKFLOW_TILE.labelWidth }}
       >
         <span
-          className="line-clamp-2 min-h-10 w-full break-words text-center text-[14px] font-medium leading-5 text-foreground"
+          className="line-clamp-2 min-h-10 w-full break-words text-center text-[16px] font-medium leading-5 text-foreground"
           title={title}
         >
           {title}
         </span>
         {subtitle && (
           <span
-            className="w-full truncate text-center text-xs leading-4 text-muted-foreground"
+            className="w-full truncate text-center text-[13px] leading-4 text-muted-foreground"
             title={subtitleTitle ?? (typeof subtitle === 'string' ? subtitle : undefined)}
           >
             {subtitle}
