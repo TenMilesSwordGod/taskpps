@@ -155,7 +155,12 @@ export function getCanvasFitOptions(nodeCount: number) {
     // v13 (2026-12-21，LTR + 图标瓦片): 6 列节点 + 3 分组在 1440×900 下 fit 约 0.9；
     // 编辑模式左侧节点面板占 252px 后，画布约需 0.73 缩放才能完整看到 START→END，
     // 因此典型流程下限放到 0.7（仍保证 14px 标题/12px 摘要可读）；超宽图允许平移。
-    minZoom: crowded ? 0.12 : medium ? 0.5 : 0.7,
+    // v19 (2026-12-22，用户反馈 node display 太拥挤后加宽节点): 节点盒 80→104、标签 116→140，
+    // build-and-test 在 1440×900 + YAML 并排下 fitView 需要约 0.66，若仍 clamp 在 0.7 会把
+    // START/END 各裁掉约 5px；1280×800 并排时需要约 0.58。因此典型流程下限 0.7→0.58：
+    // 1440 下实际按 fit 计算约 0.66（节点屏幕宽 68.6px，仍比旧 80×0.75=60px 宽 14%），
+    // 1280 下约 0.58 完整显示整图（不裁切 START/END），仍高于 medium 图的 0.5 与 0.12。
+    minZoom: crowded ? 0.12 : medium ? 0.5 : 0.58,
   };
 }
 

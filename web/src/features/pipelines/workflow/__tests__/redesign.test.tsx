@@ -131,11 +131,12 @@ describe('节点卡片 — 可读性与墨线语言', () => {
 });
 
 describe('fitView 可读下限与只读维度回写', () => {
-  it('典型 2–3 组流程 fit 后不低于 0.72 倍；大图才放宽下限', () => {
+  it('典型 2–3 组流程 fit 后不低于可读下限；大图才放宽下限', () => {
     const typical = getCanvasFitOptions(13);
     // v10: 典型流程 minZoom 0.9（紧凑布局下 1440×900 fit 可达 1.0 倍）
     // v13 (2026-12-21): LTR + 图标瓦片后的可读缩放下限（见 getCanvasFitOptions 注释）
-    expect(typical).toMatchObject({ padding: 0.05, maxZoom: 1.15, minZoom: 0.7, includeHiddenNodes: false });
+    // v19 (2026-12-22): 节点加宽到 104 后 1440 fit≈0.66、1280 fit≈0.58，下限 0.7→0.58 避免裁切
+    expect(typical).toMatchObject({ padding: 0.05, maxZoom: 1.15, minZoom: 0.58, includeHiddenNodes: false });
     expect(getCanvasFitOptions(20).minZoom).toBe(0.5);
     const huge = getCanvasFitOptions(60);
     expect(huge.minZoom).toBe(0.12);
