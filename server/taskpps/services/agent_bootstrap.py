@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import logging
 import os
+import shlex
 import time
 
 from taskpps.i18n import t
@@ -18,6 +19,29 @@ BOOTSTRAP_TIMEOUT = 60
 
 class AgentBootstrapError(Exception):
     pass
+
+
+def _resolve_agent_secret(agent_data: dict, loader: AgentLoader) -> str:
+    """解析 agent_secret 模板（如 ${credential:agent-secret.token}）。
+
+    v2 (2026-12): 此前直接把模板原文拼进 --secret 参数，shell 会因 `${...}`
+    报 bad substitution，且与 Server 端握手校验期望的真实密钥不一致。
+    """
+    raw = agent_data.get("agent_secret", "")
+    if not raw:
+        return ""
+    from pathlib import Path
+
+    from taskpps.loaders.pipeline_loader import substitute_env_vars
+
+    base_dir = getattr(loader, "base_dir", None)
+    project_workdir = Path(base_dir).parent if base_dir else None
+    resolved = substitute_env_vars(str(raw), {}, project_workdir)
+    if resolved.startswith("${") and resolved.endswith("}"):
+        # 凭据引用解析失败：保持原文会让 agent 收到非法 shell 片段，直接按未配置处理更安全
+        logger.warning("Failed to resolve agent_secret for agent '%s'", agent_data.get("id", ""))
+        return ""
+    return resolved
 
 
 class AgentBootstrap:
@@ -99,7 +123,7 @@ class AgentBootstrap:
             agent_binary_path = agent_data.get("agent_binary_path", default_binary)
             agent_log_dir = agent_data.get("agent_log_dir", default_log_dir)
             agent_pid_file = agent_data.get("agent_pid_file", default_pid_file)
-            agent_secret = agent_data.get("agent_secret", "")
+            agent_secret = _resolve_agent_secret(agent_data, loader)
 
             server_host = self._get_server_host(agent_data)
             server_port = self._get_ws_port()
@@ -117,10 +141,9 @@ class AgentBootstrap:
 
             logger.info("Agent will connect to: %s", server_url)
 
-            # Issue #70: 部署前清除残留连接，避免 _wait_for_handshake 误判旧连接为成功
+            # Issue #70: 残留连接清除已移到 _start_agent_daemon 内（确认没有存活实例后
+            # 才 disconnect），否则“已有存活 agent”分支会把正常连接标记为失效并白等 60s。
             manager = AgentManager.instance()
-            await manager.disconnect(agent_id)
-
             pid = await self._start_agent_daemon(
                 ssh, agent_binary_path, agent_log_dir, agent_pid_file, agent_id, agent_secret, server_url, agent_data
             )
@@ -130,6 +153,10 @@ class AgentBootstrap:
             await self._ssh_close(ssh)
 
         deploy_started_at = time.time()
+        # 若 agent 已在运行（_start_agent_daemon 跳过启动）或新进程已迅速连上，直接成功
+        if manager.is_connected(agent_id):
+            logger.info("Agent '%s' already connected", agent_id)
+            return {"success": True, "agent_pid": pid}
         try:
             await asyncio.wait_for(
                 self._wait_for_handshake(manager, agent_id, deploy_started_at),
@@ -311,12 +338,24 @@ class AgentBootstrap:
             )
             return existing_pid
 
-        cmd = f"mkdir -p {log_dir} && {binary_path} run --server {server_url} --agent-id {agent_id}"
+        # 确认需要启动新进程后再清除旧连接，避免 _wait_for_handshake 误判旧连接为成功
+        from taskpps.services.agent_manager import AgentManager
+
+        await AgentManager.instance().disconnect(agent_id)
+
+        # v2 (2026-12): 所有外部参数做 shell quote，避免 secret/work_dir 含空格、
+        # `$`、`;` 等字符时被远端 shell 解析执行或触发 bad substitution。
+        cmd = (
+            f"mkdir -p {shlex.quote(log_dir)} && {shlex.quote(binary_path)} run "
+            f"--server {shlex.quote(server_url)} --agent-id {shlex.quote(agent_id)}"
+        )
         if secret:
-            cmd += f" --secret {secret}"
+            cmd += f" --secret {shlex.quote(secret)}"
         if work_dir:
-            cmd += f" --work-dir {work_dir}"
-        cmd += f" --log-file {log_file} --daemon --pid-file {pid_file}"
+            cmd += f" --work-dir {shlex.quote(work_dir)}"
+        cmd += (
+            f" --log-file {shlex.quote(log_file)} --daemon --pid-file {shlex.quote(pid_file)}"
+        )
 
         exit_code, stdout, stderr = await self._ssh_exec(client, cmd)
         if exit_code != 0:
@@ -516,7 +555,7 @@ class AgentBootstrap:
             agent_binary_path = agent_data.get("agent_binary_path", default_binary)
             agent_log_dir = agent_data.get("agent_log_dir", default_log_dir)
             agent_pid_file = agent_data.get("agent_pid_file", default_pid_file)
-            agent_secret = agent_data.get("agent_secret", "")
+            agent_secret = _resolve_agent_secret(agent_data, loader)
 
             server_host = self._get_server_host(agent_data)
             server_port = self._get_ws_port()

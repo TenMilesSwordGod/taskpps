@@ -1,5 +1,7 @@
 """测试 naming 模块的 display_name 生成。"""
 
+import pytest
+
 from taskpps.naming import _ADJECTIVES, _NOUNS, generate_display_name
 
 
@@ -34,4 +36,3 @@ def test_word_lists_size():
     """形容词和名词列表各约 40 个。"""
     assert len(_ADJECTIVES) >= 30
     assert len(_NOUNS) >= 30
-

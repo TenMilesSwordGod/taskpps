@@ -387,7 +387,7 @@ class TestDirectoryAutoZip:
 class TestPromoteAPI:
     @pytest.mark.zentao("TC-A0010", domain="server/artifacts", priority="P1")
     async def test_promote_copy(
-        self, app, sample_run, artifacts_dir, default_artifacts, db_engine, tmp_path
+        self, app, sample_run, artifacts_dir, default_artifacts, db_engine, tmp_path, auth_headers
     ):
         """FR10: promote 复制文件到 artifacts 目录。"""
         source = tmp_path / "coverage.html"
@@ -397,6 +397,7 @@ class TestPromoteAPI:
         async with AsyncClient(transport=transport, base_url="http://test") as client:
             resp = await client.post(
                 f"/api/runs/{sample_run.id}/artifacts/promote",
+                headers=auth_headers,
                 json={"task_name": "build", "path": str(source), "move": False},
             )
             assert resp.status_code == 200
@@ -411,7 +412,7 @@ class TestPromoteAPI:
 
     @pytest.mark.zentao("TC-A0010", domain="server/artifacts", priority="P1")
     async def test_promote_move(
-        self, app, sample_run, artifacts_dir, default_artifacts, db_engine, tmp_path
+        self, app, sample_run, artifacts_dir, default_artifacts, db_engine, tmp_path, auth_headers
     ):
         """FR10: promote move=true 时源文件被移除。"""
         source = tmp_path / "debug.log"
@@ -421,6 +422,7 @@ class TestPromoteAPI:
         async with AsyncClient(transport=transport, base_url="http://test") as client:
             resp = await client.post(
                 f"/api/runs/{sample_run.id}/artifacts/promote",
+                headers=auth_headers,
                 json={"task_name": "build", "path": str(source), "move": True},
             )
             assert resp.status_code == 200
@@ -499,7 +501,7 @@ class TestThreeLevelArtifacts:
 class TestRemoteAgentUpload:
     @pytest.mark.zentao("TC-A0012", domain="server/artifacts", priority="P1")
     async def test_upload_artifacts(
-        self, app, sample_run, artifacts_dir, default_artifacts, db_engine
+        self, app, sample_run, artifacts_dir, default_artifacts, db_engine, auth_headers
     ):
         """FR12: POST upload 上传产物到 server。"""
         import io
@@ -508,6 +510,7 @@ class TestRemoteAgentUpload:
         async with AsyncClient(transport=transport, base_url="http://test") as client:
             resp = await client.post(
                 f"/api/runs/{sample_run.id}/artifacts/upload",
+                headers=auth_headers,
                 data={
                     "task_name": "build",
                     "paths": json.dumps(["dist/app.tar.gz", "dist/config.yaml"]),
@@ -526,13 +529,14 @@ class TestRemoteAgentUpload:
 
     @pytest.mark.zentao("TC-A0012", domain="server/artifacts", priority="P1")
     async def test_upload_then_download(
-        self, app, sample_run, artifacts_dir, default_artifacts, db_engine
+        self, app, sample_run, artifacts_dir, default_artifacts, db_engine, auth_headers
     ):
         """FR12: 上传后可通过下载接口获取。"""
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
             upload_resp = await client.post(
                 f"/api/runs/{sample_run.id}/artifacts/upload",
+                headers=auth_headers,
                 data={
                     "task_name": "deploy",
                     "paths": json.dumps(["result.txt"]),

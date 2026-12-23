@@ -1,6 +1,8 @@
 import os
 from pathlib import Path
 
+import pytest
+
 from taskpps.config import (
     ExecutorConfig,
     PluginsConfig,
@@ -384,4 +386,3 @@ class TestServerHome:
             assert d.exists()
         finally:
             cfg._server_home = old_home
-

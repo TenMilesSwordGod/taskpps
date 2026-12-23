@@ -48,10 +48,41 @@ func checkInstanceRunning(pidFile string) (running bool, pid int, err error) {
 	}
 
 	// Signal 0 does not actually deliver a signal; it only performs the
-	// existence / permission check. ESRCH means the process is gone.
+	// existence / permission check. ESRCH means the process is gone, but
+	// EPERM means the process exists and belongs to another user. Treat
+	// EPERM as running; otherwise a daemon started as another user (or a
+	// non-root status check against root's daemon) is misreported as stale
+	// and the next start overwrites its PID file.
+	// v2 (2026-12): 之前对所有 Signal(0) 错误一律按“进程不存在”处理，
+	// 非 root 用户检查 PID 1 等进程时 EPERM 被误判为 stale。
 	if sigErr := process.Signal(syscall.Signal(0)); sigErr != nil {
+		if errors.Is(sigErr, syscall.EPERM) {
+			return true, parsed, nil
+		}
 		return false, parsed, nil
 	}
 
 	return true, parsed, nil
+}
+
+// readPIDFile 解析 PID 文件（去首尾空白，兼容末尾有无换行）。
+// v2 (2026-12): status/stop 之前用 data[:len(data)-1] 截断，空文件会 panic，
+// 没有换行时会截掉 PID 最后一位。
+func readPIDFile(pidFile string) (int, error) {
+	data, err := os.ReadFile(pidFile)
+	if err != nil {
+		return 0, err
+	}
+	raw := strings.TrimSpace(string(data))
+	if raw == "" {
+		return 0, errors.New("empty pid file")
+	}
+	pid, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0, fmt.Errorf("invalid pid %q: %w", raw, err)
+	}
+	if pid <= 0 {
+		return 0, fmt.Errorf("invalid pid %d", pid)
+	}
+	return pid, nil
 }

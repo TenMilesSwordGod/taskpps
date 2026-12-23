@@ -86,6 +86,12 @@ async def delete_credential(project_id: str, credential_id: str):
             status_code=409,
             detail=f"凭据仍被 agent 引用，无法删除: {', '.join(referencing)}",
         )
+    pipeline_refs = credential_service.find_credential_referencing_pipelines(workdir, credential_id)
+    if pipeline_refs:
+        raise HTTPException(
+            status_code=409,
+            detail=f"凭据仍被流水线引用，无法删除: {', '.join(pipeline_refs)}",
+        )
     if not credential_service.delete_credential(workdir, credential_id):
         raise HTTPException(status_code=404, detail=f"凭据不存在: {credential_id}")
     logger.info("凭据已删除: project=%s id=%s", project_id, credential_id)

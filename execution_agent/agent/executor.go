@@ -2,7 +2,9 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"sync"
 	"syscall"
@@ -74,6 +76,11 @@ type runningCmd struct {
 	// Cancel() selects on this instead of calling Wait() a second time
 	// (which would return immediately with "Wait was already called").
 	Exited chan struct{}
+	// StreamsDone is closed after both stdout/stderr stream goroutines have
+	// finished invoking callbacks. waitForCompletion waits for it so that
+	// exec_result is never sent before all output chunks (v2 2026-12: 修复
+	// 输出被 exec_result 抢先、server 删 callback 后丢行的竞态).
+	StreamsDone chan struct{}
 }
 
 type Executor struct {
@@ -125,7 +132,9 @@ func (e *Executor) Execute(req ExecCommand) {
 	if req.Shell != "" {
 		shell = req.Shell
 	}
-	cmd := exec.CommandContext(ctx, shell, "-c", req.Command)
+	// Go 1.19 没有 exec.Cmd.Cancel/WaitDelay，改用自建 context watcher 实现超时
+	// 时整组 SIGKILL（见下方 goroutine）。
+	cmd := exec.Command(shell, "-c", req.Command)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 
 	if req.Cwd != "" {
@@ -137,33 +146,84 @@ func (e *Executor) Execute(req ExecCommand) {
 		cmd.Env = mergeEnv(osEnviron(), req.Env)
 	}
 
-	stdoutPipe, err := cmd.StdoutPipe()
+	// v2 (2026-12): 不再使用 StdoutPipe——cmd.Wait 会在进程退出后关闭管道，
+	// 与尚未排空的读 goroutine 竞争导致尾部输出丢失。使用自建 os.Pipe，
+	// 由 stream 完成后再发送 exec_result。
+	stdoutR, stdoutW, err := os.Pipe()
 	if err != nil {
 		cancel()
 		e.sendResult(ExecResult{CommandID: req.CommandID, ExitCode: -1, Error: fmt.Sprintf("stdout pipe: %v", err)})
 		return
 	}
-	stderrPipe, err := cmd.StderrPipe()
+	stderrR, stderrW, err := os.Pipe()
 	if err != nil {
+		_ = stdoutR.Close()
+		_ = stdoutW.Close()
 		cancel()
 		e.sendResult(ExecResult{CommandID: req.CommandID, ExitCode: -1, Error: fmt.Sprintf("stderr pipe: %v", err)})
 		return
 	}
+	cmd.Stdout = stdoutW
+	cmd.Stderr = stderrW
 
 	startTime := time.Now()
 	if err := cmd.Start(); err != nil {
+		_ = stdoutR.Close()
+		_ = stdoutW.Close()
+		_ = stderrR.Close()
+		_ = stderrW.Close()
 		cancel()
 		e.sendResult(ExecResult{CommandID: req.CommandID, ExitCode: -1, Error: fmt.Sprintf("start: %v", err), DurationMs: time.Since(startTime).Milliseconds()})
 		return
 	}
+	// 父子进程各自持有写端；父进程关闭写端后，子进程全部退出时读端才会 EOF
+	_ = stdoutW.Close()
+	_ = stderrW.Close()
 
-	rc := &runningCmd{Cmd: cmd, CommandID: req.CommandID, Cancel: cancel, StartTime: startTime, Exited: make(chan struct{})}
+	rc := &runningCmd{
+		Cmd:         cmd,
+		CommandID:   req.CommandID,
+		Cancel:      cancel,
+		StartTime:   startTime,
+		Exited:      make(chan struct{}),
+		StreamsDone: make(chan struct{}),
+	}
 	e.mu.Lock()
 	e.runningCmds[req.CommandID] = rc
 	e.mu.Unlock()
 
-	go e.streamOutput(req.CommandID, stdoutPipe, e.onStdout)
-	go e.streamOutput(req.CommandID, stderrPipe, e.onStderr)
+	var streams sync.WaitGroup
+	streams.Add(2)
+	go func() {
+		defer streams.Done()
+		defer stdoutR.Close()
+		e.streamOutput(req.CommandID, stdoutR, e.onStdout)
+	}()
+	go func() {
+		defer streams.Done()
+		defer stderrR.Close()
+		e.streamOutput(req.CommandID, stderrR, e.onStderr)
+	}()
+	go func() {
+		streams.Wait()
+		close(rc.StreamsDone)
+	}()
+	// v2 (2026-12): 超时（context deadline）时向整个进程组发 SIGKILL，避免只杀
+	// shell 留下 sleep 等孙进程孤儿（旧 exec.CommandContext 默认 Kill 仅杀直接子进程）。
+	go func() {
+		select {
+		case <-ctx.Done():
+			select {
+			case <-rc.Exited:
+				return
+			default:
+			}
+			if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+				logger.Warn("Failed to kill process group for command %s: %v", req.CommandID, err)
+			}
+		case <-rc.Exited:
+		}
+	}()
 
 	go e.waitForCompletion(rc)
 }
@@ -230,6 +290,15 @@ func (e *Executor) waitForCompletion(rc *runningCmd) {
 	err := rc.Cmd.Wait()
 	close(rc.Exited)
 	duration := time.Since(rc.StartTime).Milliseconds()
+
+	// 等待 stdout/stderr 回调全部完成再回传结果，保证服务端收到 exec_result 时
+	// 所有输出都已按序到达（否则 server 会立刻移除 output callback 丢尾部日志）。
+	select {
+	case <-rc.StreamsDone:
+	case <-time.After(5 * time.Second):
+		// 后台子进程继承了管道写端时不会 EOF；结果不能无限挂起，超时后继续
+		logger.Warn("Command %s streams did not drain within 5s", rc.CommandID)
+	}
 
 	result := ExecResult{CommandID: rc.CommandID, DurationMs: duration}
 

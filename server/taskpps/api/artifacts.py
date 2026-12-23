@@ -20,7 +20,6 @@ from taskpps.schemas.artifact import (
 )
 from taskpps.services.artifact_service import (
     get_artifact_file_path,
-    get_artifacts_dir,
     promote_artifact,
     upload_artifacts,
 )
@@ -81,14 +80,13 @@ async def download_artifacts_zip(
     if not artifacts:
         raise HTTPException(status_code=404, detail=t("No artifacts found"))
 
-    artifacts_dir = get_artifacts_dir(run_id)
-
     def _generate_zip():
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
             for a in artifacts:
-                file_path = artifacts_dir / a.task_name / a.path
-                if file_path.exists() and file_path.is_file():
+                # v2 (2026-12): 统一走 safe path 校验，避免历史/伪造 DB 记录读越界文件
+                file_path = get_artifact_file_path(run_id, a.task_name, a.path)
+                if file_path is not None and file_path.exists() and file_path.is_file():
                     arcname = f"{a.task_name}/{a.path}"
                     zf.write(file_path, arcname)
         buf.seek(0)
@@ -153,6 +151,8 @@ async def promote(run_id: str, body: PromoteRequest):
         raise HTTPException(status_code=404, detail=str(e)) from e
     except FileExistsError as e:
         raise HTTPException(status_code=409, detail=str(e)) from e
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
 
 
 @router.post("/upload", response_model=UploadResponse)
@@ -173,6 +173,9 @@ async def upload(
     except json.JSONDecodeError as e:
         raise HTTPException(status_code=400, detail="Invalid paths JSON") from e
 
+    # v2 (2026-12): 先校验类型（此前 "ab" 这类字符串会被当作两个字符路径），再校验数量
+    if not isinstance(path_list, list) or not all(isinstance(p, str) and p for p in path_list):
+        raise HTTPException(status_code=400, detail="paths must be a JSON array of strings")
     if len(path_list) != len(files):
         raise HTTPException(status_code=400, detail="Number of paths must match number of files")
 
@@ -181,5 +184,8 @@ async def upload(
         content = await upload_file.read()
         file_data.append((file_path, content))
 
-    items = await upload_artifacts(run_id, task_name, file_data)
+    try:
+        items = await upload_artifacts(run_id, task_name, file_data)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
     return UploadResponse(uploaded=items)

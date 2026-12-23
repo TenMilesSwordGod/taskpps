@@ -45,14 +45,18 @@ func NewAgent(config *AgentConfig) *Agent {
 		a.executor.Execute(cmd)
 	}
 	a.wsClient.OnCancel = func(commandID string) {
-		a.executor.Cancel(commandID)
+		// v2 (2026-12): Cancel 内含 SIGTERM→最多 5s→SIGKILL 的等待，不能放在
+		// WebSocket readLoop 里同步执行，否则会阻塞后续 exec/cancel/heartbeat。
+		go a.executor.Cancel(commandID)
 	}
 	// 补全异步执行：compgen 是独立子进程，不阻塞 readLoop 心跳/命令分发
 	a.wsClient.OnComplete = func(req CompleteRequest) {
-		result := a.executor.Complete(req)
-		if err := a.wsClient.SendComplete(result); err != nil {
-			logger.Warn("SendComplete error: %v", err)
-		}
+		go func() {
+			result := a.executor.Complete(req)
+			if err := a.wsClient.SendComplete(result); err != nil {
+				logger.Warn("SendComplete error: %v", err)
+			}
+		}()
 	}
 
 	return a
@@ -63,7 +67,8 @@ func (a *Agent) Start() error {
 	var lastErr error
 	for i, d := range backoffs {
 		if i > 0 {
-			logger.Info("Retrying WebSocket connection in %v (attempt %d/%d)...", d, i+1, len(backoffs))
+			// v2 (2026-12): 这里之前打印原始 Duration(2ns) 而不是 2s
+			logger.Info("Retrying WebSocket connection in %v (attempt %d/%d)...", d*time.Second, i+1, len(backoffs))
 			time.Sleep(d * time.Second)
 		}
 		if err := a.wsClient.Connect(); err != nil {

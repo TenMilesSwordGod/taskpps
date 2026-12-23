@@ -20,18 +20,29 @@ from taskpps.config import (
     get_project_workdir_by_id,
 )
 from taskpps.db.engine import get_session_factory
-from taskpps.db.repository import ProjectRepository, RetryRecordRepository, RunRepository, TaskRunRepository
+from taskpps.db.repository import (
+    ArtifactRepository,
+    ProjectRepository,
+    RetryRecordRepository,
+    RunRepository,
+    TaskRunRepository,
+)
 from taskpps.domain.context import ExecutionContext, apply_overrides
 from taskpps.domain.dag import DAG, DAGCycleError
 from taskpps.domain.pipeline import ResolvedPipeline, ResolvedTask
 from taskpps.engine.retry_runner import RetryRunner, get_active_retry_runner
 from taskpps.engine.runner import PipelineRunner
 from taskpps.i18n import t
-from taskpps.loaders.pipeline_loader import PipelineLoader, resolve_task_env_vars, substitute_env_vars
+from taskpps.loaders.pipeline_loader import (
+    PipelineLoader,
+    extract_top_env,
+    resolve_task_env_vars,
+    substitute_env_vars,
+)
 from taskpps.naming import generate_display_name
 
 logger = logging.getLogger("taskpps.services.pipeline_service")
-from taskpps.models.run import RunStatus, TaskStatus
+from taskpps.models.run import RunStatus, TaskRun, TaskStatus
 from taskpps.schemas.pipeline import PipelineYAML
 from taskpps.schemas.run import DependencyNode
 
@@ -172,15 +183,21 @@ class PipelineService:
             d = await def_repo.get(definition_id)
             if d is None:
                 raise ValueError(f"Definition not found: {definition_id}")
+            # v2 (2026-12): 禁止用任意 project_id 覆盖 definition 所属项目——否则会加载
+            # 另一个项目的同名 pipeline 文件，run 历史/definition 关联全部错位。
+            if project_id is not None and d.project_id and project_id != d.project_id:
+                raise ValueError(
+                    f"Project mismatch: definition {definition_id} belongs to project {d.project_id}"
+                )
             pipeline_file = d.file_path
             project_id = project_id or d.project_id
 
         try:
-            from taskpps.config import get_settings
-
-            settings = get_settings()
-            loader_env = settings.env.copy()
-
+            # v2 (2026-12): 这里只传运行参数 env。此前把 settings.env 也拷进 loader_env，
+            # 导致全局 settings.env 覆盖流水线 config.env（与文档约定优先级相反），
+            # 并且会让 resolve_task_env_vars 把它误认为最高优先级的运行参数。
+            # settings.env / os.environ 由 loader 的变量解析按更低优先级兜底。
+            loader_env: dict[str, str] = {}
             if params:
                 config_env = _extract_env_overrides(params)
                 if config_env:
@@ -210,7 +227,11 @@ class PipelineService:
 
         for sub in resolved.subpipelines:
             try:
-                dag = DAG(sub.tasks)
+                # v2 (2026-12): 校验时必须使用与运行器一致的隐式顺序策略。
+                # DAG(implicit_sequential=True) 会直接改写 task.depends_on，若 parallel
+                # 子流水线也走默认值，校验阶段就会把无 depends_on 的任务串成链，
+                # 真正执行时并行策略失效。
+                dag = DAG(sub.tasks, implicit_sequential=(sub.config.execution_strategy != "parallel"))
                 dag.topological_sort()
             except (DAGCycleError, ValueError) as e:
                 raise ValueError(t("SubPipeline '{name}': {error}", name=sub.name, error=str(e))) from e
@@ -621,12 +642,17 @@ class PipelineService:
         async with get_session_factory()() as session:
             run_repo = RunRepository(session)
             task_repo = TaskRunRepository(session)
+            retry_repo = RetryRecordRepository(session)
+            artifact_repo = ArtifactRepository(session)
 
             target = await run_repo.get_run(run_id)
             if not target:
                 return False
 
             self._delete_run_logs(target)
+            self._delete_run_artifact_files(run_id)
+            await retry_repo.delete_retries_for_run(run_id)
+            await artifact_repo.delete_artifacts_for_run(run_id)
             await task_repo.delete_tasks_for_run(run_id)
             deleted = await run_repo.delete_run_by_id(run_id)
             return deleted > 0
@@ -635,28 +661,38 @@ class PipelineService:
         async with get_session_factory()() as session:
             run_repo = RunRepository(session)
             task_repo = TaskRunRepository(session)
+            retry_repo = RetryRecordRepository(session)
+            artifact_repo = ArtifactRepository(session)
 
             deleted_logs = 0
+
+            async def _delete_related(run) -> None:
+                nonlocal deleted_logs
+                deleted_logs += self._delete_run_logs(run)
+                self._delete_run_artifact_files(run.id)
+                await retry_repo.delete_retries_for_run(run.id)
+                await artifact_repo.delete_artifacts_for_run(run.id)
+                await task_repo.delete_tasks_for_run(run.id)
 
             if force:
                 runs = await run_repo.list_runs(limit=10000)
                 for run in runs:
-                    deleted_logs += self._delete_run_logs(run)
-                    await task_repo.delete_tasks_for_run(run.id)
+                    await _delete_related(run)
                 deleted_runs = await run_repo.delete_all_runs()
             elif older_than:
                 cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=older_than)
                 runs = await run_repo.list_runs(limit=10000)
                 for run in runs:
                     if run.created_at and run.created_at < cutoff:
-                        deleted_logs += self._delete_run_logs(run)
-                        await task_repo.delete_tasks_for_run(run.id)
+                        await _delete_related(run)
                 deleted_runs = await run_repo.delete_runs_older_than(older_than)
-            elif keep:
+            elif keep is not None:
+                # v2 (2026-12): keep=0 是合法参数（清空全部），旧代码 `elif keep:`
+                # 把 0 当 False 直接返回 0 删除，且即使删除也不会清理关联数据。
                 runs = await run_repo.list_runs(limit=10000)
-                for run in runs[keep:]:
-                    deleted_logs += self._delete_run_logs(run)
-                    await task_repo.delete_tasks_for_run(run.id)
+                to_delete = runs if keep == 0 else runs[keep:]
+                for run in to_delete:
+                    await _delete_related(run)
                 deleted_runs = await run_repo.delete_runs_keep(keep)
             else:
                 return {"deleted_runs": 0, "deleted_logs": 0}
@@ -681,6 +717,12 @@ class PipelineService:
                         count += 1
             shutil.rmtree(run_dir, ignore_errors=True)
         return count
+
+    def _delete_run_artifact_files(self, run_id: str) -> None:
+        """删除该 run 的 artifact 磁盘目录（logs/artifacts/<run_id>）。"""
+        artifact_dir = get_logs_dir() / "artifacts" / run_id
+        if artifact_dir.exists():
+            shutil.rmtree(artifact_dir, ignore_errors=True)
 
     async def retry_run(
         self,
@@ -711,7 +753,9 @@ class PipelineService:
             # v2 (2026-07): 提取 run_params 和 project_workdir 用于 substitute_env_vars，
             # 使重试时快照中的模板变量能被解析
             run_params = json.loads(run.params) if isinstance(run.params, str) else (run.params or {})
-            project_workdir = getattr(run, "project_workdir", None)
+            # v2 (2026-12): run 模型没有 project_workdir 字段，按 project_id 查询项目目录，
+            # 否则多项目场景下重试/变量解析会读默认项目的 credentials/agents。
+            project_workdir = await self._resolve_run_project_workdir(run)
             resolved = self._load_resolved_pipeline(
                 run,
                 env=_extract_env_overrides(run_params),
@@ -774,7 +818,7 @@ class PipelineService:
                     raise ValueError(t("Task has a retry already in progress"))
 
                 # invoke/plugin 任务没有可编辑的 shell 命令，override 不支持时快速失败
-                task_obj = resolved.get_task_by_name(t_name.split(".", 1)[1])
+                task_obj = self._find_qualified_task(resolved, t_name)
                 if task_obj is not None:
                     if t_name in command_overrides and task_obj.task_type in ("invoke", "plugin"):
                         raise ValueError(
@@ -795,7 +839,7 @@ class PipelineService:
                 pipeline=resolved,
                 run_id=run_id,
                 env=_extract_env_overrides(run_params),
-                project_workdir=getattr(run, "project_workdir", None),
+                project_workdir=project_workdir,
             )
 
             retry_records = []
@@ -805,7 +849,7 @@ class PipelineService:
                     continue
 
                 tr = task_run_map[t_name]
-                task_obj = resolved.get_task_by_name(t_name.split(".", 1)[1])
+                task_obj = self._find_qualified_task(resolved, t_name)
 
                 # 记录展示/执行用的默认命令与 cwd（command/commands/steps 统一成可读文本），
                 # 再应用用户在重试弹窗中的覆盖值；original_command 保留未编辑前的默认值
@@ -931,6 +975,14 @@ class PipelineService:
 
         tr.selected_retry_id = selected_retry_id
         if selected_retry_id is not None:
+            # 首次选择重试版本前，把当前（v0 原始）状态快照下来，切回 v0 时用于恢复
+            if tr.original_status is None:
+                tr.original_status = tr.status
+                tr.original_exit_code = tr.exit_code
+                tr.original_error = tr.error
+                tr.original_log_path = tr.log_path
+                tr.original_started_at = tr.started_at
+                tr.original_finished_at = tr.finished_at
             # Issue #99: 将选中重试版本的执行结果同步到 task run，
             # 确保左侧任务树状态、退出码、错误和日志路径都反映最终版本。
             tr.status = selected.status
@@ -939,15 +991,35 @@ class PipelineService:
             tr.log_path = selected.log_path
             tr.started_at = selected.started_at
             tr.finished_at = selected.finished_at
+        elif tr.original_status is not None:
+            # v2 (2026-12): selected_retry_id=None 表示选回 v0；旧实现只改了
+            # selected_retry_id 而不恢复状态，v0 永远显示最近一次重试结果。
+            tr.status = tr.original_status
+            tr.exit_code = tr.original_exit_code
+            tr.error = tr.original_error
+            tr.log_path = tr.original_log_path
+            tr.started_at = tr.original_started_at
+            tr.finished_at = tr.original_finished_at
         session.add(tr)
         await session.commit()
 
         all_tr = await task_repo.list_task_runs(run_id)
-        all_failed_or_cancelled = all(t.status in (TaskStatus.SUCCESS, TaskStatus.SKIPPED) for t in all_tr)
-        if all_failed_or_cancelled:
-            run = await run_repo.get_run(run_id)
-            if run:
-                await run_repo.update_run_status(run_id, RunStatus.SUCCESS)
+        run = await run_repo.get_run(run_id)
+        if run:
+            # v2 (2026-12): 选择报告版本后重算 run 状态；旧实现只在全成功时改 SUCCESS，
+            # 选中失败重试后 run 仍显示 success。仅当所有任务已终态时重算。
+            terminal = all(t.status not in (TaskStatus.PENDING, TaskStatus.RUNNING) for t in all_tr)
+            if terminal and all_tr:
+                if all(t.status in (TaskStatus.SUCCESS, TaskStatus.SKIPPED) for t in all_tr):
+                    new_status = RunStatus.SUCCESS
+                elif any(t.status in (TaskStatus.SUCCESS, TaskStatus.SKIPPED) for t in all_tr):
+                    new_status = RunStatus.PARTIAL
+                elif all(t.status == TaskStatus.CANCELLED for t in all_tr) and run.status == RunStatus.CANCELLED:
+                    new_status = RunStatus.CANCELLED
+                else:
+                    new_status = RunStatus.FAILED
+                if run.status != new_status:
+                    await run_repo.update_run_status(run_id, new_status)
 
         ver_label = selected.retry_version if selected_retry_id and selected else 0
         logger.info(t("Selected retry report for '{task}': version {ver}", task=task_name, ver=ver_label))
@@ -974,7 +1046,11 @@ class PipelineService:
             run = await run_repo.get_run(run_id)
 
         # v0（首次执行）的 command/cwd 不在 task_runs 表内，从运行时快照解析
-        v0_meta = self._resolve_v0_task_meta(run) if run else {}
+        v0_meta = (
+            self._resolve_v0_task_meta(run, await self._resolve_run_project_workdir(run))
+            if run
+            else {}
+        )
 
         # 构建原始 TaskRun 的 v0 条目
         task_run_map: dict[str, TaskRun] = {tr.task_name: tr for tr in task_runs}
@@ -985,6 +1061,21 @@ class PipelineService:
                 grouped[task_name] = []
             # 原始执行作为 v0
             v0_command, v0_cwd = v0_meta.get(task_name, ("", ""))
+            # v2 (2026-12): 若当前显示的是某次重试版本，v0 条目仍应使用原始快照字段
+            if tr.original_status is not None:
+                v0_status = tr.original_status
+                v0_exit_code = tr.original_exit_code
+                v0_error = tr.original_error
+                v0_log_path = tr.original_log_path
+                v0_started_at = tr.original_started_at
+                v0_finished_at = tr.original_finished_at
+            else:
+                v0_status = tr.status
+                v0_exit_code = tr.exit_code
+                v0_error = tr.error
+                v0_log_path = tr.log_path
+                v0_started_at = tr.started_at
+                v0_finished_at = tr.finished_at
             grouped[task_name].append(
                 {
                     "id": tr.id,
@@ -993,15 +1084,15 @@ class PipelineService:
                     "task_name": tr.task_name,
                     "subpipeline_name": tr.subpipeline_name,
                     "retry_version": 0,
-                    "status": tr.status.value if hasattr(tr.status, "value") else tr.status,
+                    "status": v0_status.value if hasattr(v0_status, "value") else v0_status,
                     "command": v0_command,
                     "original_command": v0_command,
                     "cwd": v0_cwd,
-                    "log_path": tr.log_path,
-                    "exit_code": tr.exit_code,
-                    "error": tr.error,
-                    "started_at": _ensure_utc(tr.started_at),
-                    "finished_at": _ensure_utc(tr.finished_at),
+                    "log_path": v0_log_path,
+                    "exit_code": v0_exit_code,
+                    "error": v0_error,
+                    "started_at": _ensure_utc(v0_started_at),
+                    "finished_at": _ensure_utc(v0_finished_at),
                     "created_at": _ensure_utc(tr.created_at),
                 }
             )
@@ -1037,11 +1128,14 @@ class PipelineService:
 
         return {"task_retries": grouped, "selected": selected}
 
-    async def get_retry_record(self, retry_id: str) -> dict | None:
+    async def get_retry_record(self, retry_id: str, run_id: str | None = None) -> dict | None:
         async with get_session_factory()() as session:
             retry_repo = RetryRecordRepository(session)
             r = await retry_repo.get_retry_record(retry_id)
             if r is None:
+                return None
+            # v2 (2026-12): retry 子资源必须校验属于 URL 中的 run，防止跨 run 读取
+            if run_id is not None and r.run_id != run_id:
                 return None
             return {
                 "id": r.id,
@@ -1062,11 +1156,13 @@ class PipelineService:
                 "created_at": _ensure_utc(r.created_at),
             }
 
-    async def get_retry_command(self, retry_id: str) -> dict | None:
+    async def get_retry_command(self, retry_id: str, run_id: str | None = None) -> dict | None:
         async with get_session_factory()() as session:
             retry_repo = RetryRecordRepository(session)
             r = await retry_repo.get_retry_record(retry_id)
             if r is None:
+                return None
+            if run_id is not None and r.run_id != run_id:
                 return None
 
             resolved_cmd = r.command or r.original_command
@@ -1080,11 +1176,13 @@ class PipelineService:
                 "status": r.status.value if hasattr(r.status, "value") else r.status,
             }
 
-    async def update_retry_command(self, retry_id: str, command: str) -> dict:
+    async def update_retry_command(self, retry_id: str, command: str, run_id: str | None = None) -> dict:
         async with get_session_factory()() as session:
             retry_repo = RetryRecordRepository(session)
             r = await retry_repo.get_retry_record(retry_id)
             if r is None:
+                raise ValueError(t("Retry record not found"))
+            if run_id is not None and r.run_id != run_id:
                 raise ValueError(t("Retry record not found"))
             if r.status != TaskStatus.PENDING:
                 raise ValueError(t("Retry command can only be edited when pending"))
@@ -1098,7 +1196,9 @@ class PipelineService:
             if run is None:
                 raise ValueError("Run not found")
 
-        resolved = self._load_resolved_pipeline(run)
+        resolved = self._load_resolved_pipeline(
+            run, project_workdir=await self._resolve_run_project_workdir(run)
+        )
         if resolved is None:
             if not run.pipeline_id:
                 raise ValueError(t("Run has no pipeline snapshot, retry is not available"))
@@ -1119,7 +1219,6 @@ class PipelineService:
         for level_idx, level in enumerate(levels):
             for t_name in level:
                 if t_name == task_name or t_name in deps:
-                    task_obj = resolved.get_task_by_name(t_name.split(".", 1)[1])
                     is_upstream = t_name in deps
                     tree.append(
                         DependencyNode(
@@ -1155,6 +1254,9 @@ class PipelineService:
         """
         import yaml
 
+        if project_workdir is not None and not isinstance(project_workdir, Path):
+            # 防御：调用方可能传 project_id 查出的 str 路径
+            project_workdir = Path(project_workdir)
         snapshot_content = getattr(run, "snapshot_content", None)
         if not snapshot_content:
             logger.error("Run %s has no snapshot_content in DB", run.id)
@@ -1172,7 +1274,7 @@ class PipelineService:
             run_env = env or {}
             # 提取 pipeline 自身的 config.env，合并到 env 中
             # 与 PipelineLoader.load() 保持一致：config.env 可在命令中通过 ${env.X} 引用
-            config_env = (data.get("config") or {}).get("env") or {}
+            config_env = extract_top_env(data)
             if isinstance(config_env, dict) and config_env:
                 merged = dict(config_env)
                 merged.update(run_env)
@@ -1190,7 +1292,17 @@ class PipelineService:
             logger.error("Failed to parse pipeline snapshot for run %s: %s", run.id, traceback.format_exc())
             return None
 
-    def _resolve_v0_task_meta(self, run) -> dict[str, tuple[str, str]]:
+    @staticmethod
+    async def _resolve_run_project_workdir(run) -> str | None:
+        """按 run.project_id 查询项目 workdir（无 project_id/项目不存在返回 None）。"""
+        project_id = getattr(run, "project_id", None)
+        if not project_id:
+            return None
+        async with get_session_factory()() as session:
+            project = await ProjectRepository(session).get_project(project_id)
+        return project.workdir if project else None
+
+    def _resolve_v0_task_meta(self, run, project_workdir: str | None = None) -> dict[str, tuple[str, str]]:
         """解析 v0（首次执行）各任务的展示命令与 cwd，格式：{限定任务名: (command, cwd)}。
 
         设计决策：task_runs 表不存 command/cwd，v0 的这两个值只能从运行时快照解析，
@@ -1199,7 +1311,8 @@ class PipelineService:
         """
         run_params = json.loads(run.params) if isinstance(run.params, str) else (run.params or {})
         env = _extract_env_overrides(run_params)
-        project_workdir = getattr(run, "project_workdir", None)
+        if project_workdir is None:
+            project_workdir = getattr(run, "project_workdir", None)
         resolved = self._load_resolved_pipeline(
             run,
             env=env,
@@ -1288,6 +1401,19 @@ class PipelineService:
                             qt.depends_on = list(qt.depends_on) + dep_tasks
 
         return qualified_tasks
+
+    @staticmethod
+    def _find_qualified_task(resolved: ResolvedPipeline, qualified_name: str) -> ResolvedTask | None:
+        """按 "子流水线.任务" 精确查找任务。
+
+        v2 (2026-12): 旧实现按短任务名 get_task_by_name，多子流水线存在同名任务时
+        会命中第一个，导致重试记录的命令/cwd/类型校验取到错误子流水线的任务。
+        """
+        for sub in resolved.subpipelines:
+            for task in sub.tasks:
+                if f"{sub.name}.{task.name}" == qualified_name:
+                    return task
+        return None
 
     @staticmethod
     def _resolve_template(command: str, env: dict[str, str]) -> str:

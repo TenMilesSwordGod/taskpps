@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import html as html_lib
 import json
 import logging
 from datetime import datetime, timezone
@@ -118,6 +119,8 @@ def _generate_html(stats: dict, pipeline_name: str) -> str:
     total_c = s["total_count"]
     pass_pct = f"{(pass_c / max(total_c, 1) * 100):.1f}%"
     is_success = s["status"] == "success"
+    # v2 (2026-12): pipeline_name 来自用户 YAML，直接拼进 HTML/属性会形成存储型 XSS
+    safe_pipeline_name = html_lib.escape(str(pipeline_name), quote=True)
 
     status_color = {"success": "#059669", "failed": "#dc2626", "partial": "#d97706", "cancelled": "#9ca3af", "running": "#2563eb", "pending": "#6b7280"}.get(s["status"], "#6b7280")
     status_bg = {"success": "#ecfdf5", "failed": "#fef2f2", "partial": "#fffbeb", "cancelled": "#f9fafb", "running": "#eff6ff", "pending": "#f3f4f6"}.get(s["status"], "#f3f4f6")
@@ -132,8 +135,16 @@ def _generate_html(stats: dict, pipeline_name: str) -> str:
     finished_raw = s.get("finished_at") or ""
     started_display = s.get("started_display") or started_raw or "-"
     finished_display = s.get("finished_display") or finished_raw or "-"
-    started_title = f' title="{started_raw}"' if started_raw and s.get("started_display") else ""
-    finished_title = f' title="{finished_raw}"' if finished_raw and s.get("finished_display") else ""
+    started_title = (
+        f' title="{html_lib.escape(str(started_raw), quote=True)}"'
+        if started_raw and s.get("started_display")
+        else ""
+    )
+    finished_title = (
+        f' title="{html_lib.escape(str(finished_raw), quote=True)}"'
+        if finished_raw and s.get("finished_display")
+        else ""
+    )
 
     # v2 (2026-09): 移除与统计卡片完全重复的「指标/数量/占比」表格，避免信息冗余
     # v2 (2026-09): 所有 CSS 选择器限定在 .taskpps-result 下，防止内嵌 web 页面时
@@ -143,7 +154,7 @@ def _generate_html(stats: dict, pipeline_name: str) -> str:
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Pipeline Result - {pipeline_name}</title>
+<title>Pipeline Result - {safe_pipeline_name}</title>
 <style>
   .taskpps-result,.taskpps-result *,.taskpps-result *::before,.taskpps-result *::after{{box-sizing:border-box;margin:0;padding:0}}
   .taskpps-result{{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;background:#fff;color:#292524;line-height:1.5;-webkit-font-smoothing:antialiased;max-width:640px;margin:24px auto;border:1px solid #f0efed;border-radius:14px;box-shadow:0 1px 2px rgba(0,0,0,.04),0 4px 16px rgba(0,0,0,.05);overflow:hidden}}
@@ -172,7 +183,7 @@ def _generate_html(stats: dict, pipeline_name: str) -> str:
 <body>
 <div class="taskpps-result">
   <div class="tr-hero">
-    <div class="tr-title">{pipeline_name}</div>
+    <div class="tr-title">{safe_pipeline_name}</div>
     <span class="tr-badge"><span class="icon">{status_icon}</span>{s["status_display"]}</span>
   </div>
   <div class="tr-metrics">

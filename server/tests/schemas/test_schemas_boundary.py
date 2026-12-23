@@ -235,18 +235,20 @@ class TestDuplicateTaskNameBoundary:
 class TestCreateRunRequestBoundary:
     @pytest.mark.zentao("TC-S0706", domain="server/schemas", priority="P2")
     def test_pipeline_required(self):
+        # v1 (2026-12): Phase 2 起必填字段是 definition_id（替代 pipeline 路径）；
+        # 保留旧用例名以维持 TEST_CASE_INVENTORY 映射。
         with pytest.raises(ValidationError):
             CreateRunRequest()
 
     @pytest.mark.zentao("TC-S0707", domain="server/schemas", priority="P2")
     def test_params_default(self):
-        req = CreateRunRequest(pipeline="test")
+        req = CreateRunRequest(definition_id="def-1")
         assert req.params == {}
 
     @pytest.mark.zentao("TC-S0708", domain="server/schemas", priority="P2")
     def test_params_complex(self):
         req = CreateRunRequest(
-            pipeline="test",
+            definition_id="def-1",
             params={"nested": {"key": "value"}, "list": [1, 2, 3]},
         )
         assert req.params["nested"]["key"] == "value"
@@ -272,22 +274,24 @@ class TestCleanRequestBoundary:
 class TestCreateTriggerRequestBoundary:
     @pytest.mark.zentao("TC-S0711", domain="server/schemas", priority="P2")
     def test_pipeline_file_required(self):
+        # v1 (2026-12): CreateTriggerRequest 必填 definition_id（替代 pipeline_file）；
+        # 保留旧用例名以维持 TEST_CASE_INVENTORY 映射。
         with pytest.raises(ValidationError):
             CreateTriggerRequest()
 
     @pytest.mark.zentao("TC-S0712", domain="server/schemas", priority="P2")
     def test_type_default(self):
-        req = CreateTriggerRequest(pipeline_file="deploy.yaml")
+        req = CreateTriggerRequest(definition_id="def-1")
         assert req.type == TriggerType.CRON
 
     @pytest.mark.zentao("TC-S0713", domain="server/schemas", priority="P1")
     def test_config_default(self):
-        req = CreateTriggerRequest(pipeline_file="deploy.yaml")
+        req = CreateTriggerRequest(definition_id="def-1")
         assert req.config == {}
 
     @pytest.mark.zentao("TC-S0714", domain="server/schemas", priority="P2")
     def test_enabled_default(self):
-        req = CreateTriggerRequest(pipeline_file="deploy.yaml")
+        req = CreateTriggerRequest(definition_id="def-1")
         assert req.enabled is True
 
     @pytest.mark.zentao("TC-S0715", domain="server/schemas", priority="P2")
@@ -295,7 +299,7 @@ class TestCreateTriggerRequestBoundary:
         req = CreateTriggerRequest(
             type=TriggerType.CRON,
             config={"schedule": "* * * * *"},
-            pipeline_file="deploy.yaml",
+            definition_id="def-1",
             enabled=False,
         )
         assert req.enabled is False

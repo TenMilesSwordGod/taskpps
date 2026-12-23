@@ -1,5 +1,7 @@
 """Issue #106: PipelineConfig max_parallel → max_concurrent_runs 向后兼容测试"""
 
+import pytest
+
 from taskpps.schemas.pipeline import PipelineConfig
 
 
@@ -63,4 +65,3 @@ class TestPipelineConfigMaxConcurrentTasks:
         cfg = PipelineConfig(max_concurrent_tasks=3)
         data = cfg.model_dump()
         assert data["max_concurrent_tasks"] == 3
-

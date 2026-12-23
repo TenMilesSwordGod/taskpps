@@ -27,6 +27,50 @@ def get_artifacts_dir(run_id: str) -> Path:
     return artifacts_dir
 
 
+def _validate_artifact_component(value: str, label: str) -> str:
+    """校验 artifact 的 task_name/相对路径片段，拒绝路径穿越与绝对路径。"""
+    if (
+        not isinstance(value, str)
+        or not value
+        or "\x00" in value
+        or value.startswith("/")
+        or value.startswith("\\")
+        or "\\" in value
+    ):
+        raise ValueError(f"Invalid artifact {label}: {value!r}")
+    if "/" in value:
+        return value
+    if value in (".", ".."):
+        raise ValueError(f"Invalid artifact {label}: {value!r}")
+    return value
+
+
+def safe_artifact_path(base: Path, task_name: str, rel_path: str = "") -> Path:
+    """把 (base, task_name, rel_path) 安全拼成绝对路径。
+
+    v2 (2026-12): 之前直接 base / task_name / path，`..` 可写到 artifacts 目录之外
+    （上传/提升写越界、下载/zip 读越界）。这里逐段拒绝 `..`/绝对路径，并用
+    resolve+relative_to 二次保证结果仍位于 base 内。
+    """
+    task_name = _validate_artifact_component(task_name, "task_name")
+    if "/" in task_name:
+        raise ValueError(f"Invalid artifact task_name: {task_name!r}")
+    segments: list[str] = []
+    if rel_path:
+        rel_path = _validate_artifact_component(rel_path, "path")
+        for seg in rel_path.split("/"):
+            if seg in ("", ".", ".."):
+                raise ValueError(f"Invalid artifact path: {rel_path!r}")
+            segments.append(seg)
+    base_resolved = base.resolve()
+    candidate = base_resolved.joinpath(task_name, *segments).resolve()
+    try:
+        candidate.relative_to(base_resolved)
+    except ValueError as exc:
+        raise ValueError(f"Artifact path escapes root: {task_name}/{rel_path}") from exc
+    return candidate
+
+
 def _guess_content_type(path: str) -> str:
     ct, _ = mimetypes.guess_type(path)
     return ct or "application/octet-stream"
@@ -93,6 +137,9 @@ def resolve_artifact_ref(
 ) -> Path | None:
     """Resolve an artifact reference to an absolute filesystem path."""
     run_id = ref.run_id or current_run_id
+    # v2 (2026-12): run_id 来自 YAML 引用，必须禁止路径分隔符/.. 穿越
+    if not isinstance(run_id, str) or not run_id or any(ch in run_id for ch in ("/", "\\")) or ".." in run_id:
+        return None
     artifacts_dir = get_artifacts_dir(run_id)
 
     task_name = ref.task_name
@@ -101,7 +148,11 @@ def resolve_artifact_ref(
     elif current_subpipeline:
         task_name = f"{current_subpipeline}.{ref.task_name}"
 
-    artifact_path = artifacts_dir / task_name / ref.path
+    try:
+        artifact_path = safe_artifact_path(artifacts_dir, task_name, ref.path)
+    except ValueError:
+        logger.warning("Refusing unsafe artifact path: task=%s path=%s", task_name, ref.path)
+        return None
     if artifact_path.exists():
         return artifact_path
     return None
@@ -167,14 +218,14 @@ async def collect_default_artifacts(
 
     async with get_session_factory()() as session:
         repo = ArtifactRepository(session)
-        await repo.create_artifact(
+        await repo.upsert_artifact(
             run_id=run_id,
             task_name="default",
             path="log.txt",
             size=log_path.stat().st_size,
             content_type="text/plain",
         )
-        await repo.create_artifact(
+        await repo.upsert_artifact(
             run_id=run_id,
             task_name="default",
             path="meta.json",
@@ -192,7 +243,7 @@ async def collect_task_artifacts(
     """Collect declared artifacts for a task after execution."""
     collected: list[ArtifactItem] = []
     artifacts_dir = get_artifacts_dir(run_id)
-    task_artifacts_dir = artifacts_dir / task_name
+    task_artifacts_dir = safe_artifact_path(artifacts_dir, task_name)
     task_artifacts_dir.mkdir(parents=True, exist_ok=True)
 
     async with get_session_factory()() as session:
@@ -209,7 +260,8 @@ async def collect_task_artifacts(
                 resolved = workdir / path_pattern
                 if resolved.is_dir():
                     zip_name = path_pattern.rstrip("/") + ".zip"
-                    zip_path = task_artifacts_dir / zip_name
+                    zip_path = safe_artifact_path(artifacts_dir, task_name, zip_name)
+                    zip_path.parent.mkdir(parents=True, exist_ok=True)
                     _zip_directory(resolved, zip_path)
                     item = ArtifactItem(
                         task_name=task_name,
@@ -218,7 +270,7 @@ async def collect_task_artifacts(
                         mtime=datetime.now(timezone.utc),
                         content_type="application/zip",
                     )
-                    await repo.create_artifact(
+                    await repo.upsert_artifact(
                         run_id=run_id,
                         task_name=task_name,
                         path=zip_name,
@@ -231,7 +283,8 @@ async def collect_task_artifacts(
             for src in matches:
                 if src.is_dir():
                     zip_name = src.name + ".zip"
-                    zip_path = task_artifacts_dir / zip_name
+                    zip_path = safe_artifact_path(artifacts_dir, task_name, zip_name)
+                    zip_path.parent.mkdir(parents=True, exist_ok=True)
                     _zip_directory(src, zip_path)
                     item = ArtifactItem(
                         task_name=task_name,
@@ -240,7 +293,7 @@ async def collect_task_artifacts(
                         mtime=datetime.now(timezone.utc),
                         content_type="application/zip",
                     )
-                    await repo.create_artifact(
+                    await repo.upsert_artifact(
                         run_id=run_id,
                         task_name=task_name,
                         path=zip_name,
@@ -248,7 +301,8 @@ async def collect_task_artifacts(
                         content_type="application/zip",
                     )
                 else:
-                    dst = task_artifacts_dir / src.name
+                    dst = safe_artifact_path(artifacts_dir, task_name, src.name)
+                    dst.parent.mkdir(parents=True, exist_ok=True)
                     dst.write_bytes(src.read_bytes())
                     item = ArtifactItem(
                         task_name=task_name,
@@ -257,7 +311,7 @@ async def collect_task_artifacts(
                         mtime=datetime.now(timezone.utc),
                         content_type=_guess_content_type(src.name),
                     )
-                    await repo.create_artifact(
+                    await repo.upsert_artifact(
                         run_id=run_id,
                         task_name=task_name,
                         path=src.name,
@@ -290,11 +344,11 @@ async def promote_artifact(
         raise FileNotFoundError(f"Source file not found: {source_path}")
 
     artifacts_dir = get_artifacts_dir(run_id)
-    task_dir = artifacts_dir / task_name
+    task_dir = safe_artifact_path(artifacts_dir, task_name)
     task_dir.mkdir(parents=True, exist_ok=True)
 
     filename = src.name
-    dst = task_dir / filename
+    dst = safe_artifact_path(artifacts_dir, task_name, filename)
 
     async with get_session_factory()() as session:
         repo = ArtifactRepository(session)
@@ -338,7 +392,7 @@ async def upload_artifacts(
 ) -> list[ArtifactItem]:
     """Upload artifacts from remote agent."""
     artifacts_dir = get_artifacts_dir(run_id)
-    task_dir = artifacts_dir / task_name
+    task_dir = safe_artifact_path(artifacts_dir, task_name)
     task_dir.mkdir(parents=True, exist_ok=True)
 
     results: list[ArtifactItem] = []
@@ -347,12 +401,12 @@ async def upload_artifacts(
         repo = ArtifactRepository(session)
 
         for file_path, content in files:
-            dst = task_dir / file_path
+            dst = safe_artifact_path(artifacts_dir, task_name, file_path)
             dst.parent.mkdir(parents=True, exist_ok=True)
             dst.write_bytes(content)
 
             ct = _guess_content_type(file_path)
-            await repo.create_artifact(
+            await repo.upsert_artifact(
                 run_id=run_id,
                 task_name=task_name,
                 path=file_path,
@@ -375,7 +429,10 @@ async def upload_artifacts(
 def get_artifact_file_path(run_id: str, task_name: str, path: str) -> Path | None:
     """Get the absolute file path for an artifact."""
     artifacts_dir = get_artifacts_dir(run_id)
-    file_path = artifacts_dir / task_name / path
+    try:
+        file_path = safe_artifact_path(artifacts_dir, task_name, path)
+    except ValueError:
+        return None
     if file_path.exists() and file_path.is_file():
         return file_path
     return None

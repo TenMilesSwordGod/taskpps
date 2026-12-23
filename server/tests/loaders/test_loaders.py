@@ -7,22 +7,36 @@ from taskpps.loaders.credential_loader import CredentialLoader
 from taskpps.loaders.pipeline_loader import PipelineLoader, resolve_task_env_vars, substitute_env_vars
 
 
+def _tasks(spec):
+    """取 PipelineYAML 的顶层任务列表。
+
+    v1 (2026-12): 顶层 tasks 在加载后已归一化进 pipelines[0].tasks，
+    spec.tasks 恒为 None；测试仍按原有「顶层任务」语义断言，
+    避免每处都重复展开 pipelines[0]。
+    """
+    if spec.tasks is not None:
+        return spec.tasks
+    assert spec.pipelines, "PipelineYAML 应至少归一化出一个子流水线"
+    return spec.pipelines[0].tasks
+
+
 class TestPipelineLoader:
     @pytest.mark.zentao("TC-S0811", domain="server/loaders", priority="P2")
     def test_load(self, setup_project, tmp_project):
         loader = PipelineLoader(tmp_project / "pipelines")
         spec = loader.load("deploy.yaml")
         assert spec.name == "deploy"
-        assert len(spec.tasks) == 2
-        assert spec.tasks[0].name == "step1"
-        assert spec.tasks[1].depends_on == ["step1"]
+        tasks = _tasks(spec)
+        assert len(tasks) == 2
+        assert tasks[0].name == "step1"
+        assert tasks[1].depends_on == ["step1"]
 
     @pytest.mark.zentao("TC-S0812", domain="server/loaders", priority="P2")
     def test_load_with_pipelines_prefix(self, setup_project, tmp_project):
         loader = PipelineLoader(tmp_project / "pipelines")
         spec = loader.load("pipelines/deploy.yaml")
         assert spec.name == "deploy"
-        assert len(spec.tasks) == 2
+        assert len(_tasks(spec)) == 2
 
         spec2 = loader.load("pipelines/simple.yaml")
         assert spec2.name == "simple"
@@ -37,7 +51,7 @@ class TestPipelineLoader:
             loader = PipelineLoader(tmp_project / "pipelines")
             spec = loader.load("pipelines/nested/inner.yaml")
             assert spec.name == "inner"
-            assert spec.tasks[0].name == "t1"
+            assert _tasks(spec)[0].name == "t1"
         finally:
             nested_yaml.unlink()
             subdir.rmdir()
@@ -82,7 +96,7 @@ class TestPipelineLoader:
         loader = PipelineLoader(pipelines_dir)
         spec = loader.load("env_test.yaml", env={"MY_VAR": "resolved_value"})
         assert spec.options.env["KEY"] == "resolved_value"
-        assert spec.tasks[0].command == "echo resolved_value"
+        assert _tasks(spec)[0].command == "echo resolved_value"
 
     @pytest.mark.zentao("TC-S0819", domain="server/loaders", priority="P2")
     def test_load_absolute_path(self, tmp_path):
@@ -387,7 +401,7 @@ tasks:
             loader = PipelineLoader(pipelines_dir)
             # 没有传入 env 参数!
             spec = loader.load("env_prefix_test.yaml")
-            assert spec.tasks[0].command == "echo sys_value settings_value ${env.MISSING}"
+            assert _tasks(spec)[0].command == "echo sys_value settings_value ${env.MISSING}"
         finally:
             taskpps.config._settings = original_settings
 
@@ -416,7 +430,7 @@ tasks:
             # 传入 env 参数,包含与 settings.env 重叠的变量
             spec = loader.load("env_priority_test.yaml", env={"PARAM_ENV": "param_value", "OVERLAPPED": "param_val"})
             # 优先级:传入的 env > settings.env > os.environ
-            assert spec.tasks[0].command == "echo param_value settings_value sys_value param_val"
+            assert _tasks(spec)[0].command == "echo param_value settings_value sys_value param_val"
         finally:
             taskpps.config._settings = original_settings
 
@@ -436,7 +450,7 @@ tasks:
         loader = PipelineLoader(pipelines_dir)
         # 没有传入 env 参数
         spec = loader.load("always_substitute.yaml")
-        assert spec.tasks[0].command == "echo os_value"
+        assert _tasks(spec)[0].command == "echo os_value"
 
     @pytest.mark.zentao("TC-S0838", domain="server/loaders", priority="P1")
     def test_no_env_prefix_also_uses_settings_and_os(self, tmp_path, monkeypatch):
@@ -465,7 +479,7 @@ tasks:
             spec = loader.load(
                 "no_prefix_test.yaml", env={"PARAM_NO_PREFIX": "param_no_prefix", "OVERLAP_NO_PREFIX": "param_np"}
             )
-            assert spec.tasks[0].command == "echo param_no_prefix settings_no_prefix sys_no_prefix param_np"
+            assert _tasks(spec)[0].command == "echo param_no_prefix settings_no_prefix sys_no_prefix param_np"
         finally:
             taskpps.config._settings = original_settings
 
@@ -489,8 +503,9 @@ tasks:
         )
         loader = PipelineLoader(pipelines_dir)
         spec = loader.load("config_env_test.yaml")
-        assert spec.tasks[0].command == "echo 192.168.1.100"
-        assert spec.tasks[1].command == "echo staging 192.168.1.100"
+        tasks = _tasks(spec)
+        assert tasks[0].command == "echo 192.168.1.100"
+        assert tasks[1].command == "echo staging 192.168.1.100"
 
     @pytest.mark.zentao("TC-S0840", domain="server/loaders", priority="P1")
     def test_config_env_not_overriding_params_env(self, tmp_path):
@@ -510,7 +525,7 @@ tasks:
         loader = PipelineLoader(pipelines_dir)
         spec = loader.load("priority_test.yaml", env={"KEY": "param_val"})
         # params.env 应优先于 config.env
-        assert spec.tasks[0].command == "echo param_val"
+        assert _tasks(spec)[0].command == "echo param_val"
 
     @pytest.mark.zentao("TC-S0841", domain="server/loaders", priority="P2")
     def test_agent_variable_substitution_with_project_dir(self, tmp_path):
@@ -538,7 +553,7 @@ tasks:
 
         loader = PipelineLoader(pipelines_dir)
         spec = loader.load("agent_var_test.yaml")
-        assert spec.tasks[0].command == "echo host=192.168.1.100 port=2222"
+        assert _tasks(spec)[0].command == "echo host=192.168.1.100 port=2222"
 
     @pytest.mark.zentao("TC-S0842", domain="server/loaders", priority="P2")
     def test_agent_variable_substitution_with_explicit_project_workdir(self, tmp_path):
@@ -567,7 +582,7 @@ tasks:
         # 使用 PipelineLoader(base_dir=pipelines_dir), 显式传入 project_workdir
         loader = PipelineLoader(pipelines_dir)
         spec = loader.load("agent_test.yaml", project_workdir=project_dir)
-        assert spec.tasks[0].command == "connect 10.0.0.1:3306"
+        assert _tasks(spec)[0].command == "connect 10.0.0.1:3306"
 
     @pytest.mark.zentao("TC-S0843", domain="server/loaders", priority="P2")
     def test_agent_variable_substitution_fallback_to_websocket_connection(self, tmp_path):
@@ -613,7 +628,7 @@ tasks:
         with patch("taskpps.services.agent_manager.AgentManager.instance", return_value=mock_manager):
             loader = PipelineLoader(pipelines_dir)
             spec = loader.load("ws_agent_test.yaml", project_workdir=project_dir)
-            assert spec.tasks[0].command == "echo host=ws-host-10.98.72.23"
+            assert _tasks(spec)[0].command == "echo host=ws-host-10.98.72.23"
 
     @pytest.mark.zentao("TC-S0844", domain="server/loaders", priority="P1")
     def test_agent_variable_substitution_no_config_no_connection_returns_original(self, tmp_path):
@@ -645,7 +660,7 @@ tasks:
             loader = PipelineLoader(pipelines_dir)
             spec = loader.load("missing_agent_test.yaml", project_workdir=project_dir)
             # 未找到 agent，保留原文本
-            assert spec.tasks[0].command == "echo host=${agent:missing-agent.host}"
+            assert _tasks(spec)[0].command == "echo host=${agent:missing-agent.host}"
 
 
 class TestResolveTaskEnvVars:
@@ -694,4 +709,3 @@ class TestResolveTaskEnvVars:
 
     def test_non_dict_passthrough(self):
         assert resolve_task_env_vars("not-a-dict", {}) == "not-a-dict"
-

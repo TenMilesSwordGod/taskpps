@@ -12,14 +12,14 @@ from sse_starlette.sse import EventSourceResponse
 
 from taskpps.config import build_pipeline_log_path, get_logs_dir
 from taskpps.db.engine import get_session_factory
-from taskpps.db.repository import RetryRecordRepository, RunRepository, TaskRunRepository
+from taskpps.db.repository import ProjectRepository, RetryRecordRepository, RunRepository, TaskRunRepository
 from taskpps.events.bus import (
     SIGNAL_TASK_FINISHED,
     SIGNAL_TASK_STARTED,
     get_event_bus,
 )
 from taskpps.i18n import t
-from taskpps.loaders.pipeline_loader import resolve_task_env_vars, substitute_env_vars
+from taskpps.loaders.pipeline_loader import extract_top_env, resolve_task_env_vars, substitute_env_vars
 from taskpps.schemas.pipeline import PipelineYAML
 from taskpps.schemas.run import (
     BatchSelectReportRequest,
@@ -45,7 +45,7 @@ router = APIRouter(prefix="/runs", tags=["runs"])
 _pipeline_service = PipelineService()
 
 
-def _resolve_snapshot_vars(data: dict, run) -> dict:
+def _resolve_snapshot_vars(data: dict, run, project_workdir: str | None = None) -> dict:
     """解析快照中的变量，使返回的“执行时版本”与真实执行命令一致。
 
     为什么这么写：此前直接把原始 params 当作 env 传给 substitute_env_vars，导致
@@ -57,9 +57,10 @@ def _resolve_snapshot_vars(data: dict, run) -> dict:
     """
     params = json.loads(run.params) if isinstance(run.params, str) else (run.params or {})
     env_overrides = _extract_env_overrides(params)
-    project_workdir = getattr(run, "project_workdir", None)
+    if project_workdir is None:
+        project_workdir = getattr(run, "project_workdir", None)
     workdir = Path(project_workdir) if project_workdir else None
-    config_env = (data.get("config") or {}).get("env") or {}
+    config_env = extract_top_env(data)
     data = substitute_env_vars(data, {**config_env, **env_overrides}, workdir)
     return resolve_task_env_vars(data, env_overrides, workdir)
 
@@ -129,6 +130,37 @@ def _read_log_lines(log_path: Path, position: int = 0, include_partial: bool = F
     lines = [line.rstrip("\r") for line in lines]
 
     return lines, position + cut
+
+
+def _tail_lines_from_file(log_path: Path, tail: int) -> str:
+    """按行返回文件末尾 tail 行。
+
+    v2 (2026-12): 旧实现按 tail*256 字节截断再 lines[1:] 丢首行；遇到超长单行
+    （如 5000 字符的 JSON 日志）时唯一一行被整体丢掉，返回空串。这里从文件末尾
+    分块反向读取，直到拿到 tail+1 个换行或文件开头，再按行切取最后 tail 行。
+    """
+    with open(log_path, "rb") as f:
+        f.seek(0, 2)
+        size = f.tell()
+        if size <= 0:
+            return ""
+        data = b""
+        pos = size
+        # 最多读 8MB，避免无换行的超大文件把内存打满
+        max_bytes = 8 * 1024 * 1024
+        while pos > 0 and data.count(b"\n") <= tail and len(data) < max_bytes:
+            chunk = min(64 * 1024, pos, max_bytes - len(data))
+            pos -= chunk
+            f.seek(pos)
+            data = f.read(chunk) + data
+    text = _decode_log_bytes(data)
+    lines = text.split("\n")
+    if text.endswith("\n"):
+        lines = lines[:-1]
+    # 文件只读了尾部（pos>0）时首行可能被截断，丢弃
+    if pos > 0 and lines:
+        lines = lines[1:]
+    return "\n".join(lines[-tail:])
 
 
 @router.post("/", status_code=201)
@@ -214,25 +246,22 @@ async def get_run_logs(
         task_runs = [t for t in task_runs if t.task_name == task]
 
     if not task_runs:
+        if follow:
+            async def _empty_stream():
+                yield {"event": "done", "data": ""}
+
+            return EventSourceResponse(_empty_stream())
         return {"logs": {}}
 
     if not follow:
         result = {}
         for tr in task_runs:
-            log_path = Path(tr.log_path)
-            if log_path.exists():
+            # v2 (2026-12): log_path 为空时 Path("") 指向当前目录，exists() 为真后
+            # open(".") 抛 IsADirectoryError 导致 500；统一按“无日志”处理。
+            log_path = Path(tr.log_path) if tr.log_path else None
+            if log_path is not None and log_path.is_file():
                 if tail:
-                    with open(log_path, "rb") as f:
-                        f.seek(0, 2)
-                        file_size = f.tell()
-                        chunk_size = min(file_size, tail * 256)
-                        f.seek(max(0, file_size - chunk_size))
-                        raw = f.read()
-                        text = _decode_log_bytes(raw)
-                        lines = text.split("\n")
-                        if file_size > chunk_size:
-                            lines = lines[1:]
-                        result[tr.task_name] = "\n".join(lines[-tail:])
+                    result[tr.task_name] = _tail_lines_from_file(log_path, tail)
                 else:
                     lines, _ = _read_log_lines(log_path, 0, include_partial=True)
                     result[tr.task_name] = "\n".join(lines)
@@ -243,7 +272,7 @@ async def get_run_logs(
     async def _log_stream():
         log_paths = {}
         for tr in task_runs:
-            log_paths[tr.task_name] = Path(tr.log_path)
+            log_paths[tr.task_name] = Path(tr.log_path) if tr.log_path else None
 
         positions = {name: 0 for name in log_paths}
         task_ids = {tr.task_name: tr.id for tr in task_runs}
@@ -261,14 +290,14 @@ async def get_run_logs(
         def _on_task_started(sender, **kwargs):
             if kwargs.get("run_id") == run_id:
                 task_name = kwargs.get("task")
-                if task_name:
+                if task_name and task_name in task_ids:
                     status_queue.put_nowait({"task_name": task_name, "status": "running"})
 
         def _on_task_finished(sender, **kwargs):
             if kwargs.get("run_id") == run_id:
                 task_name = kwargs.get("task")
                 status = kwargs.get("status")
-                if task_name and status:
+                if task_name and status and task_name in task_ids:
                     status_str = status.value if hasattr(status, "value") else str(status)
                     status_queue.put_nowait({"task_name": task_name, "status": status_str})
 
@@ -307,7 +336,7 @@ async def get_run_logs(
                         prev_statuses[task_name] = status_str
 
                 for task_name, log_path in log_paths.items():
-                    if not log_path.exists():
+                    if log_path is None or not log_path.is_file():
                         # v2 (2026-09): 终态任务可能永远不会生成日志文件（空命令失败、
                         # when 跳过、依赖失败跳过都不调用 executor）。只有非终态任务才
                         # 需要继续等待文件出现，否则 SSE 永不发送 done，"已连接"常驻。
@@ -406,32 +435,23 @@ async def get_run_console(
     log_path = build_pipeline_log_path(pipeline_id, pipeline_version, run_id)
     headers = {"Cache-Control": "private, max-age=30"}
 
-    if not log_path.exists():
+    if not log_path.is_file():
         return JSONResponse(
             content={"log_path": str(log_path), "content": "", "lines": 0, "exists": False},
             headers=headers,
         )
 
     if tail:
-        with open(log_path, "rb") as f:
-            f.seek(0, 2)
-            size = f.tell()
-            block = min(size, tail * 512)
-            f.seek(max(0, size - block))
-            raw = f.read()
-            text = _decode_log_bytes(raw)
-            lines = text.split("\n")
-            if size > block:
-                lines = lines[1:]
-            return JSONResponse(
-                content={
-                    "log_path": str(log_path),
-                    "content": "\n".join(lines[-tail:]),
-                    "lines": len(lines[-tail:]),
-                    "exists": True,
-                },
-                headers=headers,
-            )
+        content_tail = _tail_lines_from_file(log_path, tail)
+        return JSONResponse(
+            content={
+                "log_path": str(log_path),
+                "content": content_tail,
+                "lines": len(content_tail.split("\n")) if content_tail else 0,
+                "exists": True,
+            },
+            headers=headers,
+        )
 
     lines, _ = _read_log_lines(log_path, 0, include_partial=True)
     content = "\n".join(lines)
@@ -540,7 +560,7 @@ async def cancel_retry_run(run_id: str):
 # 以下是有动态 retry_id 的路由
 @router.get("/{run_id}/retry/{retry_id}")
 async def get_retry_record(run_id: str, retry_id: str):
-    result = await _pipeline_service.get_retry_record(retry_id)
+    result = await _pipeline_service.get_retry_record(retry_id, run_id=run_id)
     if result is None:
         raise HTTPException(status_code=404, detail=t("Retry record not found"))
     return result
@@ -562,42 +582,35 @@ async def get_retry_logs(
         record = await retry_repo.get_retry_record(retry_id)
         if record is None:
             raise HTTPException(status_code=404, detail=t("Retry record not found"))
-
-    log_path = Path(record.log_path)
-    if not log_path.exists():
-        return {"log_path": str(log_path), "content": "", "exists": False}
+        if record.run_id != run_id:
+            raise HTTPException(status_code=404, detail=t("Retry record not found"))
 
     if not follow:
+        log_path = Path(record.log_path) if record.log_path else None
+        if log_path is None or not log_path.is_file():
+            return {"log_path": record.log_path or "", "content": "", "exists": False}
         if tail:
-            with open(log_path, "rb") as f:
-                f.seek(0, 2)
-                file_size = f.tell()
-                chunk_size = min(file_size, tail * 256)
-                f.seek(max(0, file_size - chunk_size))
-                raw = f.read()
-                text = _decode_log_bytes(raw)
-                lines = text.split("\n")
-                if file_size > chunk_size:
-                    lines = lines[1:]
-                content = "\n".join(lines[-tail:])
+            content = _tail_lines_from_file(log_path, tail)
         else:
             lines, _ = _read_log_lines(log_path, 0, include_partial=True)
             content = "\n".join(lines)
         return {"log_path": str(log_path), "content": content, "exists": True}
+
+    from taskpps.models.run import TaskStatus
+
+    log_path = Path(record.log_path) if record.log_path else None
 
     async def _retry_log_stream():
         position = 0
         active = True
         flushed = False
         while active:
-            if not log_path.exists():
-                await asyncio.sleep(0.3)
-                continue
-            lines, new_pos = _read_log_lines(log_path, position)
-            if lines:
-                position = new_pos
-                for line in lines:
-                    yield {"event": "retry_log", "data": line}
+            if log_path is not None and log_path.is_file():
+                lines, new_pos = _read_log_lines(log_path, position)
+                if lines:
+                    position = new_pos
+                    for line in lines:
+                        yield {"event": "retry_log", "data": line}
             async with get_session_factory()() as session:
                 retry_repo = RetryRecordRepository(session)
                 record = await retry_repo.get_retry_record(retry_id)
@@ -608,7 +621,7 @@ async def get_retry_logs(
                 if not is_active:
                     active = False
                     # Issue #68: 任务结束后刷新剩余日志（含不完整行）
-                    if not flushed:
+                    if not flushed and log_path is not None and log_path.is_file():
                         flushed = True
                         lines, new_pos = _read_log_lines(log_path, position, include_partial=True)
                         if lines:
@@ -619,14 +632,12 @@ async def get_retry_logs(
                 await asyncio.sleep(0.3)
         yield {"event": "done", "data": ""}
 
-    from taskpps.models.run import TaskStatus
-
     return EventSourceResponse(_retry_log_stream())
 
 
 @router.get("/{run_id}/retry/{retry_id}/command", response_model=RetryCommandResponse)
 async def get_retry_command(run_id: str, retry_id: str):
-    result = await _pipeline_service.get_retry_command(retry_id)
+    result = await _pipeline_service.get_retry_command(retry_id, run_id=run_id)
     if result is None:
         raise HTTPException(status_code=404, detail=t("Retry record not found"))
     return result
@@ -635,7 +646,7 @@ async def get_retry_command(run_id: str, retry_id: str):
 @router.put("/{run_id}/retry/{retry_id}/command")
 async def update_retry_command(run_id: str, retry_id: str, body: UpdateRetryCommandRequest):
     try:
-        result = await _pipeline_service.update_retry_command(retry_id, body.command)
+        result = await _pipeline_service.update_retry_command(retry_id, body.command, run_id=run_id)
         return result
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
@@ -689,12 +700,19 @@ async def get_pipeline_snapshot(run_id: str):
         if run is None:
             raise HTTPException(status_code=404, detail=t("Run not found"))
 
+        # v2 (2026-12): 按 run 所属项目解析 credentials/agents，避免多项目读错目录
+        project_workdir = None
+        if getattr(run, "project_id", None):
+            project = await ProjectRepository(session).get_project(run.project_id)
+            if project is not None:
+                project_workdir = project.workdir
+
         # Phase 2: 优先从 DB 读取快照
         if getattr(run, "snapshot_content", None):
             data = yaml.safe_load(run.snapshot_content)
             if data is None:
                 raise HTTPException(status_code=404, detail=t("Pipeline snapshot is empty"))
-            data = _resolve_snapshot_vars(data, run)
+            data = _resolve_snapshot_vars(data, run, project_workdir)
             spec = PipelineYAML(**data)
             return spec.model_dump()
 
@@ -716,7 +734,7 @@ async def get_pipeline_snapshot(run_id: str):
         if data is None:
             raise HTTPException(status_code=404, detail=t("Pipeline snapshot is empty"))
 
-        data = _resolve_snapshot_vars(data, run)
+        data = _resolve_snapshot_vars(data, run, project_workdir)
 
         spec = PipelineYAML(**data)
         return spec.model_dump()

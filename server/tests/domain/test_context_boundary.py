@@ -123,24 +123,29 @@ class TestExecutionContext:
         import taskpps.config as cfg
 
         config_file = tmp_project / "taskpps.yaml"
+        original_config = config_file.read_text()
         config_file.write_text("server:\n  host: 127.0.0.1\n  port: 26521\n")
 
-        cfg.set_project_root(tmp_project)
-        cfg._settings = None
-        cfg.load_settings(str(config_file))
+        try:
+            cfg.set_project_root(tmp_project)
+            cfg._settings = None
+            cfg.load_settings(str(config_file))
 
-        pipeline = _make_pipeline("test", env={"PIPE": "pipe_val"})
-        ctx = ExecutionContext(pipeline=pipeline, run_id="run-1", env={"CLI": "cli_val"})
-        task = ResolvedTask(
-            name="step1",
-            task_type="command",
-            command="echo",
-            env={"TASK": "task_val"},
-        )
-        task_env = ctx.get_task_env(task)
-        assert task_env["PIPE"] == "pipe_val"
-        assert task_env["CLI"] == "cli_val"
-        assert task_env["TASK"] == "task_val"
+            pipeline = _make_pipeline("test", env={"PIPE": "pipe_val"})
+            ctx = ExecutionContext(pipeline=pipeline, run_id="run-1", env={"CLI": "cli_val"})
+            task = ResolvedTask(
+                name="step1",
+                task_type="command",
+                command="echo",
+                env={"TASK": "task_val"},
+            )
+            task_env = ctx.get_task_env(task)
+            assert task_env["PIPE"] == "pipe_val"
+            assert task_env["CLI"] == "cli_val"
+            assert task_env["TASK"] == "task_val"
+        finally:
+            # v2 (2026-12): 恢复共享 session 夹具配置，避免后续用例丢失 config.env 等设置
+            config_file.write_text(original_config)
 
 
 class TestResolveDotPath:
@@ -217,4 +222,3 @@ class TestApplyOverrides:
         }
         result = apply_overrides(data, {'tasks["step1"].timeout': 120})
         assert result["tasks"][0]["timeout"] == 120
-

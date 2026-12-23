@@ -4,6 +4,7 @@ import pytest
 
 from taskpps.db.engine import get_session_factory
 from taskpps.models.plugin import Plugin
+from tests.auth._helpers import register_and_auth_headers
 
 
 @pytest.mark.asyncio
@@ -85,7 +86,8 @@ async def test_toggle_plugin_enable(client, db_engine):
         session.add(p)
         await session.commit()
 
-    response = await client.patch("/api/plugins/toggle-test/toggle")
+    headers = await register_and_auth_headers(client)
+    response = await client.patch("/api/plugins/toggle-test/toggle", headers=headers)
     assert response.status_code == 200
     data = response.json()
     assert data["enabled"] is True
@@ -100,7 +102,8 @@ async def test_toggle_plugin_disable(client, db_engine):
         session.add(p)
         await session.commit()
 
-    response = await client.patch("/api/plugins/toggle-off/toggle")
+    headers = await register_and_auth_headers(client)
+    response = await client.patch("/api/plugins/toggle-off/toggle", headers=headers)
     assert response.status_code == 200
     data = response.json()
     assert data["enabled"] is False
@@ -110,5 +113,6 @@ async def test_toggle_plugin_disable(client, db_engine):
 @pytest.mark.zentao("TC-S0517", domain="server/api/plugins", priority="P1")
 async def test_toggle_plugin_not_found(client, db_engine):
     """验证 PATCH /api/plugins/{name}/toggle 插件不存在返回 404。"""
-    response = await client.patch("/api/plugins/nonexistent/toggle")
+    headers = await register_and_auth_headers(client)
+    response = await client.patch("/api/plugins/nonexistent/toggle", headers=headers)
     assert response.status_code == 404

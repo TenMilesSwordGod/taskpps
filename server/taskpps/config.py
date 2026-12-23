@@ -64,6 +64,8 @@ class TriggerConfig(BaseModel):
     type: str
     schedule: str | None = None
     pipeline: str
+    # v2 (2026-12): 文档支持 triggers[].enabled: false（禁用不触发）；此前字段被静默丢弃
+    enabled: bool = True
 
 
 class Settings(BaseModel):

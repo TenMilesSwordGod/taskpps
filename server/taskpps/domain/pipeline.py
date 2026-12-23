@@ -103,7 +103,9 @@ class ResolvedTask:
             credential=task_yaml.credential or config.credential,
             env={**config.env, **task_yaml.env},
             timeout=task_yaml.timeout or config.timeout,
-            retry=task_yaml.retry if task_yaml.retry > 0 else config.retry,
+            # v2 (2026-12): 显式写 retry: 0 应覆盖顶层 retry（此前与默认值 0 无法区分，
+            # 导致用户无法关闭继承来的重试）。未写 retry 时才继承 config.retry。
+            retry=task_yaml.retry if "retry" in task_yaml.model_fields_set else config.retry,
             on_failure=task_yaml.on_failure or config.on_failure,
             depends_on=task_yaml.depends_on,
             when=task_yaml.when,
@@ -135,7 +137,9 @@ class ResolvedSubPipeline:
         tasks = [ResolvedTask.from_yaml(t, merged_config) for t in sub.tasks]
         resolved_post = None
         if sub.post:
-            resolved_post = ResolvedPostConfig.from_yaml(sub.post, top_config)
+            # v2 (2026-12): post 任务与普通任务一样应继承子流水线覆盖后的 config
+            # （env/timeout/retry 等），此前误用 top_config 导致子流水线级配置丢失。
+            resolved_post = ResolvedPostConfig.from_yaml(sub.post, merged_config)
         return cls(
             name=sub.name,
             tasks=tasks,
@@ -258,15 +262,19 @@ class ResolvedPipeline:
 def _merge_config(top: PipelineConfig, override: PipelineConfig | None) -> PipelineConfig:
     if override is None:
         return top
+    # v2 (2026-12): on_failure/execution_strategy/retry 的默认值与“未配置”相同，
+    # 仅靠取值无法判断是否显式覆盖；用 pydantic 的 model_fields_set 区分，
+    # 保证“子流水线写了就覆盖顶层，没写就继承顶层”。
+    explicit = override.model_fields_set
     return PipelineConfig(
         host=override.host if override.host is not None else top.host,
         credential=override.credential if override.credential is not None else top.credential,
         env={**top.env, **override.env},
         timeout=override.timeout if override.timeout is not None else top.timeout,
-        retry=override.retry if override.retry > 0 else top.retry,
-        on_failure=override.on_failure if override.on_failure != "fail" or top.on_failure == "fail" else top.on_failure,
+        retry=override.retry if "retry" in explicit else top.retry,
+        on_failure=override.on_failure if "on_failure" in explicit else top.on_failure,
         execution_strategy=override.execution_strategy
-        if override.execution_strategy != "sequential" or top.execution_strategy == "sequential"
+        if "execution_strategy" in explicit
         else top.execution_strategy,
         max_concurrent_runs=override.max_concurrent_runs
         if override.max_concurrent_runs is not None

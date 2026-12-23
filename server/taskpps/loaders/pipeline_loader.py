@@ -17,6 +17,24 @@ _VAR_PATTERN = re.compile(r"\$\{([^}]+)\}")
 _credential_loader = None
 _agent_loader = None
 
+# v2 (2026-12): when 表达式必须是运行时求值的模板，不能像普通字符串一样在加载阶段被替换。
+# 例如 `when: ${env.APP_ENV} == "staging"` 若被加载器替换成 `production == "staging"`，
+# 运行时的 _evaluate_when 正则匹配失败，条件会被当作非法表达式直接放行（任务永远执行）。
+_PRESERVE_TEMPLATE_KEYS = frozenset({"when"})
+
+
+def iter_pipeline_files(base: Path) -> list[Path]:
+    """列出流水线 YAML（大小写扩展名均支持，排序稳定）。
+
+    v2 (2026-12): API 允许创建 Upper.YAML，但旧扫描只匹配小写 *.yaml/*.yml，
+    导致刚创建的流水线立刻从列表消失并被 sync 停用。
+    """
+    if not base.exists():
+        return []
+    return sorted(
+        p for p in base.glob("**/*") if p.is_file() and p.suffix.lower() in (".yaml", ".yml")
+    )
+
 
 # v7 (2026-08): 拒绝重复 mapping key 的 SafeLoader。
 # 为什么需要：PyYAML 默认对重复 key 静默「后者覆盖前者」，而前端 js-yaml 会报
@@ -183,7 +201,13 @@ def _resolve_variable_match(match, env: dict[str, str], project_workdir: Path | 
         return match.group(0)
 
 
-def substitute_env_vars(value: Any, env: dict[str, str], project_workdir: Path | None = None) -> Any:
+def substitute_env_vars(
+    value: Any,
+    env: dict[str, str],
+    project_workdir: Path | None = None,
+    *,
+    preserve_keys: frozenset[str] = _PRESERVE_TEMPLATE_KEYS,
+) -> Any:
     if isinstance(value, str):
         result = value
         for _ in range(10):
@@ -193,10 +217,64 @@ def substitute_env_vars(value: Any, env: dict[str, str], project_workdir: Path |
             result = new_result
         return result
     if isinstance(value, dict):
-        return {k: substitute_env_vars(v, env, project_workdir) for k, v in value.items()}
+        # 保留 when 等运行时表达式字段；其余字段继续递归替换
+        return {
+            k: v
+            if k in preserve_keys
+            else substitute_env_vars(v, env, project_workdir, preserve_keys=preserve_keys)
+            for k, v in value.items()
+        }
     if isinstance(value, list):
-        return [substitute_env_vars(item, env, project_workdir) for item in value]
+        return [substitute_env_vars(item, env, project_workdir, preserve_keys=preserve_keys) for item in value]
     return value
+
+
+def extract_top_env(data: dict) -> dict[str, str]:
+    """提取顶层配置的 env（兼容 v2 `config` 与 v1 `options` 两种字段名）。
+
+    为什么需要兼容：v1 流水线用 `options.env`，v2 用 `config.env`；只读 config 会让
+    v1 流水线的 env 既不参与模板替换，也不参与重试快照展示。
+    """
+    block = data.get("config")
+    if not isinstance(block, dict):
+        block = data.get("options")
+    if not isinstance(block, dict):
+        return {}
+    env = block.get("env")
+    return env if isinstance(env, dict) else {}
+
+
+def _resolve_task_dict(
+    task: Any,
+    base_env: dict[str, str],
+    params_env: dict[str, str],
+    project_workdir: Path | None,
+) -> None:
+    """对单个任务 dict 的命令/步骤/cwd 做任务级 env 替换。
+
+    优先级与 ExecutionContext.get_task_env 一致：
+    顶层 config.env < 子流水线 config.env < task.env < 运行参数。
+    """
+    if not isinstance(task, dict):
+        return
+    task_env = {**base_env, **(task.get("env") or {}), **params_env}
+    for field in ("command", "commands", "steps", "cwd"):
+        if field in task:
+            task[field] = substitute_env_vars(task[field], task_env, project_workdir)
+
+
+def _resolve_post_dict(
+    post: Any,
+    base_env: dict[str, str],
+    params_env: dict[str, str],
+    project_workdir: Path | None,
+) -> None:
+    """解析 post 块三个条件中的任务命令（post 任务继承所在层级的 config.env）。"""
+    if not isinstance(post, dict):
+        return
+    for condition in ("on_fail", "on_success", "always"):
+        for ptask in post.get(condition) or []:
+            _resolve_task_dict(ptask, base_env, params_env, project_workdir)
 
 
 def resolve_task_env_vars(
@@ -213,26 +291,33 @@ def resolve_task_env_vars(
         return data
 
     params_env = params_env or {}
-    top_env = (data.get("config") or {}).get("env") or {}
+    top_env = extract_top_env(data)
 
     # 兼容两种快照结构：pipelines[].tasks（多子流水线）与顶层 tasks
-    task_groups: list[tuple[dict, list]] = []
+    task_groups: list[tuple[dict, dict, list]] = []
     for sub in data.get("pipelines") or []:
         if isinstance(sub, dict):
-            task_groups.append(((sub.get("config") or {}).get("env") or {}, sub.get("tasks") or []))
+            sub_env = (sub.get("config") or {}).get("env") or {}
+            task_groups.append((top_env, sub_env, sub.get("tasks") or []))
+            # 子流水线 post 任务继承 top + sub 的 env
+            _resolve_post_dict(
+                sub.get("post"), {**top_env, **sub_env}, params_env, project_workdir
+            )
     if isinstance(data.get("tasks"), list):
-        task_groups.append(({}, data["tasks"]))
+        task_groups.append((top_env, {}, data["tasks"]))
+    # 顶层 post 任务继承顶层 env
+    _resolve_post_dict(data.get("post"), top_env, params_env, project_workdir)
 
-    for sub_env, tasks in task_groups:
+    for top_env, sub_env, tasks in task_groups:
         for task in tasks:
             if not isinstance(task, dict):
                 continue
             # 优先级与 ExecutionContext.get_task_env 一致：顶层 config.env < sub config.env < task.env < 运行参数
-            task_env = {**top_env, **sub_env, **(task.get("env") or {}), **params_env}
-            # cwd 与命令一样做模板替换，保证弹窗预填值与重试记录一致
-            for field in ("command", "commands", "steps", "cwd"):
-                if field in task:
-                    task[field] = substitute_env_vars(task[field], task_env, project_workdir)
+            _resolve_task_dict(task, {**top_env, **sub_env}, params_env, project_workdir)
+            # task 级 post 任务继承所在子流水线的 config.env（不含父 task 的 env）
+            _resolve_post_dict(
+                task.get("post"), {**top_env, **sub_env}, params_env, project_workdir
+            )
     return data
 
 
@@ -268,13 +353,16 @@ class PipelineLoader:
         if data is None:
             raise ValueError(t("Pipeline file is empty: {path}", path=pipeline_file))
 
-        # 提取 pipeline 自身的 config.env，合并到 env 中，使这些变量在替换时可用
-        # 解决 config.env 中定义的变量无法在命令中通过 ${env.X} 引用的问题
-        # 优先级: 传入的 env (params) > config.env
-        config_env = (data.get("config") or {}).get("env") or {}
+        # v2 (2026-12): 区分「运行参数 env」与「pipeline 自身 env」。
+        # 把 pipeline 自身 env 合入用于替换的 env，但 resolve_task_env_vars 必须只接收
+        # 运行参数（params），否则全局 settings.env 会错误覆盖 task.env。
+        params_env = dict(env) if env else {}
+        # 提取 pipeline 自身的 env（v2 config / v1 options），合并到 env 中，使这些变量在替换时可用
+        # 优先级: 传入的 env (params) > pipeline env
+        config_env = extract_top_env(data)
         if isinstance(config_env, dict) and config_env:
             merged = dict(config_env)
-            merged.update(env or {})
+            merged.update(params_env)
             env = merged
 
         # 始终执行变量替换, 即使 env 为空也支持 settings.env 和 os.environ
@@ -282,6 +370,10 @@ class PipelineLoader:
         # 优先使用显式传入的 project_workdir, 其次从 base_dir 推导
         effective_workdir = project_workdir or (self.base_dir.parent if self._base_dir is not None else None)
         data = substitute_env_vars(data, env or {}, effective_workdir)
+        # v2 (2026-12): 全局替换只覆盖顶层 env；这里再按任务叠加 subpipeline/task env，
+        # 与执行时的 ExecutionContext.get_task_env 保持同一口径（否则子流水线/任务 env 中的
+        # ${env.X} 在真正执行的命令里仍是占位符，bash 会报 bad substitution）。
+        data = resolve_task_env_vars(data, params_env, effective_workdir)
 
         return PipelineYAML(**data)
 
@@ -290,15 +382,7 @@ class PipelineLoader:
         base = self.base_dir
         if not base.exists():
             return result
-        for path in sorted(base.glob("**/*.yaml")):
-            try:
-                rel = path.relative_to(base)
-                spec = self.load(str(rel))
-                result[spec.name] = spec
-            except Exception as e:
-                log.warning("跳过无效 pipeline 文件 %s: %s", path, e)
-                continue
-        for path in sorted(base.glob("**/*.yml")):
+        for path in iter_pipeline_files(base):
             try:
                 rel = path.relative_to(base)
                 spec = self.load(str(rel))
@@ -314,15 +398,7 @@ class PipelineLoader:
         base = self.base_dir
         if not base.exists():
             return result
-        for path in sorted(base.glob("**/*.yaml")):
-            try:
-                rel = path.relative_to(base)
-                spec = self.load(str(rel))
-                result[str(rel)] = spec
-            except Exception as e:
-                log.warning("跳过无效 pipeline 文件 %s: %s", path, e)
-                continue
-        for path in sorted(base.glob("**/*.yml")):
+        for path in iter_pipeline_files(base):
             try:
                 rel = path.relative_to(base)
                 spec = self.load(str(rel))
@@ -351,7 +427,7 @@ class PipelineLoader:
         if not base.exists():
             return valid, invalid
 
-        for path in sorted(list(base.glob("**/*.yaml")) + list(base.glob("**/*.yml"))):
+        for path in iter_pipeline_files(base):
             rel = str(path.relative_to(base))
             raw_text = ""
             try:
@@ -428,13 +504,15 @@ class PipelineLoader:
         if env is None:
             env = {}
 
-        config_env = (data.get("config") or {}).get("env") or {}
+        params_env = dict(env)
+        config_env = extract_top_env(data)
         if isinstance(config_env, dict) and config_env:
             merged = dict(config_env)
-            merged.update(env)
+            merged.update(params_env)
             env = merged
 
         effective_workdir = project_workdir or (self.base_dir.parent if self._base_dir is not None else None)
         data = substitute_env_vars(data, env, effective_workdir)
+        data = resolve_task_env_vars(data, params_env, effective_workdir)
 
         return PipelineYAML(**data)

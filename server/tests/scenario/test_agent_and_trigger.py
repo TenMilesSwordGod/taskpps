@@ -4,6 +4,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from taskpps.main import app as _app
+from tests.auth._helpers import register_and_auth_headers
 
 
 @pytest.fixture
@@ -26,9 +27,11 @@ class TestAgentStatus:
     async def test_check_all_agents_empty(self, app, project_env, db_engine):
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
+            headers = await register_and_auth_headers(client)
             resp = await client.post(
                 "/api/agents/check",
                 json={"timeout": 3},
+                headers=headers,
             )
             assert resp.status_code == 200
             data = resp.json()
@@ -59,12 +62,14 @@ class TestAgentStatus:
 
     @pytest.mark.asyncio
     @pytest.mark.zentao("TC-S0097", domain="server/scenario", priority="P2")
-    async def test_try_connect_nonexistent_agent(self, app, project_env):
+    async def test_try_connect_nonexistent_agent(self, app, project_env, db_engine):
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
+            headers = await register_and_auth_headers(client)
             resp = await client.post(
                 "/api/agents/try-connect",
                 json={"agent_id": "nonexistent-agent", "timeout": 3},
+                headers=headers,
             )
             assert resp.status_code == 404
 
@@ -75,6 +80,7 @@ class TestTriggerLifecycle:
     async def test_create_and_list_triggers(self, app, project_env, db_engine):
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
+            headers = await register_and_auth_headers(client)
             create_resp = await client.post(
                 "/api/plugins/triggers/",
                 json={
@@ -83,6 +89,7 @@ class TestTriggerLifecycle:
                     "definition_id": "deploy.yaml",
                     "enabled": True,
                 },
+                headers=headers,
             )
             assert create_resp.status_code == 201
 
@@ -96,6 +103,7 @@ class TestTriggerLifecycle:
     async def test_create_and_delete_trigger(self, app, project_env, db_engine):
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
+            headers = await register_and_auth_headers(client)
             create_resp = await client.post(
                 "/api/plugins/triggers/",
                 json={
@@ -104,11 +112,12 @@ class TestTriggerLifecycle:
                     "definition_id": "hourly.yaml",
                     "enabled": True,
                 },
+                headers=headers,
             )
             assert create_resp.status_code == 201
             trigger_id = create_resp.json()["id"]
 
-            delete_resp = await client.delete(f"/api/plugins/triggers/{trigger_id}")
+            delete_resp = await client.delete(f"/api/plugins/triggers/{trigger_id}", headers=headers)
             assert delete_resp.status_code == 200
 
     @pytest.mark.asyncio
@@ -116,7 +125,8 @@ class TestTriggerLifecycle:
     async def test_delete_nonexistent_trigger(self, app, project_env, db_engine):
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
-            resp = await client.delete("/api/plugins/triggers/nonexistent-id")
+            headers = await register_and_auth_headers(client)
+            resp = await client.delete("/api/plugins/triggers/nonexistent-id", headers=headers)
             assert resp.status_code == 404
 
     @pytest.mark.asyncio
@@ -124,6 +134,7 @@ class TestTriggerLifecycle:
     async def test_disabled_trigger(self, app, project_env, db_engine):
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
+            headers = await register_and_auth_headers(client)
             create_resp = await client.post(
                 "/api/plugins/triggers/",
                 json={
@@ -132,6 +143,7 @@ class TestTriggerLifecycle:
                     "definition_id": "backup.yaml",
                     "enabled": False,
                 },
+                headers=headers,
             )
             assert create_resp.status_code == 201
 
@@ -140,6 +152,7 @@ class TestTriggerLifecycle:
     async def test_create_trigger_missing_pipeline_file(self, app, project_env, db_engine):
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
+            headers = await register_and_auth_headers(client)
             resp = await client.post(
                 "/api/plugins/triggers/",
                 json={
@@ -147,6 +160,7 @@ class TestTriggerLifecycle:
                     "config": {"schedule": "*/5 * * * *"},
                     "enabled": True,
                 },
+                headers=headers,
             )
             assert resp.status_code == 422
 
@@ -155,6 +169,7 @@ class TestTriggerLifecycle:
     async def test_create_multiple_triggers(self, app, project_env, db_engine):
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
+            headers = await register_and_auth_headers(client)
             for i in range(3):
                 resp = await client.post(
                     "/api/plugins/triggers/",
@@ -164,6 +179,7 @@ class TestTriggerLifecycle:
                         "definition_id": f"pipeline_{i}.yaml",
                         "enabled": True,
                     },
+                    headers=headers,
                 )
                 assert resp.status_code == 201
 

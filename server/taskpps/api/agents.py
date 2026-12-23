@@ -605,9 +605,14 @@ async def agent_exec_stream(agent_id: str, body: AgentExecRequest):
                 yield {"event": event_type, "data": data}
         finally:
             if not result_task.done():
+                # v2 (2026-12): 客户端断开/关闭弹窗时，仅 cancel 本地等待任务不会通知
+                # Agent，远端命令会继续跑到结束；这里主动发送 cancel_command 并清理 pending。
                 result_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await result_task
+                with contextlib.suppress(Exception):
+                    await manager.cancel_command(agent_id, command_id)
+                manager.cleanup_command(agent_id, command_id)
             conn._output_callbacks.pop(command_id, None)
 
     return EventSourceResponse(event_generator())

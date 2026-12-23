@@ -1,3 +1,5 @@
+import pytest
+
 from taskpps.models.trigger import TriggerType
 from taskpps.schemas.pipeline import InvokeSpec, OptionsYAML, PipelineYAML, TaskYAML
 from taskpps.schemas.run import CleanRequest, CreateRunRequest
@@ -51,14 +53,16 @@ def test_pipeline_yaml():
 
 @pytest.mark.zentao("TC-S0677", domain="server/schemas", priority="P2")
 def test_create_run_request():
-    req = CreateRunRequest(pipeline="deploy.yaml", params={"key": "val"})
-    assert req.pipeline == "deploy.yaml"
+    # v1 (2026-12): Phase 2 起 CreateRunRequest 以 definition_id 标识流水线定义，
+    # 旧的 pipeline 文件路径字段已移除。
+    req = CreateRunRequest(definition_id="def-123", params={"key": "val"})
+    assert req.definition_id == "def-123"
     assert req.params == {"key": "val"}
 
 
 @pytest.mark.zentao("TC-S0678", domain="server/schemas", priority="P2")
 def test_create_run_request_defaults():
-    req = CreateRunRequest(pipeline="deploy.yaml")
+    req = CreateRunRequest(definition_id="def-123")
     assert req.params == {}
 
 
@@ -74,7 +78,12 @@ def test_clean_request():
 
 @pytest.mark.zentao("TC-S0680", domain="server/schemas", priority="P2")
 def test_create_trigger_request():
-    req = CreateTriggerRequest(type=TriggerType.CRON, config={"schedule": "0 * * * *"}, pipeline_file="deploy.yaml")
+    # v1 (2026-12): CreateTriggerRequest 现在必填 definition_id（替代 pipeline_file），
+    # config 为 dict、type 默认 cron。
+    req = CreateTriggerRequest(
+        type=TriggerType.CRON,
+        config={"schedule": "0 * * * *"},
+        definition_id="def-123",
+    )
     assert req.type == TriggerType.CRON
     assert req.enabled is True
-

@@ -1,4 +1,4 @@
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 from taskpps.schemas.common import RESOURCE_ID_PATTERN
 
@@ -127,7 +127,7 @@ class AgentConfigCreateRequest(BaseModel):
     port: int = 22
     username: str = "root"
     credential_id: str = ""
-    max_parallel: int = 1
+    max_parallel: int = Field(default=1, ge=1)
     execution_agent: bool = True
     agent_auto_bootstrap: bool = True
     # v2 (2026-09): 暴露给网页表单。服务端自动探测的 IP 对远端主机可能不可达，
@@ -165,7 +165,7 @@ class AgentConfigUpdateRequest(BaseModel):
     port: int | None = None
     username: str | None = None
     credential_id: str | None = None
-    max_parallel: int | None = None
+    max_parallel: int | None = Field(default=None, ge=1)
     execution_agent: bool | None = None
     agent_auto_bootstrap: bool | None = None
     # v2 (2026-09): 与 create 对齐，编辑时允许覆盖/清空回连地址

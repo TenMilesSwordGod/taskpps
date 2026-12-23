@@ -311,7 +311,13 @@ class RunRepository:
             raise ValueError("keep must be non-negative")
         if keep == 0:
             return await self.delete_all_runs()
-        sub = select(PipelineRun.id).order_by(PipelineRun.created_at.desc()).limit(keep)
+        # 与 list_runs 的稳定排序保持一致（created_at desc, id desc），
+        # 否则时间戳相同的 run 可能“删 A 的日志、保留 B 的行”。
+        sub = (
+            select(PipelineRun.id)
+            .order_by(PipelineRun.created_at.desc(), PipelineRun.id.desc())
+            .limit(keep)
+        )
         stmt = delete(PipelineRun).where(PipelineRun.id.not_in(sub))
         result = await self.session.execute(stmt)
         await self.session.commit()
@@ -673,6 +679,25 @@ class ArtifactRepository:
         await self.session.commit()
         await self.session.refresh(artifact)
         return artifact
+
+    async def upsert_artifact(
+        self,
+        run_id: str,
+        task_name: str,
+        path: str,
+        size: int = 0,
+        content_type: str = "application/octet-stream",
+    ) -> Artifact:
+        """按 (run_id, task_name, path) 幂等写入；重复上传覆盖元数据而不是抛唯一约束 500。"""
+        existing = await self.get_artifact(run_id, task_name, path)
+        if existing is not None:
+            existing.size = size
+            existing.content_type = content_type
+            existing.mtime = datetime.now(timezone.utc)
+            await self.session.commit()
+            await self.session.refresh(existing)
+            return existing
+        return await self.create_artifact(run_id, task_name, path, size, content_type)
 
     async def list_artifacts(self, run_id: str) -> list[Artifact]:
         result = await self.session.execute(

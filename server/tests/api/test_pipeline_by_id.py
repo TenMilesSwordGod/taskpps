@@ -149,24 +149,31 @@ async def test_put_pipeline_by_id_overwrite(app, setup_project, tmp_project, db_
         list_resp = await client.get("/api/pipelines/", params={"project_id": project_id})
         items = list_resp.json()["items"]
         definition_id = items[0]["id"]
+        target_file = tmp_project / "pipelines" / items[0]["file"]
+        original_content = target_file.read_text()
 
         new_yaml = "name: updated\ntasks:\n  - name: step-new\n    command: echo new\n"
-        put_resp = await client.put(
-            f"/api/pipelines/by-id/{definition_id}",
-            json={"content": new_yaml},
-            headers=headers,
-        )
-        assert put_resp.status_code == 200
-        data = put_resp.json()
-        assert data["status"] == "ok"
-        assert data["definition_id"] == definition_id
+        try:
+            put_resp = await client.put(
+                f"/api/pipelines/by-id/{definition_id}",
+                json={"content": new_yaml},
+                headers=headers,
+            )
+            assert put_resp.status_code == 200
+            data = put_resp.json()
+            assert data["status"] == "ok"
+            assert data["definition_id"] == definition_id
 
-        detail_resp = await client.get(
-            f"/api/pipelines/by-id/{definition_id}",
-            params={"project_id": project_id},
-        )
-        assert detail_resp.status_code == 200
-        assert detail_resp.json()["name"] == "updated"
+            detail_resp = await client.get(
+                f"/api/pipelines/by-id/{definition_id}",
+                params={"project_id": project_id},
+            )
+            assert detail_resp.status_code == 200
+            assert detail_resp.json()["name"] == "updated"
+        finally:
+            # v2 (2026-12): 恢复共享 session 夹具文件（items[0] 是排序后的真实夹具文件），
+            # 否则后续 functional 用例会读到被改成 name: updated 的内容。
+            target_file.write_text(original_content)
 
 
 @pytest.mark.asyncio

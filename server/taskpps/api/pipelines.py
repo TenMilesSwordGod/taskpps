@@ -13,7 +13,7 @@ from pydantic import BaseModel
 from taskpps.config import get_pipelines_dir, get_project_workdir_by_id
 from taskpps.db.engine import get_session_factory
 from taskpps.db.repository import PipelineDefinitionRepository, RunRepository
-from taskpps.loaders.pipeline_loader import PipelineLoader, load_yaml_strict
+from taskpps.loaders.pipeline_loader import PipelineLoader, iter_pipeline_files, load_yaml_strict
 
 router = APIRouter(prefix="/pipelines", tags=["pipelines"])
 
@@ -110,7 +110,7 @@ async def _sync_pipeline_definitions(
     async with _gsf()() as session:
         repo = PipelineDefinitionRepository(session)
         # v7 (2026-08): 合并原先 yaml/yml 两段重复循环
-        for path in sorted(list(base_dir.glob("**/*.yaml")) + list(base_dir.glob("**/*.yml"))):
+        for path in iter_pipeline_files(base_dir):
             try:
                 rel = str(path.relative_to(base_dir))
             except ValueError:
@@ -580,7 +580,10 @@ async def delete_pipeline_folder(
         raise HTTPException(status_code=404, detail=f"Folder not found: {folder}")
 
     file_count = sum(1 for p in folder_path.rglob("*") if p.is_file())
-    if file_count > 0 and not recursive:
+    # v2 (2026-12): 只含子文件夹没有文件时 file_count=0 会被误判为空目录，
+    # 不传 recursive=true 也删掉整棵目录树；这里按“存在任何条目”判非空。
+    has_entries = any(folder_path.iterdir())
+    if has_entries and not recursive:
         raise HTTPException(
             status_code=409,
             detail=f"文件夹非空（含 {file_count} 个文件），请先清空或使用 recursive=true 递归删除",

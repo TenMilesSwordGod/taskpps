@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from taskpps.domain.pipeline import ResolvedPipeline
 from taskpps.schemas.pipeline import PipelineYAML
 
@@ -71,4 +73,3 @@ def test_legacy_options_cwd():
     p = _resolve(spec)
     assert p.top_config.cwd == "/opt"
     assert p.subpipelines[0].tasks[0].cwd == "/opt"
-

@@ -121,7 +121,7 @@ async def test_list_pipelines_sync_removed_file_deactivated(app, setup_project, 
 
 
 @pytest.mark.asyncio
-async def test_list_pipelines_sync_restored_file_new_uuid(app, setup_project, tmp_project, db_engine, clean_db):
+async def test_list_pipelines_sync_restored_file_reuses_uuid(app, setup_project, tmp_project, db_engine, clean_db):
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         headers = await register_and_auth_headers(client)
@@ -155,7 +155,18 @@ async def test_list_pipelines_sync_restored_file_new_uuid(app, setup_project, tm
             if item["file"] == "extra.yaml":
                 extra_id_v2 = item["id"]
         assert extra_id_v2 is not None
-        assert extra_id_v2 != extra_id_v1
+        # v7 (2026-08): 文件恢复后复用原定义行（含 inactive），避免 runs 关联的
+        # definition_id 悬空导致运行历史从列表消失；同时必须重新激活。
+        assert extra_id_v2 == extra_id_v1
+
+        from taskpps.db.engine import get_session_factory
+        from taskpps.db.repository import PipelineDefinitionRepository
+
+        async with get_session_factory()() as session:
+            repo = PipelineDefinitionRepository(session)
+            restored = await repo.get(extra_id_v2)
+            assert restored is not None
+            assert restored.active is True
 
 
 @pytest.mark.asyncio
@@ -198,6 +209,7 @@ async def test_list_pipelines_sync_changed_content_different_hash_same_id(app, s
         deploy_id_v1 = deploy_items[0]["id"]
 
         deploy_yaml = Path(tmp_project) / "pipelines" / "deploy.yaml"
+        original_content = deploy_yaml.read_text()
         deploy_yaml.write_text(
             "name: deploy\n"
             "options:\n"
@@ -226,3 +238,6 @@ async def test_list_pipelines_sync_changed_content_different_hash_same_id(app, s
             d = await repo.get(deploy_id_v2)
             assert d is not None
             assert "changed" in d.content
+
+        # v2 (2026-12): 恢复共享 session 夹具文件，避免后续 functional 用例读到被改写的 deploy.yaml
+        deploy_yaml.write_text(original_content)

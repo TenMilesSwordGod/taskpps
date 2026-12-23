@@ -4,6 +4,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from taskpps.main import app as _app
+from tests.auth._helpers import register_and_auth_headers
 
 
 @pytest.fixture
@@ -16,6 +17,7 @@ def app():
 async def test_create_trigger(app, db_engine):
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        headers = await register_and_auth_headers(client)
         response = await client.post(
             "/api/plugins/triggers/",
             json={
@@ -24,6 +26,7 @@ async def test_create_trigger(app, db_engine):
                 "definition_id": "deploy.yaml",
                 "enabled": True,
             },
+            headers=headers,
         )
         assert response.status_code == 201
 
@@ -42,6 +45,7 @@ async def test_list_triggers(app, db_engine):
 async def test_delete_trigger(app, db_engine):
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        headers = await register_and_auth_headers(client)
         create_resp = await client.post(
             "/api/plugins/triggers/",
             json={
@@ -50,10 +54,11 @@ async def test_delete_trigger(app, db_engine):
                 "definition_id": "deploy.yaml",
                 "enabled": True,
             },
+            headers=headers,
         )
         trigger_id = create_resp.json()["id"]
 
-        response = await client.delete(f"/api/plugins/triggers/{trigger_id}")
+        response = await client.delete(f"/api/plugins/triggers/{trigger_id}", headers=headers)
         assert response.status_code == 200
 
 
@@ -62,7 +67,8 @@ async def test_delete_trigger(app, db_engine):
 async def test_delete_nonexistent_trigger(app, db_engine):
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        response = await client.delete("/api/plugins/triggers/nonexistent-id")
+        headers = await register_and_auth_headers(client)
+        response = await client.delete("/api/plugins/triggers/nonexistent-id", headers=headers)
         assert response.status_code == 404
 
 
@@ -71,6 +77,7 @@ async def test_delete_nonexistent_trigger(app, db_engine):
 async def test_create_trigger_without_pipeline_file(app, db_engine):
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        headers = await register_and_auth_headers(client)
         response = await client.post(
             "/api/plugins/triggers/",
             json={
@@ -78,6 +85,7 @@ async def test_create_trigger_without_pipeline_file(app, db_engine):
                 "config": {"schedule": "*/5 * * * *"},
                 "enabled": True,
             },
+            headers=headers,
         )
         assert response.status_code == 422
 
@@ -87,6 +95,7 @@ async def test_create_trigger_without_pipeline_file(app, db_engine):
 async def test_create_trigger_disabled(app, db_engine):
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        headers = await register_and_auth_headers(client)
         response = await client.post(
             "/api/plugins/triggers/",
             json={
@@ -95,6 +104,7 @@ async def test_create_trigger_disabled(app, db_engine):
                 "definition_id": "deploy.yaml",
                 "enabled": False,
             },
+            headers=headers,
         )
         assert response.status_code == 201
 

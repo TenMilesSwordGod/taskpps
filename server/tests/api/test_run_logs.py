@@ -5,6 +5,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from tests.auth._helpers import register_and_auth_headers
+from tests.conftest import resolve_def_id
+
 
 class TestYieldCompleteLines:
     @pytest.mark.zentao("TC-S0942", domain="server/api", priority="P2")
@@ -100,7 +103,7 @@ class TestRunLogs:
         from taskpps.services.pipeline_service import PipelineService
 
         svc = PipelineService()
-        result = await svc.create_run("deploy.yaml")
+        result = await svc.create_run(await resolve_def_id(client, "deploy.yaml"))
         run_id = result["id"]
 
         response = await client.get(f"/api/runs/{run_id}/logs")
@@ -115,7 +118,7 @@ class TestRunLogs:
         from taskpps.services.pipeline_service import PipelineService
 
         svc = PipelineService()
-        result = await svc.create_run("deploy.yaml")
+        result = await svc.create_run(await resolve_def_id(client, "deploy.yaml"))
         run_id = result["id"]
 
         response = await client.get(f"/api/runs/{run_id}/logs?task=deploy.step1")
@@ -129,7 +132,7 @@ class TestRunLogs:
         from taskpps.services.pipeline_service import PipelineService
 
         svc = PipelineService()
-        result = await svc.create_run("deploy.yaml")
+        result = await svc.create_run(await resolve_def_id(client, "deploy.yaml"))
         run_id = result["id"]
 
         response = await client.get(f"/api/runs/{run_id}/logs?task=nonexistent.task")
@@ -143,7 +146,7 @@ class TestRunLogs:
         from taskpps.services.pipeline_service import PipelineService
 
         svc = PipelineService()
-        result = await svc.create_run("deploy.yaml")
+        result = await svc.create_run(await resolve_def_id(client, "deploy.yaml"))
         run_id = result["id"]
 
         response = await client.get(f"/api/runs/{run_id}/logs?tail=10")
@@ -285,12 +288,31 @@ class TestRunLogs:
             f"应批量推送（{task_count} 个 event），实际 {log_event_count} 个 log event"
         )
 
-        # 验证所有日志行都被包含
-        total_line_count = text.count("\n") - text.count("event: ") - text.count("data: ")
-        # SSE 格式中 data: 行包含换行，粗略校验
-        assert total_line_count >= total_lines, (
-            f"期望至少 {total_lines} 行日志，实际 {total_line_count} 行"
+        # 验证所有日志行都被包含：sse-starlette 会把多行 data 拆成多条 "data: " 行，
+        # 旧断言从换行数里减 data/event 计数，实际只剩空行数，永远无法验证日志内容。
+        # 正确做法是按事件收集 log 事件的 data 行，再按 task 统计行数。
+        log_data_lines: list[str] = []
+        current_event: str | None = None
+        for raw_line in text.split("\r\n"):
+            if raw_line.startswith("event: "):
+                current_event = raw_line[len("event: ") :]
+            elif raw_line.startswith("data: "):
+                if current_event == "log":
+                    log_data_lines.append(raw_line[len("data: ") :])
+            elif raw_line == "":
+                current_event = None
+
+        assert len(log_data_lines) == total_lines, (
+            f"期望 {total_lines} 行日志 data，实际 {len(log_data_lines)} 行"
         )
+        joined = "\n".join(log_data_lines)
+        for i in range(task_count):
+            task_name = f"task-{i:02d}"
+            marker = f"[{task_name}] line-"
+            assert joined.count(marker) == lines_per_task, (
+                f"{task_name} 的日志行不完整：期望 {lines_per_task} 行，"
+                f"实际 {joined.count(marker)} 行"
+            )
 
     @pytest.mark.asyncio
     @pytest.mark.zentao("TC-S0957", domain="server/api", priority="P1")
@@ -775,10 +797,11 @@ class TestCleanRunsAPI:
     async def test_clean_force(self, client, db_engine):
         from taskpps.services.pipeline_service import PipelineService
 
+        headers = await register_and_auth_headers(client)
         svc = PipelineService()
-        await svc.create_run("deploy.yaml")
+        await svc.create_run(await resolve_def_id(client, "deploy.yaml"))
 
-        response = await client.delete("/api/runs/?force=true")
+        response = await client.delete("/api/runs/?force=true", headers=headers)
         assert response.status_code == 200
         data = response.json()
         assert data["deleted_runs"] >= 0
@@ -786,7 +809,8 @@ class TestCleanRunsAPI:
     @pytest.mark.asyncio
     @pytest.mark.zentao("TC-S0976", domain="server/api", priority="P1")
     async def test_clean_no_params(self, client, db_engine):
-        response = await client.delete("/api/runs/")
+        headers = await register_and_auth_headers(client)
+        response = await client.delete("/api/runs/", headers=headers)
         assert response.status_code == 200
         data = response.json()
         assert data["deleted_runs"] == 0
@@ -796,10 +820,11 @@ class TestCleanRunsAPI:
     async def test_clean_older_than(self, client, db_engine):
         from taskpps.services.pipeline_service import PipelineService
 
+        headers = await register_and_auth_headers(client)
         svc = PipelineService()
-        await svc.create_run("deploy.yaml")
+        await svc.create_run(await resolve_def_id(client, "deploy.yaml"))
 
-        response = await client.delete("/api/runs/?older_than=365")
+        response = await client.delete("/api/runs/?older_than=365", headers=headers)
         assert response.status_code == 200
 
     @pytest.mark.asyncio
@@ -807,10 +832,11 @@ class TestCleanRunsAPI:
     async def test_clean_keep(self, client, db_engine):
         from taskpps.services.pipeline_service import PipelineService
 
+        headers = await register_and_auth_headers(client)
         svc = PipelineService()
-        await svc.create_run("deploy.yaml")
+        await svc.create_run(await resolve_def_id(client, "deploy.yaml"))
 
-        response = await client.delete("/api/runs/?keep=100")
+        response = await client.delete("/api/runs/?keep=100", headers=headers)
         assert response.status_code == 200
 
 
@@ -818,7 +844,8 @@ class TestCancelRun:
     @pytest.mark.asyncio
     @pytest.mark.zentao("TC-S0979", domain="server/api", priority="P1")
     async def test_cancel_nonexistent(self, client):
-        response = await client.post("/api/runs/nonexistent/cancel")
+        headers = await register_and_auth_headers(client)
+        response = await client.post("/api/runs/nonexistent/cancel", headers=headers)
         assert response.status_code == 404
 
 
@@ -829,7 +856,7 @@ class TestListRuns:
         from taskpps.services.pipeline_service import PipelineService
 
         svc = PipelineService()
-        await svc.create_run("deploy.yaml")
+        await svc.create_run(await resolve_def_id(client, "deploy.yaml"))
 
         response = await client.get("/api/runs/?status=pending")
         assert response.status_code == 200

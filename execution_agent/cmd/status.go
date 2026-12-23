@@ -1,9 +1,9 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"os"
-	"strconv"
 	"syscall"
 
 	"github.com/spf13/cobra"
@@ -20,14 +20,7 @@ var statusCmd = &cobra.Command{
 			statusPidFile = "/var/run/taskpps-agent.pid"
 		}
 
-		data, err := os.ReadFile(statusPidFile)
-		if err != nil {
-			fmt.Println("taskpps-agent 未运行 (PID 文件不存在)")
-			os.Exit(1)
-			return nil
-		}
-
-		pid, err := strconv.Atoi(string(data[:len(data)-1]))
+		pid, err := readPIDFile(statusPidFile)
 		if err != nil {
 			fmt.Println("taskpps-agent 未运行 (PID 文件无效)")
 			os.Exit(1)
@@ -41,7 +34,9 @@ var statusCmd = &cobra.Command{
 			return nil
 		}
 
-		if err := process.Signal(syscall.Signal(0)); err != nil {
+		sigErr := process.Signal(syscall.Signal(0))
+		// EPERM 说明进程存在但属于其他用户，仍应视为运行中
+		if sigErr != nil && !errors.Is(sigErr, syscall.EPERM) {
 			fmt.Println("taskpps-agent 未运行 (进程不存在)")
 			os.Exit(1)
 			return nil

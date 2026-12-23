@@ -29,7 +29,11 @@ const CompleteTimeout = 3 * time.Second
 func (e *Executor) Complete(req CompleteRequest) CompleteResult {
 	result := CompleteResult{RequestID: req.RequestID}
 
-	token, _, isCommandPos := parseToken(req.Line, req.Cursor)
+	// v2 (2026-12): 前端（JS）的 cursor 是 UTF-16 code unit 偏移，Go string 是 UTF-8
+	// 字节索引；直接按 req.Cursor 切片会在中文/emoji 输入时切到多字节字符中间，
+	// 产生非法 UTF-8 prefix。先转换再解析 token。
+	byteCursor := utf16OffsetToByteIndex(req.Line, req.Cursor)
+	token, _, isCommandPos := parseToken(req.Line, byteCursor)
 	result.Prefix = token
 
 	// 空 token（如 "ls " 后按 Tab）不补全：全量命令/文件列表对交互没有价值
@@ -46,7 +50,9 @@ func (e *Executor) Complete(req CompleteRequest) CompleteResult {
 	ctx, cancel := context.WithTimeout(context.Background(), CompleteTimeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, e.shell, "-c", script)
+	// compgen 是 bash 内建命令；agent 配置成 /bin/sh(dash) 时直接跑会 exit 127。
+	// 补全固定使用可用的 bash，不影响普通命令执行所用的 shell。
+	cmd := exec.CommandContext(ctx, completionShell(e.shell), "-c", script)
 	// cwd 解析与 Execute 一致：请求优先，其次 agent 默认工作目录。
 	// 同一变量同时用于 compgen 的执行目录与候选目录类型判定。
 	dir := req.Cwd
@@ -76,6 +82,45 @@ func (e *Executor) Complete(req CompleteRequest) CompleteResult {
 		result.Candidates = append(result.Candidates, markDirs(dir, line))
 	}
 	return result
+}
+
+// utf16OffsetToByteIndex 把 JS UTF-16 code unit 偏移转换为 UTF-8 字节索引。
+// 超出长度时返回 len(s)，非法负值返回 0。
+func utf16OffsetToByteIndex(s string, cursor int) int {
+	if cursor <= 0 {
+		return 0
+	}
+	units := 0
+	for i, r := range s {
+		if units >= cursor {
+			return i
+		}
+		if r > 0xFFFF {
+			units += 2
+		} else {
+			units++
+		}
+	}
+	return len(s)
+}
+
+// completionShell 返回用于 compgen 的 bash 路径；配置的 shell 本身是 bash 时优先使用。
+func completionShell(configured string) string {
+	if configured != "" {
+		// 显式配置的 shell 不可执行时保留原值，让错误可见（与普通命令语义一致）
+		if !isExecutable(configured) {
+			return configured
+		}
+		if strings.Contains(filepath.Base(configured), "bash") {
+			return configured
+		}
+	}
+	for _, candidate := range []string{"/bin/bash", "/usr/bin/bash"} {
+		if isExecutable(candidate) {
+			return candidate
+		}
+	}
+	return configured
 }
 
 // markDirs 为目录候选追加 /（bash 裸 compgen -f/-d 输出的目录不带后缀，

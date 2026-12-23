@@ -854,8 +854,9 @@ class PipelineRunner:
             f"[DEBUG-EXEC] _execute_task '{qualified_name}': timeout={task.timeout}, retry={task.retry}, log_path={log_path}"
         )
 
-        when_env = {**self.pipeline.top_config.env, **task.env, **self.context.env}
-        if not _evaluate_when(task.when, when_env):
+        # v2 (2026-12): 使用执行时完整 env（含 settings.env / 运行参数）求值 when；
+        # 旧实现遗漏 settings.env，且加载阶段已把 when 模板替换掉（见 pipeline_loader）。
+        if not _evaluate_when(task.when, env):
             logger.info("PipelineRunner: task '%s' skipped due to when condition", qualified_name)
             async with get_session_factory()() as session:
                 task_repo = TaskRunRepository(session)
@@ -900,8 +901,13 @@ class PipelineRunner:
 
         event_bus.emit(SIGNAL_TASK_STARTED, sender=self, run_id=self.run_id, task=qualified_name)
 
-        timeout = task.timeout or get_settings().executor.default_timeout
-        max_retries = task.retry
+        # v2 (2026-12): Agent 任务未显式配置 timeout 时传 None，让 AgentExecutor 使用
+        # 客户端级 default_timeout / 全局默认值；其他执行器仍在此解析全局默认值。
+        task_timeout = task.timeout if task.timeout and task.timeout > 0 else None
+        timeout = task_timeout or get_settings().executor.default_timeout
+        # v2 (2026-12): 负 retry 会让 range(max_retries + 1) 为空，任务被静默跳过并误报成功，
+        # 边界值按 0 处理（至少执行一次）。
+        max_retries = max(0, task.retry)
 
         last_result = ExecutorResult(exit_code=0)
         # v2 (2026-09): 空命令属于确定性配置错误，重试无法恢复，用标志跳出重试循环
@@ -924,6 +930,7 @@ class PipelineRunner:
                 if isinstance(executor, AgentExecutor):
                     executor.run_id = self.run_id
                     executor.task_name = qualified_name
+                exec_timeout = task_timeout if isinstance(executor, AgentExecutor) else timeout
 
                 logger.debug(
                     f"[DEBUG-EXEC] _execute_task '{qualified_name}': attempt={attempt}, executor={type(executor).__name__}, effective_cwd={effective_cwd}"
@@ -942,7 +949,7 @@ class PipelineRunner:
                         command="",
                         env=env,
                         log_path=log_path,
-                        timeout=timeout,
+                        timeout=exec_timeout,
                         invoke_task=task.invoke_task,
                         invoke_args=task.invoke_args,
                         invoke_kwargs=task.invoke_kwargs,
@@ -954,7 +961,7 @@ class PipelineRunner:
                         command="",
                         env=env,
                         log_path=log_path,
-                        timeout=timeout,
+                        timeout=exec_timeout,
                     )
                 elif task.task_type == "steps" and task.steps:
                     logger.debug(f"[DEBUG-EXEC] '{qualified_name}': steps path, {len(task.steps)} steps")
@@ -963,7 +970,7 @@ class PipelineRunner:
                         qualified_name,
                         len(task.steps),
                     )
-                    result = await self._execute_steps(executor, task, env, log_path, timeout, effective_cwd)
+                    result = await self._execute_steps(executor, task, env, log_path, exec_timeout, effective_cwd)
                 elif task.commands:
                     logger.debug(f"[DEBUG-EXEC] '{qualified_name}': commands path, {len(task.commands)} commands")
                     logger.info(
@@ -971,7 +978,7 @@ class PipelineRunner:
                         qualified_name,
                         len(task.commands),
                     )
-                    result = await self._execute_commands(executor, task, env, log_path, timeout, effective_cwd)
+                    result = await self._execute_commands(executor, task, env, log_path, exec_timeout, effective_cwd)
                 else:
                     cmd = task.command or ""
                     if not cmd.strip():
@@ -989,7 +996,7 @@ class PipelineRunner:
                             command=cmd,
                             env=env,
                             log_path=log_path,
-                            timeout=timeout,
+                            timeout=exec_timeout,
                             cwd=effective_cwd,
                         )
             except Exception as e:
@@ -1177,13 +1184,13 @@ class PipelineRunner:
                        or final_status == RunStatus.CANCELLED)
 
         if failed_like and post.on_fail:
-            await self._execute_post_block("on_fail", post.on_fail)
+            await self._execute_post_block("on_fail", post.on_fail, final_status)
 
         if final_status == RunStatus.SUCCESS and post.on_success:
-            await self._execute_post_block("on_success", post.on_success)
+            await self._execute_post_block("on_success", post.on_success, final_status)
 
         if post.always:
-            await self._execute_post_block("always", post.always)
+            await self._execute_post_block("always", post.always, final_status)
 
     async def _execute_task_post(
         self, task: ResolvedTask, qualified_task_name: str, task_succeeded: bool
@@ -1281,8 +1288,7 @@ class PipelineRunner:
             if isinstance(val, str) and "${artifact:" in val:
                 env[key] = substitute_artifact_refs(val, self.run_id, level_name if level == "TASK" else "")
 
-        when_env = {**self.pipeline.top_config.env, **task.env, **self.context.env}
-        if not _evaluate_when(task.when, when_env):
+        if not _evaluate_when(task.when, env):
             logger.info("PipelineRunner: post task '%s' skipped due to when condition", qualified_name)
             self._write_pipeline_log("SKIP", f"Post task '{qualified_name}' skipped (when condition not met)")
             return ExecutorResult(exit_code=0, stdout="Post task skipped (when condition not met)")
@@ -1305,7 +1311,8 @@ class PipelineRunner:
             cmd = task.command or ""
             self._write_pipeline_log("CMD", f"  command: {cmd}")
 
-        timeout = task.timeout or get_settings().executor.default_timeout
+        task_timeout = task.timeout if task.timeout and task.timeout > 0 else None
+        timeout = task_timeout or get_settings().executor.default_timeout
 
         # 更新 post task 状态为 RUNNING
         async with get_session_factory()() as session:
@@ -1317,6 +1324,7 @@ class PipelineRunner:
         try:
             task.host = None
             executor = create_executor(task, self.context.project_workdir)
+            exec_timeout = task_timeout if isinstance(executor, AgentExecutor) else timeout
             effective_cwd = task.cwd or self.context.get_workspace()
 
             if effective_cwd and isinstance(executor, LocalExecutor) and not os.path.isdir(effective_cwd):
@@ -1330,7 +1338,7 @@ class PipelineRunner:
                     command="",
                     env=env,
                     log_path=log_path,
-                    timeout=timeout,
+                    timeout=exec_timeout,
                     invoke_task=task.invoke_task,
                     invoke_args=task.invoke_args,
                     invoke_kwargs=task.invoke_kwargs,
@@ -1340,19 +1348,19 @@ class PipelineRunner:
                     command="",
                     env=env,
                     log_path=log_path,
-                    timeout=timeout,
+                    timeout=exec_timeout,
                 )
             elif task.task_type == "steps" and task.steps:
-                result = await self._execute_steps(executor, task, env, log_path, timeout, effective_cwd)
+                result = await self._execute_steps(executor, task, env, log_path, exec_timeout, effective_cwd)
             elif task.commands:
-                result = await self._execute_commands(executor, task, env, log_path, timeout, effective_cwd)
+                result = await self._execute_commands(executor, task, env, log_path, exec_timeout, effective_cwd)
             else:
                 cmd = task.command or ""
                 result = await executor.execute(
                     command=cmd,
                     env=env,
                     log_path=log_path,
-                    timeout=timeout,
+                    timeout=exec_timeout,
                     cwd=effective_cwd,
                 )
         except Exception as e:
@@ -1402,16 +1410,25 @@ class PipelineRunner:
         self._write_separator("-", f"[post task] {qualified_name} end")
         return result
 
-    async def _execute_post_block(self, condition: str, tasks: list[ResolvedTask]) -> None:
+    async def _execute_post_block(
+        self, condition: str, tasks: list[ResolvedTask], pipeline_status: RunStatus
+    ) -> None:
         self._write_pipeline_log("INFO", f"Running post phase: {condition} ({len(tasks)} tasks)")
         self._write_pipeline_log(f"POST:{condition}:SETUP", "")
 
         for task in tasks:
-            await self._execute_post_task(condition, task)
+            await self._execute_post_task(condition, task, pipeline_status)
 
         self._write_pipeline_log(f"POST:{condition}:TEARDOWN", "")
 
-    async def _execute_post_task(self, condition: str, task: ResolvedTask) -> ExecutorResult:
+    async def _execute_post_task(
+        self,
+        condition: str,
+        task: ResolvedTask,
+        # v2 (2026-12): 内部直接调用（测试/旧调用方）不传状态时保持原先 success 语义；
+        # 正常执行路径始终传真实 final_status。
+        pipeline_status: RunStatus = RunStatus.SUCCESS,
+    ) -> ExecutorResult:
         qualified_name = f"POST.{condition}.{task.name}"
 
         if self._pipeline_id:
@@ -1427,14 +1444,17 @@ class PipelineRunner:
         env["TASKPPS_PIPELINE_ID"] = self._pipeline_id or ""
         env["TASKPPS_PIPELINE_VERSION"] = self._pipeline_version or ""
         env["TASKPPS_LOGS_DIR"] = str(get_logs_dir())
-        env["TASKPPS_PIPELINE_STATUS"] = (self._cancelled and "cancelled") or "success"
+        # v2 (2026-12): 旧实现只区分 cancelled/success，failed/partial 都会被错误报告为 success，
+        # 通知器/脚本据此判断结果会失真；这里直接传递真实终态。
+        env["TASKPPS_PIPELINE_STATUS"] = (
+            pipeline_status.value if isinstance(pipeline_status, RunStatus) else str(pipeline_status)
+        )
 
         for key, val in env.items():
             if isinstance(val, str) and "${artifact:" in val:
                 env[key] = substitute_artifact_refs(val, self.run_id, "")
 
-        when_env = {**self.pipeline.top_config.env, **task.env, **self.context.env}
-        if not _evaluate_when(task.when, when_env):
+        if not _evaluate_when(task.when, env):
             logger.info("PipelineRunner: post task '%s' skipped due to when condition", qualified_name)
             self._write_pipeline_log("SKIP", f"Post task '{qualified_name}' skipped (when condition not met)")
             return ExecutorResult(exit_code=0, stdout="Post task skipped (when condition not met)")
@@ -1457,11 +1477,13 @@ class PipelineRunner:
             cmd = task.command or ""
             self._write_pipeline_log("CMD", f"  command: {cmd}")
 
-        timeout = task.timeout or get_settings().executor.default_timeout
+        task_timeout = task.timeout if task.timeout and task.timeout > 0 else None
+        timeout = task_timeout or get_settings().executor.default_timeout
 
         try:
             task.host = None
             executor = create_executor(task, self.context.project_workdir)
+            exec_timeout = task_timeout if isinstance(executor, AgentExecutor) else timeout
             effective_cwd = task.cwd or self.context.get_workspace()
 
             if effective_cwd and isinstance(executor, LocalExecutor) and not os.path.isdir(effective_cwd):
@@ -1475,7 +1497,7 @@ class PipelineRunner:
                     command="",
                     env=env,
                     log_path=log_path,
-                    timeout=timeout,
+                    timeout=exec_timeout,
                     invoke_task=task.invoke_task,
                     invoke_args=task.invoke_args,
                     invoke_kwargs=task.invoke_kwargs,
@@ -1485,19 +1507,19 @@ class PipelineRunner:
                     command="",
                     env=env,
                     log_path=log_path,
-                    timeout=timeout,
+                    timeout=exec_timeout,
                 )
             elif task.task_type == "steps" and task.steps:
-                result = await self._execute_steps(executor, task, env, log_path, timeout, effective_cwd)
+                result = await self._execute_steps(executor, task, env, log_path, exec_timeout, effective_cwd)
             elif task.commands:
-                result = await self._execute_commands(executor, task, env, log_path, timeout, effective_cwd)
+                result = await self._execute_commands(executor, task, env, log_path, exec_timeout, effective_cwd)
             else:
                 cmd = task.command or ""
                 result = await executor.execute(
                     command=cmd,
                     env=env,
                     log_path=log_path,
-                    timeout=timeout,
+                    timeout=exec_timeout,
                     cwd=effective_cwd,
                 )
         except Exception as e:

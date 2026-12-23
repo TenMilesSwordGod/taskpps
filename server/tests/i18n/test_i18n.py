@@ -1,3 +1,5 @@
+import pytest
+
 from taskpps.i18n import Translator, get_translator, set_locale, t
 
 
@@ -85,4 +87,3 @@ class TestTShortcut:
         set_locale("zh")
         result = t("Task exceeded timeout of {timeout}s", timeout=60)
         assert result == "任务超时(60秒)"
-

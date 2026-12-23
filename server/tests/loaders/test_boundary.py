@@ -36,7 +36,10 @@ class TestPipelineLoaderBoundary:
         )
         loader = PipelineLoader(base_dir=tmp_path)
         pipeline = loader.load("with_tasks.yaml")
-        assert len(pipeline.tasks) == 2
+        # v1 (2026-12): PipelineYAML 会把顶层 tasks 归一化进 pipelines[0].tasks，
+        # 旧断言直接读 pipeline.tasks（此时恒为 None）属于契约过时。
+        assert pipeline.tasks is None
+        assert len(pipeline.pipelines[0].tasks) == 2
 
     @pytest.mark.zentao("TC-S0801", domain="server/loaders", priority="P1")
     def test_load_pipeline_with_env(self, tmp_path):
@@ -79,7 +82,8 @@ class TestPipelineLoaderBoundary:
         )
         loader = PipelineLoader(base_dir=tmp_path)
         pipeline = loader.load("with_deps.yaml")
-        assert pipeline.tasks[1].depends_on == ["step1"]
+        # v1 (2026-12): 顶层 tasks 已归一化到 pipelines[0].tasks。
+        assert pipeline.pipelines[0].tasks[1].depends_on == ["step1"]
 
     @pytest.mark.zentao("TC-S0804", domain="server/loaders", priority="P2")
     def test_load_nested_pipeline(self, tmp_path):
@@ -240,4 +244,3 @@ class TestCredentialLoaderBoundary:
         loader = CredentialLoader(base_dir=tmp_path)
         result = loader.load_all()
         assert result == {}
-

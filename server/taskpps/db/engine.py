@@ -137,6 +137,12 @@ _MIGRATIONS = {
         ("subpipeline_name", "TEXT NOT NULL DEFAULT ''"),
         ("error", "TEXT"),
         ("selected_retry_id", "TEXT"),
+        ("original_status", "TEXT"),
+        ("original_exit_code", "INTEGER"),
+        ("original_error", "TEXT"),
+        ("original_log_path", "TEXT NOT NULL DEFAULT ''"),
+        ("original_started_at", "TIMESTAMP"),
+        ("original_finished_at", "TIMESTAMP"),
     ],
     "task_retry_records": [
         ("cwd", "TEXT NOT NULL DEFAULT ''"),

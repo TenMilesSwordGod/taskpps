@@ -17,6 +17,31 @@ def _setup_config(tmp_project):
     cfg.load_settings(str(tmp_project / "taskpps.yaml"))
 
 
+async def _sync_definitions(tmp_project):
+    """Phase 2: create_run 改为接收 definition_id，测试先注册项目并把 pipelines 同步进 DB。"""
+    from taskpps.api.pipelines import _sync_pipeline_definitions
+    from taskpps.config import get_pipelines_dir
+    from taskpps.db.engine import get_session_factory
+    from taskpps.db.repository import ProjectRepository
+    from taskpps.loaders.pipeline_loader import PipelineLoader
+
+    async with get_session_factory()() as session:
+        repo = ProjectRepository(session)
+        project = await repo.get_project_by_workdir(str(tmp_project))
+        if project is None:
+            project = await repo.create_project(str(tmp_project), name="test-project")
+        project_id = project.id
+    return await _sync_pipeline_definitions(
+        project_id, get_pipelines_dir(tmp_project), PipelineLoader()
+    )
+
+
+async def _create_run(svc, tmp_project, file_name, *args, **kwargs):
+    """按文件名同步 definition 后以 UUID 调用 create_run，保持旧测试“按文件名运行”的可读性。"""
+    definitions = await _sync_definitions(tmp_project)
+    return await svc.create_run(definitions[file_name], *args, **kwargs)
+
+
 class TestPipelineService:
     @pytest.mark.asyncio
     @pytest.mark.zentao("TC-S0319", domain="server/services", priority="P0")
@@ -41,7 +66,7 @@ class TestPipelineService:
     async def test_create_and_get(self, tmp_project, db_engine):
         _setup_config(tmp_project)
         svc = PipelineService()
-        result = await svc.create_run("deploy.yaml")
+        result = await _create_run(svc, tmp_project, "deploy.yaml")
         assert "id" in result
         run_id = result["id"]
 
@@ -64,7 +89,7 @@ class TestPipelineService:
         _setup_config(tmp_project)
         svc = PipelineService()
         with pytest.raises(ValueError):
-            await svc.create_run("nonexistent.yaml")
+            await svc.create_run("nonexistent-definition-id")
 
     @pytest.mark.asyncio
     @pytest.mark.zentao("TC-S0324", domain="server/services", priority="P2")
@@ -72,14 +97,14 @@ class TestPipelineService:
         _setup_config(tmp_project)
         svc = PipelineService()
         with pytest.raises(ValueError):
-            await svc.create_run("cycle.yaml")
+            await _create_run(svc, tmp_project, "cycle.yaml")
 
     @pytest.mark.asyncio
     @pytest.mark.zentao("TC-S0325", domain="server/services", priority="P2")
     async def test_create_with_params(self, setup_project, tmp_project, db_engine):
         _setup_config(tmp_project)
         svc = PipelineService()
-        result = await svc.create_run("deploy.yaml", params={"options.timeout": 120})
+        result = await _create_run(svc, tmp_project, "deploy.yaml", params={"options.timeout": 120})
         assert "id" in result
 
     @pytest.mark.asyncio
@@ -88,14 +113,14 @@ class TestPipelineService:
         _setup_config(tmp_project)
         svc = PipelineService()
         with pytest.raises(ValueError):
-            await svc.create_run("deploy.yaml", params={"nonexistent.path": "value"})
+            await _create_run(svc, tmp_project, "deploy.yaml", params={"nonexistent.path": "value"})
 
     @pytest.mark.asyncio
     @pytest.mark.zentao("TC-S0327", domain="server/services", priority="P1")
     async def test_list_runs(self, tmp_project, db_engine):
         _setup_config(tmp_project)
         svc = PipelineService()
-        await svc.create_run("deploy.yaml")
+        await _create_run(svc, tmp_project, "deploy.yaml")
         result = await svc.list_runs()
         assert result["total"] >= 1
 
@@ -104,7 +129,7 @@ class TestPipelineService:
     async def test_list_runs_filter(self, tmp_project, db_engine):
         _setup_config(tmp_project)
         svc = PipelineService()
-        await svc.create_run("deploy.yaml")
+        await _create_run(svc, tmp_project, "deploy.yaml")
         result = await svc.list_runs(pipeline="deploy")
         items = result["items"]
         assert len(items) >= 1
@@ -116,9 +141,9 @@ class TestPipelineService:
     async def test_list_runs_with_limit(self, tmp_project, db_engine):
         _setup_config(tmp_project)
         svc = PipelineService()
-        await svc.create_run("deploy.yaml", {"test": 1})
-        await svc.create_run("deploy.yaml", {"test": 2})
-        await svc.create_run("deploy.yaml", {"test": 3})
+        await _create_run(svc, tmp_project, "deploy.yaml", {"test": 1})
+        await _create_run(svc, tmp_project, "deploy.yaml", {"test": 2})
+        await _create_run(svc, tmp_project, "deploy.yaml", {"test": 3})
         result = await svc.list_runs(limit=2)
         assert len(result["items"]) == 2
 
@@ -127,9 +152,9 @@ class TestPipelineService:
     async def test_many_list_runs(self, tmp_project, db_engine):
         _setup_config(tmp_project)
         svc = PipelineService()
-        await svc.create_run("deploy.yaml", {"test": 1})
-        await svc.create_run("deploy.yaml", {"test": 2})
-        await svc.create_run("deploy.yaml", {"test": 3})
+        await _create_run(svc, tmp_project, "deploy.yaml", {"test": 1})
+        await _create_run(svc, tmp_project, "deploy.yaml", {"test": 2})
+        await _create_run(svc, tmp_project, "deploy.yaml", {"test": 3})
         result = await svc.list_runs()
         assert result["total"] >= 3
         assert len(result["items"]) >= 3
@@ -149,11 +174,11 @@ class TestPipelineService:
             "name: max_concurrent_runs\noptions:\n  max_concurrent_runs: 1\ntasks:\n  - name: t\n    command: sleep 30\n"
         )
         svc = PipelineService()
-        first = await svc.create_run("max_concurrent_runs.yaml")
+        first = await _create_run(svc, tmp_project, "max_concurrent_runs.yaml")
         assert "id" in first
 
         with pytest.raises(ValueError, match="max_concurrent_runs"):
-            await svc.create_run("max_concurrent_runs.yaml")
+            await _create_run(svc, tmp_project, "max_concurrent_runs.yaml")
 
         # 清理：取消第一个 run
         await svc.cancel_run(first["id"])
@@ -182,7 +207,7 @@ class TestPipelineService:
 
         async def go() -> str:
             try:
-                r = await svc.create_run("max_concurrent_runs.yaml")
+                r = await _create_run(svc, tmp_project, "max_concurrent_runs.yaml")
                 return r["id"]
             except ValueError:
                 return "rejected"
@@ -213,12 +238,12 @@ class TestPipelineService:
             "name: max_parallel_compat\noptions:\n  max_parallel: 1\ntasks:\n  - name: t\n    command: sleep 30\n"
         )
         svc = PipelineService()
-        first = await svc.create_run("max_parallel_compat.yaml")
+        first = await _create_run(svc, tmp_project, "max_parallel_compat.yaml")
         assert "id" in first
 
         # 第二次应该被拒绝（max_parallel 映射到 max_concurrent_runs=1）
         with pytest.raises(ValueError, match="max_concurrent_runs"):
-            await svc.create_run("max_parallel_compat.yaml")
+            await _create_run(svc, tmp_project, "max_parallel_compat.yaml")
 
         # 清理
         await svc.cancel_run(first["id"])
@@ -239,7 +264,7 @@ class TestPipelineService:
         from taskpps.db.repository import RunRepository
 
         svc = PipelineService()
-        result = await svc.create_run("deploy.yaml")
+        result = await _create_run(svc, tmp_project, "deploy.yaml")
         run_id = result["id"]
 
         async with get_session_factory()() as session:
@@ -261,7 +286,7 @@ class TestPipelineService:
         from taskpps.models.run import RunStatus
 
         svc = PipelineService()
-        result = await svc.create_run("deploy.yaml")
+        result = await _create_run(svc, tmp_project, "deploy.yaml")
         run_id = result["id"]
 
         await asyncio.sleep(0.5)
@@ -296,7 +321,7 @@ class TestPipelineService:
         from taskpps.db.repository import RunRepository
 
         svc = PipelineService()
-        result = await svc.create_run("deploy.yaml")
+        result = await _create_run(svc, tmp_project, "deploy.yaml")
         run_id = result["id"]
 
         async with get_session_factory()() as session:
@@ -313,8 +338,8 @@ class TestPipelineService:
     async def test_clean_keep(self, setup_project, tmp_project, db_engine):
         _setup_config(tmp_project)
         svc = PipelineService()
-        await svc.create_run("deploy.yaml")
-        await svc.create_run("deploy.yaml")
+        await _create_run(svc, tmp_project, "deploy.yaml")
+        await _create_run(svc, tmp_project, "deploy.yaml")
 
         clean_result = await svc.clean_runs(keep=10)
         assert clean_result["deleted_runs"] >= 0
@@ -326,7 +351,7 @@ class TestPipelineService:
         from taskpps.config import get_logs_dir
 
         svc = PipelineService()
-        result = await svc.create_run("deploy.yaml")
+        result = await _create_run(svc, tmp_project, "deploy.yaml")
         run_id = result["id"]
 
         logs_dir = get_logs_dir()
@@ -344,7 +369,7 @@ class TestPipelineService:
         _setup_config(tmp_project)
         svc = PipelineService()
         params = {"key1": "value1", "key2": {"nested": "value"}}
-        create_result = await svc.create_run("deploy.yaml", params)
+        create_result = await _create_run(svc, tmp_project, "deploy.yaml", params)
         run_id = create_result["id"]
         fetched = await svc.get_run(run_id)
         assert isinstance(fetched["params"], dict)
@@ -356,7 +381,7 @@ class TestPipelineService:
         _setup_config(tmp_project)
         svc = PipelineService()
         params = {"options": {"host": "test-server"}}
-        await svc.create_run("deploy.yaml", params)
+        await _create_run(svc, tmp_project, "deploy.yaml", params)
         result = await svc.list_runs()
         assert result["total"] >= 1
         for item in result["items"]:
@@ -366,7 +391,7 @@ class TestPipelineService:
     async def test_empty_params(self, tmp_project, db_engine):
         _setup_config(tmp_project)
         svc = PipelineService()
-        create_result = await svc.create_run("deploy.yaml", {})
+        create_result = await _create_run(svc, tmp_project, "deploy.yaml", {})
         run_id = create_result["id"]
         fetched = await svc.get_run(run_id)
         assert isinstance(fetched["params"], dict)
@@ -377,7 +402,7 @@ class TestPipelineService:
     async def test_null_params(self, tmp_project, db_engine):
         _setup_config(tmp_project)
         svc = PipelineService()
-        create_result = await svc.create_run("deploy.yaml", None)
+        create_result = await _create_run(svc, tmp_project, "deploy.yaml", None)
         run_id = create_result["id"]
         fetched = await svc.get_run(run_id)
         assert isinstance(fetched["params"], dict)
@@ -408,7 +433,7 @@ class TestPipelineServiceMore:
         from taskpps.db.repository import RunRepository
 
         svc = PipelineService()
-        result = await svc.create_run("deploy.yaml")
+        result = await _create_run(svc, tmp_project, "deploy.yaml")
 
         # Phase 2: 快照存 DB，验证 snapshot_content 非空
         async with get_session_factory()() as session:
@@ -425,7 +450,7 @@ class TestPipelineServiceMore:
         svc = PipelineService()
         # _save_pipeline_snapshot silently returns if source doesn't exist
         # We test indirectly: create a run with a pipeline that has snapshot
-        result = await svc.create_run("deploy.yaml")
+        result = await _create_run(svc, tmp_project, "deploy.yaml")
         assert "id" in result
 
     @pytest.mark.asyncio
@@ -454,7 +479,14 @@ class TestPipelineServiceMore:
             project_id = project.id
 
         svc = PipelineService()
-        result = await svc.create_run("other_deploy.yaml", project_id=project_id)
+        # 非默认项目也需先同步 definitions，create_run 通过 definition_id 解析所属项目
+        from taskpps.api.pipelines import _sync_pipeline_definitions
+        from taskpps.loaders.pipeline_loader import PipelineLoader
+
+        other_definitions = await _sync_pipeline_definitions(
+            project_id, other_pipelines, PipelineLoader()
+        )
+        result = await svc.create_run(other_definitions["other_deploy.yaml"], project_id=project_id)
 
         # Phase 2: 快照存 DB，验证 snapshot_content 非空
         async with get_session_factory()() as session:
@@ -470,11 +502,11 @@ class TestPipelineServiceMore:
 
         svc = PipelineService()
         # First run
-        result1 = await svc.create_run("deploy.yaml")
+        result1 = await _create_run(svc, tmp_project, "deploy.yaml")
         assert result1["version_changed"] is False
 
         # Second run with same pipeline
-        result2 = await svc.create_run("deploy.yaml")
+        result2 = await _create_run(svc, tmp_project, "deploy.yaml")
         assert result2["version_changed"] is False
 
     @pytest.mark.asyncio
@@ -534,7 +566,7 @@ class TestPipelineServiceMore:
     async def test_create_run_with_config_env(self, setup_project, tmp_project, db_engine):
         _setup_config(tmp_project)
         svc = PipelineService()
-        result = await svc.create_run("deploy.yaml", params={"config": {"env": {"CUSTOM_KEY": "custom_value"}}})
+        result = await _create_run(svc, tmp_project, "deploy.yaml", params={"config": {"env": {"CUSTOM_KEY": "custom_value"}}})
         assert "id" in result
 
     @pytest.mark.asyncio
@@ -542,16 +574,17 @@ class TestPipelineServiceMore:
     async def test_create_run_with_config_env_not_dict(self, setup_project, tmp_project, db_engine):
         _setup_config(tmp_project)
         svc = PipelineService()
-        # env is not a dict, should be handled gracefully
-        result = await svc.create_run("deploy.yaml", params={"config": {"env": "not_a_dict"}})
-        assert "id" in result
+        # v2 (2026-12): 参数覆盖会经 PipelineYAML 校验，非字典 config.env 应明确报错（API 转 400），
+        # 而不是静默忽略后带着非法配置创建运行。
+        with pytest.raises(ValueError, match=r"config\.env"):
+            await _create_run(svc, tmp_project, "deploy.yaml", params={"config": {"env": "not_a_dict"}})
 
     @pytest.mark.asyncio
     @pytest.mark.zentao("TC-S0354", domain="server/services", priority="P1")
     async def test_clean_keep_zero(self, setup_project, tmp_project, db_engine):
         _setup_config(tmp_project)
         svc = PipelineService()
-        await svc.create_run("deploy.yaml")
+        await _create_run(svc, tmp_project, "deploy.yaml")
         clean_result = await svc.clean_runs(keep=0)
         assert clean_result["deleted_runs"] >= 1
 
@@ -579,7 +612,9 @@ class TestPipelineServiceMore:
         )
         _setup_config(tmp_project)
         svc = PipelineService()
-        result = await svc.create_run(
+        result = await _create_run(
+            svc,
+            tmp_project,
             "dotpath_env_test.yaml",
             params={"config.env": {"OVERRIDE_KEY": "new_value"}},
         )
@@ -606,7 +641,9 @@ class TestPipelineServiceMore:
         )
         _setup_config(tmp_project)
         svc = PipelineService()
-        result = await svc.create_run(
+        result = await _create_run(
+            svc,
+            tmp_project,
             "dotpath_task_env_test.yaml",
             params={
                 'tasks["step1"].env': {"TASK_KEY": "overridden_task_val"},
@@ -889,4 +926,3 @@ class TestRunDurationResponse:
         assert fetched is not None
         assert fetched["duration_ms"] is not None
         assert fetched["duration_ms"] >= 2000
-

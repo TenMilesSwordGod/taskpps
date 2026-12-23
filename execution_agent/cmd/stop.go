@@ -3,7 +3,6 @@ package cmd
 import (
 	"fmt"
 	"os"
-	"strconv"
 	"syscall"
 
 	"github.com/spf13/cobra"
@@ -20,14 +19,9 @@ var stopCmd = &cobra.Command{
 			stopPidFile = "/var/run/taskpps-agent.pid"
 		}
 
-		data, err := os.ReadFile(stopPidFile)
+		pid, err := readPIDFile(stopPidFile)
 		if err != nil {
-			return fmt.Errorf("无法读取 PID 文件 %s: %w", stopPidFile, err)
-		}
-
-		pid, err := strconv.Atoi(string(data[:len(data)-1]))
-		if err != nil {
-			return fmt.Errorf("无效的 PID 文件内容: %w", err)
+			return fmt.Errorf("无法读取或解析 PID 文件 %s: %w", stopPidFile, err)
 		}
 
 		process, err := os.FindProcess(pid)

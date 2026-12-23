@@ -5,6 +5,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from taskpps.main import app as _app
+from tests.auth._helpers import register_and_auth_headers
 
 
 @pytest.fixture
@@ -52,9 +53,11 @@ async def test_create_run(app, setup_project, tmp_project, db_engine):
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        headers = await register_and_auth_headers(client)
         response = await client.post(
             "/api/runs/",
             json={"definition_id": await resolve_def_id(client, "deploy.yaml"), "params": {}},
+            headers=headers,
         )
         assert response.status_code in (200, 201)
         data = response.json()
@@ -72,9 +75,11 @@ async def test_get_run(app, setup_project, tmp_project, db_engine):
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        headers = await register_and_auth_headers(client)
         create_resp = await client.post(
             "/api/runs/",
             json={"definition_id": await resolve_def_id(client, "deploy.yaml"), "params": {}},
+            headers=headers,
         )
         run_id = create_resp.json()["id"]
 
@@ -150,9 +155,11 @@ async def test_create_run_invalid(app, setup_project, tmp_project, db_engine):
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        headers = await register_and_auth_headers(client)
         response = await client.post(
             "/api/runs/",
             json={"definition_id": "deadbeef1234", "params": {}},
+            headers=headers,
         )
         assert response.status_code in (400, 404, 422)
 
@@ -168,13 +175,15 @@ async def test_cancel_run(app, setup_project, tmp_project, db_engine):
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        headers = await register_and_auth_headers(client)
         create_resp = await client.post(
             "/api/runs/",
             json={"definition_id": await resolve_def_id(client, "deploy.yaml"), "params": {}},
+            headers=headers,
         )
         run_id = create_resp.json()["id"]
 
-        response = await client.post(f"/api/runs/{run_id}/cancel")
+        response = await client.post(f"/api/runs/{run_id}/cancel", headers=headers)
         assert response.status_code in (200, 400)
 
 
@@ -189,8 +198,17 @@ async def test_list_runs_filter(app, setup_project, tmp_project, db_engine):
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        await client.post("/api/runs/", json={"definition_id": await resolve_def_id(client, "deploy.yaml"), "params": {}})
-        await client.post("/api/runs/", json={"definition_id": await resolve_def_id(client, "simple.yaml"), "params": {}})
+        headers = await register_and_auth_headers(client)
+        await client.post(
+            "/api/runs/",
+            json={"definition_id": await resolve_def_id(client, "deploy.yaml"), "params": {}},
+            headers=headers,
+        )
+        await client.post(
+            "/api/runs/",
+            json={"definition_id": await resolve_def_id(client, "simple.yaml"), "params": {}},
+            headers=headers,
+        )
 
         response = await client.get("/api/runs/?pipeline=deploy")
         assert response.status_code == 200
@@ -333,9 +351,11 @@ async def test_get_run_logs(app, setup_project, tmp_project, db_engine):
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        headers = await register_and_auth_headers(client)
         create_resp = await client.post(
             "/api/runs/",
             json={"definition_id": await resolve_def_id(client, "deploy.yaml"), "params": {}},
+            headers=headers,
         )
         run_id = create_resp.json()["id"]
 
@@ -415,7 +435,8 @@ async def test_clean_runs(app, setup_project, tmp_project, db_engine):
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        response = await client.delete("/api/runs/")
+        headers = await register_and_auth_headers(client)
+        response = await client.delete("/api/runs/", headers=headers)
         assert response.status_code == 200
         data = response.json()
         assert "deleted_runs" in data
@@ -432,7 +453,8 @@ async def test_clean_runs_older_than(app, setup_project, tmp_project, db_engine)
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        response = await client.delete("/api/runs/?older_than=7")
+        headers = await register_and_auth_headers(client)
+        response = await client.delete("/api/runs/?older_than=7", headers=headers)
         assert response.status_code == 200
         data = response.json()
         assert "deleted_runs" in data
@@ -454,12 +476,14 @@ async def test_pipeline_snapshot(app, setup_project, tmp_project, db_engine):
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        headers = await register_and_auth_headers(client)
         # resolve_def_id 内自动注册项目，此后列表API可正常同步 definitions
         def_id = await resolve_def_id(client, "deploy.yaml")
 
         create_resp = await client.post(
             "/api/runs/",
             json={"definition_id": def_id, "params": {}},
+            headers=headers,
         )
         run_id = create_resp.json()["id"]
 
@@ -497,13 +521,15 @@ async def test_delete_single_run(app, setup_project, tmp_project, db_engine):
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        headers = await register_and_auth_headers(client)
         create_resp = await client.post(
             "/api/runs/",
             json={"definition_id": await resolve_def_id(client, "deploy.yaml"), "params": {}},
+            headers=headers,
         )
         run_id = create_resp.json()["id"]
 
-        response = await client.delete(f"/api/runs/{run_id}")
+        response = await client.delete(f"/api/runs/{run_id}", headers=headers)
         assert response.status_code == 200
         data = response.json()
         assert data["status"] == "deleted"
@@ -524,7 +550,8 @@ async def test_delete_run_not_found(app, setup_project, tmp_project, db_engine):
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        response = await client.delete("/api/runs/nonexistent")
+        headers = await register_and_auth_headers(client)
+        response = await client.delete("/api/runs/nonexistent", headers=headers)
         assert response.status_code == 404
 
 
@@ -555,9 +582,18 @@ async def test_run_stats(app, setup_project, tmp_project, db_engine):
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        headers = await register_and_auth_headers(client)
         # 创建几条运行记录
-        await client.post("/api/runs/", json={"definition_id": await resolve_def_id(client, "deploy.yaml"), "params": {}})
-        await client.post("/api/runs/", json={"definition_id": await resolve_def_id(client, "simple.yaml"), "params": {}})
+        await client.post(
+            "/api/runs/",
+            json={"definition_id": await resolve_def_id(client, "deploy.yaml"), "params": {}},
+            headers=headers,
+        )
+        await client.post(
+            "/api/runs/",
+            json={"definition_id": await resolve_def_id(client, "simple.yaml"), "params": {}},
+            headers=headers,
+        )
 
         response = await client.get("/api/runs/stats")
         assert response.status_code == 200
@@ -589,8 +625,17 @@ async def test_run_stats_with_pipeline_filter(app, setup_project, tmp_project, d
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        await client.post("/api/runs/", json={"definition_id": await resolve_def_id(client, "deploy.yaml"), "params": {}})
-        await client.post("/api/runs/", json={"definition_id": await resolve_def_id(client, "simple.yaml"), "params": {}})
+        headers = await register_and_auth_headers(client)
+        await client.post(
+            "/api/runs/",
+            json={"definition_id": await resolve_def_id(client, "deploy.yaml"), "params": {}},
+            headers=headers,
+        )
+        await client.post(
+            "/api/runs/",
+            json={"definition_id": await resolve_def_id(client, "simple.yaml"), "params": {}},
+            headers=headers,
+        )
 
         response = await client.get("/api/runs/stats?pipeline=deploy")
         assert response.status_code == 200
@@ -612,12 +657,17 @@ async def test_cancel_retry_run_api(app, setup_project, tmp_project, db_engine):
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        create_resp = await client.post("/api/runs/", json={"definition_id": await resolve_def_id(client, "deploy.yaml"), "params": {}})
+        headers = await register_and_auth_headers(client)
+        create_resp = await client.post(
+            "/api/runs/",
+            json={"definition_id": await resolve_def_id(client, "deploy.yaml"), "params": {}},
+            headers=headers,
+        )
         run_id = create_resp.json()["id"]
 
         mock_runner = AsyncMock()
         with patch("taskpps.services.pipeline_service.get_active_retry_runner", return_value=mock_runner):
-            response = await client.post(f"/api/runs/{run_id}/retry/cancel")
+            response = await client.post(f"/api/runs/{run_id}/retry/cancel", headers=headers)
             assert response.status_code == 200
             data = response.json()
             assert data["status"] == "cancelled"
@@ -637,10 +687,15 @@ async def test_cancel_retry_run_api_no_active_retry(app, setup_project, tmp_proj
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        create_resp = await client.post("/api/runs/", json={"definition_id": await resolve_def_id(client, "deploy.yaml"), "params": {}})
+        headers = await register_and_auth_headers(client)
+        create_resp = await client.post(
+            "/api/runs/",
+            json={"definition_id": await resolve_def_id(client, "deploy.yaml"), "params": {}},
+            headers=headers,
+        )
         run_id = create_resp.json()["id"]
 
-        response = await client.post(f"/api/runs/{run_id}/retry/cancel")
+        response = await client.post(f"/api/runs/{run_id}/retry/cancel", headers=headers)
         assert response.status_code == 404
 
 

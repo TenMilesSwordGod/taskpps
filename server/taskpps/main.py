@@ -47,6 +47,50 @@ def mark_external_engine():
     _external_engine = True
 
 
+async def _trigger_pipeline_by_file(pipeline_file: str) -> None:
+    """cron 触发器回调：按默认项目的 pipeline 文件路径创建一次运行。
+
+    v2 (2026-12): 之前 main 调用 start_triggers() 从未传 callback，回调为 None，
+    调度线程到点后什么都不做；这里补齐真实执行，并在触发前同步一次定义以拿到
+    definition_id（create_run 已改为按 UUID 运行）。
+    """
+    from taskpps.api.pipelines import _sync_pipeline_definitions
+    from taskpps.config import get_pipelines_dir
+    from taskpps.db.engine import get_session_factory
+    from taskpps.db.repository import ProjectRepository
+    from taskpps.loaders.pipeline_loader import PipelineLoader
+    from taskpps.services.pipeline_service import PipelineService
+
+    workdir = get_project_workdir().resolve()
+    async with get_session_factory()() as session:
+        projects = await ProjectRepository(session).list_projects()
+    project = next(
+        (p for p in projects if Path(p.workdir).resolve() == workdir),
+        projects[0] if projects else None,
+    )
+    if project is None:
+        logger.error("Cron trigger: no registered project for pipeline %s", pipeline_file)
+        return
+    pipelines_dir = get_pipelines_dir(project.workdir)
+    definitions = await _sync_pipeline_definitions(
+        project.id, pipelines_dir, PipelineLoader(base_dir=pipelines_dir)
+    )
+    definition_id = definitions.get(pipeline_file)
+    if not definition_id:
+        logger.error("Cron trigger: pipeline file not found: %s", pipeline_file)
+        return
+    try:
+        result = await PipelineService().create_run(
+            definition_id=definition_id,
+            params={},
+            project_id=project.id,
+            operator="cron",
+        )
+        logger.info("Cron trigger started run %s for %s", result.get("id"), pipeline_file)
+    except Exception:
+        logger.exception("Cron trigger failed to start pipeline %s", pipeline_file)
+
+
 async def _recover_stale_runs() -> None:
     """启动时将崩溃后卡在 RUNNING/PENDING 状态的 run 恢复为 FAILED。
 
@@ -309,7 +353,36 @@ async def lifespan(app: FastAPI):
 
     _plugin_manager = PluginManager()
     _plugin_manager.discover_plugins()
-    _plugin_manager.start_triggers()
+    # v2 (2026-12): 传入真实 callback，否则 CronTrigger 到点后什么也不做
+    running_loop = asyncio.get_running_loop()
+
+    def _cron_trigger_callback(pipeline_file: str) -> None:
+        import concurrent.futures
+
+        try:
+            future = asyncio.run_coroutine_threadsafe(
+                _trigger_pipeline_by_file(pipeline_file), running_loop
+            )
+
+            def _report(fut: concurrent.futures.Future) -> None:
+                exc = fut.exception()
+                if exc is not None:
+                    logger.error("Cron trigger callback failed for %s: %s", pipeline_file, exc)
+
+            future.add_done_callback(_report)
+        except Exception:
+            logger.exception("Failed to schedule cron trigger for %s", pipeline_file)
+
+    _plugin_manager.start_triggers(callback=_cron_trigger_callback)
+
+    # v2 (2026-12): 启动 triggers 表中的 cron 触发器（此前只写库不调度）
+    from taskpps.services.trigger_service import trigger_scheduler
+
+    trigger_scheduler.bind_loop(running_loop)
+    try:
+        await trigger_scheduler.load_from_db()
+    except Exception:
+        logger.exception("Failed to load triggers from DB")
 
     _plugin_center = PluginCenter(get_project_workdir())
     set_plugin_center(_plugin_center)
@@ -333,6 +406,9 @@ async def lifespan(app: FastAPI):
         await _plugin_center.shutdown()
     if _plugin_manager:
         _plugin_manager.stop_all()
+    from taskpps.services.trigger_service import trigger_scheduler
+
+    trigger_scheduler.stop_all()
     from taskpps.services.agent_manager import AgentManager
 
     await AgentManager.instance().stop()
@@ -403,8 +479,19 @@ if _web_dist.is_dir():
     @app.get("/{full_path:path}")
     async def spa_fallback(full_path: str):
         """SPA 路由回退：所有非 /api/ 路径返回 index.html"""
+        # v2 (2026-12): 未知 /api/* 路径必须返回 JSON 404，不能被 SPA fallback 吞成
+        # 200 的 index.html（前端会把它当 JSON 解析失败）。
+        if full_path == "api" or full_path.startswith("api/"):
+            return JSONResponse(status_code=404, content={"detail": "Not Found"})
         # 尝试匹配静态文件
-        file_path = _web_dist / full_path
+        # v2 (2026-12): 用 resolve+relative_to 防路径穿越（/../ 或编码后的 %2e%2e
+        # 可能读出 web/dist 之外的任意文件）。
+        dist_root = _web_dist.resolve()
+        file_path = (dist_root / full_path).resolve()
+        try:
+            file_path.relative_to(dist_root)
+        except ValueError:
+            return JSONResponse(status_code=404, content={"detail": "Not Found"})
         if full_path and file_path.is_file():
             return FileResponse(file_path)
         # 回退到 index.html（SPA 路由）

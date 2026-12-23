@@ -7,17 +7,27 @@ from pathlib import Path
 
 import pytest
 import pytest_asyncio
+from httpx import ASGITransport, AsyncClient
 
 from taskpps.db.engine import get_session_factory
 from taskpps.db.repository import ArtifactRepository, RunRepository
 from taskpps.main import app as _app
 from taskpps.models.run import PipelineRun, RunStatus
 from taskpps.services.artifact_service import get_artifacts_dir
+from tests.auth._helpers import register_and_auth_headers
 
 
 @pytest.fixture
 def app():
     return _app
+
+
+@pytest_asyncio.fixture
+async def auth_headers(app, db_engine):
+    """JWT 中间件对 POST/PUT/DELETE 强制鉴权，artifacts API 测试统一用已登录用户的头。"""
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        return await register_and_auth_headers(client)
 
 
 @pytest_asyncio.fixture

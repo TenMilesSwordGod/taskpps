@@ -118,7 +118,8 @@ func runDaemon() error {
 
 	args := os.Args
 	for i, arg := range args {
-		if arg == "--daemon" {
+		// v2 (2026-12): 同时剥离 --daemon=true，否则子进程再次进入 daemon 分支递归启动
+		if arg == "--daemon" || arg == "--daemon=true" {
 			args = append(args[:i], args[i+1:]...)
 			break
 		}
@@ -135,8 +136,9 @@ func runDaemon() error {
 		Sys: &syscall.SysProcAttr{Setsid: true},
 	}
 
-	f, err := os.OpenFile(logFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
-	if err == nil {
+	// v2 (2026-12): 子进程 logger 会自己写 logFile；父进程再把 stdout/stderr 重定向到
+	// 同一文件会造成每行日志重复。这里改为 /dev/null（子 logger 仍会写 logFile 一次）。
+	if f, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0); err == nil {
 		attr.Files[1] = f
 		attr.Files[2] = f
 		defer f.Close()

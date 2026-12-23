@@ -220,8 +220,8 @@ async def test_start_triggers_only_enabled(db_engine, tmp_project):
 
 @pytest.mark.asyncio
 @pytest.mark.zentao("TC-S0497", domain="server/plugins", priority="P1")
-async def test_pipeline_not_exists_error(db_engine, tmp_project):
-    """验证 pipeline 不存在时返回明确错误信息。"""
+async def test_pipeline_not_exists_error(db_engine, tmp_project, caplog):
+    """v2 (2026-12): pipeline 不存在时记录错误并跳过该触发器，不再让 server 启动失败。"""
     _setup_config(tmp_project)
 
     from taskpps.db.engine import get_session_factory
@@ -241,9 +241,11 @@ async def test_pipeline_not_exists_error(db_engine, tmp_project):
     with (
         patch("taskpps.services.plugin_manager.get_settings", return_value=settings),
         patch("taskpps.services.plugin_manager.get_pipelines_dir", return_value=tmp_project / "pipelines"),
-        pytest.raises(FileNotFoundError, match=r"Pipeline.*不存在"),
+        caplog.at_level("ERROR"),
     ):
         pm.start_triggers(callback=lambda x: None)
+    assert pm.get("cron:0 * * * *:nonexistent.yaml") is None
+    assert any("does not exist" in r.message for r in caplog.records)
 
 
 @pytest.mark.asyncio
@@ -272,4 +274,3 @@ async def test_plugin_disabled_is_skipped(db_engine, tmp_project):
 
     assert pm.get("cron:0 * * * *:disabled.yaml") is None
     pm.stop_all()
-

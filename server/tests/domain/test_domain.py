@@ -127,7 +127,7 @@ class TestDAG:
     @pytest.mark.zentao("TC-S1087", domain="server/domain", priority="P1")
     def test_implicit_sequential_ordering(self):
         tasks = [
-            ResolvedTask(name="clone-repo", task_type="git", git={"repo": "http://example.com/repo.git"}),
+            ResolvedTask(name="clone-repo", task_type="git"),
             ResolvedTask(name="list-files", task_type="command", command="ls"),
             ResolvedTask(name="build", task_type="command", command="make"),
         ]
@@ -346,8 +346,9 @@ class TestApplyOverrides:
     def test_numeric_index(self):
         data = {"tasks": [{"name": "t1"}, {"name": "t2"}]}
         overrides = {"tasks[0].name": "renamed"}
-        result = apply_overrides(data, overrides)
-        assert result["tasks"][0]["name"] == "renamed"
+        # v2 (2026-12): name 属于不可覆盖字段（与带名称索引的写法保持一致）
+        with pytest.raises(ValueError):
+            apply_overrides(data, overrides)
 
     @pytest.mark.zentao("TC-S1120", domain="server/domain", priority="P2")
     def test_deep(self):
@@ -372,8 +373,8 @@ class TestApplyOverrides:
     @pytest.mark.zentao("TC-S1123", domain="server/domain", priority="P2")
     def test_with_numeric_index(self):
         data = {"tasks": [{"name": "t1"}, {"name": "t2"}]}
-        result = apply_overrides(data, {"tasks[0].name": "renamed"})
-        assert result["tasks"][0]["name"] == "renamed"
+        with pytest.raises(ValueError):
+            apply_overrides(data, {"tasks[0].name": "renamed"})
 
     @pytest.mark.zentao("TC-S1124", domain="server/domain", priority="P2")
     def test_list_current(self):
@@ -492,4 +493,3 @@ class TestDomainExports:
         assert "__all__" in dir(domain_task_module)
         assert "ResolvedPipeline" in domain_task_module.__all__
         assert "ResolvedTask" in domain_task_module.__all__
-

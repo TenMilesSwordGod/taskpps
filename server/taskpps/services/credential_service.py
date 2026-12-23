@@ -140,3 +140,25 @@ def find_credential_referencing_agents(project_workdir: Path, cred_id: str) -> l
     from taskpps.config import get_agents_dir
 
     return find_references(get_agents_dir(project_workdir), "agents", _AGENT_REFERENCE_FIELDS, cred_id)
+
+
+def find_credential_referencing_pipelines(project_workdir: Path, cred_id: str) -> list[str]:
+    """返回引用了该凭据的流水线文件相对路径列表（`credential:` 字段或 ${credential:id.field}）。"""
+    import re
+
+    from taskpps.config import get_pipelines_dir
+    from taskpps.loaders.pipeline_loader import iter_pipeline_files
+
+    pipelines_dir = get_pipelines_dir(project_workdir)
+    escaped = re.escape(cred_id)
+    template_re = re.compile(r"\$\{credential:" + escaped + r"\.")
+    field_re = re.compile(rf"^\s*credential:\s*['\"]?{escaped}['\"]?\s*(#.*)?$", re.M)
+    referenced: list[str] = []
+    for path in iter_pipeline_files(pipelines_dir):
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        if template_re.search(text) or field_re.search(text):
+            referenced.append(str(path.relative_to(pipelines_dir)))
+    return referenced

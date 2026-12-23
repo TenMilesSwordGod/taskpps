@@ -119,3 +119,41 @@ func TestCheckInstanceRunning_OtherProcess(t *testing.T) {
 		t.Fatalf("expected pid=1, got %d", pid)
 	}
 }
+
+func TestReadPIDFileVariants(t *testing.T) {
+	dir := t.TempDir()
+	cases := []struct {
+		name    string
+		content string
+		want    int
+		wantErr bool
+	}{
+		{"newline", "1234\n", 1234, false},
+		{"no-newline", "1234", 1234, false},
+		{"spaces", "  4321  \n", 4321, false},
+		{"empty", "", 0, true},
+		{"garbage", "abc\n", 0, true},
+		{"zero", "0\n", 0, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(dir, tc.name+".pid")
+			if err := os.WriteFile(path, []byte(tc.content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			got, err := readPIDFile(path)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected error, got pid=%d", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("want %d, got %d", tc.want, got)
+			}
+		})
+	}
+}

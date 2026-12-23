@@ -123,6 +123,7 @@ def _build_task_override_keys() -> set[str]:
 
 _ALLOWED_OVERRIDE_PATHS = _build_allowed_override_paths()
 _ALLOWED_TASK_OVERRIDE_KEYS = _build_task_override_keys()
+_TASK_FIRST_KEY_PATTERN = re.compile(r'^tasks(?:\..+|\[.+\])?$')
 
 
 def apply_overrides(pipeline_data: dict, overrides: dict[str, Any]) -> dict:
@@ -131,17 +132,45 @@ def apply_overrides(pipeline_data: dict, overrides: dict[str, Any]) -> dict:
     data = copy.deepcopy(pipeline_data)
     for path, value in overrides.items():
         keys = path.split(".")
-        if len(keys) >= 2 and keys[0] in ("options", "config"):
+        first_key = keys[0]
+        if len(keys) >= 2 and first_key in ("options", "config"):
             if path not in _ALLOWED_OVERRIDE_PATHS:
                 raise ValueError(f"Override path not allowed: {path}")
-        elif len(keys) >= 2 and keys[0] == "tasks":
-            if len(keys) < 3:
-                raise ValueError(f"Task override must specify a field: {path}")
-            last_key = keys[-1]
-            if last_key not in _ALLOWED_TASK_OVERRIDE_KEYS:
-                raise ValueError(f"Task override key not allowed: {last_key}")
-        elif keys[0] in ("name",):
+        elif _TASK_FIRST_KEY_PATTERN.match(first_key):
+            # v2 (2026-12): 同时支持 tasks.0.timeout 与 tasks["name"].timeout 两种写法。
+            # 此前只校验 keys[0] == "tasks"，带名称索引的写法会绕过白名单，
+            # 允许覆盖 name/command/depends_on 等不可覆盖字段。
+            if first_key == "tasks":
+                if len(keys) < 3:
+                    raise ValueError(f"Task override must specify a field: {path}")
+                field = keys[2]
+            else:
+                if len(keys) < 2:
+                    raise ValueError(f"Task override must specify a field: {path}")
+                field = keys[1]
+            if field not in _ALLOWED_TASK_OVERRIDE_KEYS:
+                raise ValueError(f"Task override key not allowed: {field}")
+        elif first_key in ("name",):
             raise ValueError(f"Override path not allowed: {path}")
+
+        # v2 (2026-12): 前端 ParamsForm 固定发 config.*；v1 流水线只有 options。
+        # 顶层任一字段存在时把另一端字段名映射到已存在的块，避免 KeyError 导致覆盖失败。
+        if first_key in ("options", "config") and first_key not in data:
+            alias = "options" if first_key == "config" else "config"
+            if alias in data:
+                keys = [alias, *keys[1:]]
+
+        if len(keys) == 1 and keys[0] in ("options", "config"):
+            existing = data.get(keys[0])
+            if isinstance(existing, dict) and isinstance(value, dict):
+                # 顶层块用合并而非整体替换，避免只覆盖 env 时把 timeout/host 等其他字段丢掉
+                merged_block = dict(existing)
+                merged_block.update(value)
+                data[keys[0]] = merged_block
+                continue
+
+        if _TASK_FIRST_KEY_PATTERN.match(keys[0]) and len(keys) < 2:
+            raise ValueError(f"Task override must specify a field: {path}")
 
         current = data
         for key in keys[:-1]:

@@ -99,7 +99,8 @@ class CredentialLoader:
                                     name=filename,
                                 )
                             )
-                        result[filename] = decrypt_sensitive_fields(data) if isinstance(data, dict) else data
+                        entry_id = str(data.get("id") or filename) if isinstance(data, dict) else filename
+                        result[entry_id] = decrypt_sensitive_fields(data) if isinstance(data, dict) else data
                 except SecretKeyError as e:
                     # 密文但密钥缺失/损坏属于配置故障，静默跳过会让页面显示"凭据不存在"，
                     # 排查成本极高；这里记录 error 日志但不中断其他文件加载。

@@ -56,6 +56,10 @@ class PluginCenter:
         self._processes: dict[str, asyncio.subprocess.Process] = {}
         self._restart_counts: dict[str, int] = {}
         self._monitor_tasks: dict[str, asyncio.Task] = {}
+        self._shutting_down = False
+        # v2 (2026-12): 同一进程的 execute 请求必须串行，否则并发请求会读错响应；
+        # 超时后旧响应残留在 stdout，也会被下一次 execute 误读。
+        self._execute_locks: dict[str, asyncio.Lock] = {}
 
     async def discover_and_load(self) -> None:
         official_dir = self._project_root / "official_plugins"
@@ -176,6 +180,8 @@ class PluginCenter:
             self._executor_map[plugin_info.name] = plugin_info.name
 
     async def _load_plugin(self, binary_path: Path) -> None:
+        if self._shutting_down:
+            return
         if binary_path.name == "plugin.py":
             await self._load_python_plugin(binary_path)
             return
@@ -258,9 +264,17 @@ class PluginCenter:
         )
 
     def _register(self, plugin_info: PluginInfo, proc: asyncio.subprocess.Process) -> None:
+        # v2 (2026-12): 重启时重新注册不能把崩溃计数清零（否则 MAX_RESTARTS 永不生效），
+        # 同时先移除旧的 hook/executor 映射，避免同一插件在 hook_map 里重复出现。
+        self._hook_map = {
+            hook: [name for name in names if name != plugin_info.name]
+            for hook, names in self._hook_map.items()
+        }
+        self._hook_map = {hook: names for hook, names in self._hook_map.items() if names}
+        self._executor_map.pop(plugin_info.name, None)
         self._plugins[plugin_info.name] = plugin_info
         self._processes[plugin_info.name] = proc
-        self._restart_counts[plugin_info.name] = 0
+        self._restart_counts.setdefault(plugin_info.name, 0)
 
         if plugin_info.type == "hook":
             for hook in plugin_info.hooks:
@@ -284,6 +298,8 @@ class PluginCenter:
 
         plugin_info = self._plugins.get(plugin_name)
         if plugin_info is None:
+            return
+        if self._shutting_down:
             return
 
         restart_count = self._restart_counts.get(plugin_name, 0)
@@ -340,6 +356,18 @@ class PluginCenter:
         if proc is None or proc.returncode is not None:
             raise RuntimeError(f"Plugin '{plugin_name}' process is not running")
 
+        lock = self._execute_locks.setdefault(plugin_name, asyncio.Lock())
+        async with lock:
+            return await self._execute_locked(plugin_name, plugin_info, proc, params, timeout)
+
+    async def _execute_locked(
+        self,
+        plugin_name: str,
+        plugin_info: PluginInfo,
+        proc: asyncio.subprocess.Process,
+        params: dict[str, Any],
+        timeout: float | None,
+    ) -> ExecuteResult:
         request = json.dumps(
             {"jsonrpc": "2.0", "method": "execute", "params": params, "id": 1}
         )
@@ -359,6 +387,12 @@ class PluginCenter:
             line = await asyncio.wait_for(proc.stdout.readline(), timeout=effective_timeout)
         except asyncio.TimeoutError:
             logger.error("Executor plugin %s timed out after %ss", plugin_name, effective_timeout)
+            # v2 (2026-12): 超时后进程仍可能把迟到响应写到 stdout，下一次 execute 会读到
+            # 过期结果。直接杀掉进程，由 monitor 重启一个干净实例。
+            with contextlib.suppress(Exception):
+                proc.kill()
+            with contextlib.suppress(Exception):
+                await proc.wait()
             return ExecuteResult(success=False, stderr=f"Execution timed out after {effective_timeout}s")
 
         if not line:
@@ -378,6 +412,7 @@ class PluginCenter:
         return rpc_response.result
 
     async def shutdown(self) -> None:
+        self._shutting_down = True
         shutdown_req = json.dumps({"jsonrpc": "2.0", "method": "on_shutdown", "id": 1}) + "\n"
         for plugin_name in list(self._plugins.keys()):
             proc = self._processes.get(plugin_name)

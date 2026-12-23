@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hmac
 import logging
 import time
 from collections.abc import Callable
@@ -222,14 +223,40 @@ class AgentManager:
         if msg_type != "handshake_request":
             await ws.close(code=4002, reason="expected handshake_request")
             raise ValueError(t("Expected handshake_request, got {type}", type=msg_type))
+        if not isinstance(payload, dict):
+            await ws.close(code=4002, reason="invalid handshake payload")
+            raise ValueError("Invalid handshake payload")
 
         agent_id = payload.get("agent_id", "")
-        _secret = payload.get("secret", "")
+        secret = payload.get("secret", "") or ""
         version = payload.get("version", "")
+
+        # v2 (2026-12): 空/非法 agent_id 会让 ws_agent finally 的 `if agent_id` 跳过
+        # disconnect，连接与 pending 状态泄漏；握手阶段直接拒绝。
+        if not isinstance(agent_id, str) or not agent_id.strip():
+            await ws.close(code=4002, reason="invalid agent_id")
+            raise ValueError("Invalid agent_id in handshake")
 
         if expected_agent_id and agent_id != expected_agent_id:
             await ws.close(code=4003, reason=f"agent_id mismatch: expected {expected_agent_id}")
             raise ValueError(f"agent_id mismatch: {agent_id} != {expected_agent_id}")
+
+        # v2 (2026-12): 设计文档第 8 节要求 handshake 携带 agent_id + secret 并由
+        # Server 验证预共享密钥；此前读取后直接丢弃，任意客户端都能冒充已配置 Agent。
+        # 未配置 agent_secret 的 Agent（以及仅通过 WebSocket 注册的 Agent）保持兼容放行。
+        try:
+            expected_secret = await self._resolve_expected_secret(agent_id)
+        except Exception as exc:
+            logger.exception("Failed to verify secret for agent '%s'", agent_id)
+            await ws.close(code=4003, reason="agent authentication failed")
+            raise ValueError(f"failed to verify agent secret: {agent_id}") from exc
+        # compare_digest 对非 ASCII str 会抛 TypeError，统一编码为 bytes 比较
+        if expected_secret and not hmac.compare_digest(
+            str(secret).encode("utf-8"), expected_secret.encode("utf-8")
+        ):
+            logger.warning("Agent '%s' handshake rejected: invalid secret", agent_id)
+            await ws.close(code=4003, reason="invalid agent secret")
+            raise ValueError(f"invalid secret for agent: {agent_id}")
 
         hostname_info = payload.get("hostname", "") or ""
         agent_pid = payload.get("agent_pid", 0) or 0
@@ -269,8 +296,20 @@ class AgentManager:
 
         old = self._connections.pop(agent_id, None)
         if old:
-            conn._pending_commands = old._pending_commands
-            conn._output_callbacks = old._output_callbacks
+            # 正在进行的补全请求属于旧连接的瞬时交互，重连后不会补发结果，必须立刻失败
+            old.fail_all_completes()
+            same_process = not (old.agent_pid and agent_pid and old.agent_pid != agent_pid)
+            if same_process:
+                # 同一 Agent 进程（网络抖动重连）：保留在跑命令，继续把输出/结果路由到新连接
+                conn._pending_commands = old._pending_commands
+                conn._output_callbacks = old._output_callbacks
+            else:
+                # v2 (2026-12): agent_pid 变了说明 Agent 进程已重启，旧进程上的命令早已消失。
+                # 之前无条件迁移 pending 会让执行器一直等到任务超时（默认 3600s）；
+                # 这里立即以 connection lost 结束旧 pending，并清理回调。
+                for cid in list(old._pending_commands.keys()):
+                    old.cleanup_command(cid)
+                old._output_callbacks.clear()
             conn.last_command_finished_at = old.last_command_finished_at
             with contextlib.suppress(Exception):
                 await old.ws.close(code=4000, reason="replaced by new connection")
@@ -285,6 +324,12 @@ class AgentManager:
             agent_pid,
         )
         return agent_id, conn
+
+    async def _resolve_expected_secret(self, agent_id: str) -> str:
+        """读取该 agent 在项目配置中的 agent_secret（未配置返回空串）。"""
+        from taskpps.services.agent_service import AgentService
+
+        return await AgentService().get_expected_secret(agent_id)
 
     async def disconnect(self, agent_id: str, conn: AgentConnection | None = None) -> None:
         current = self._connections.get(agent_id)
@@ -358,6 +403,14 @@ class AgentManager:
         Raises:
             TimeoutError: 等待超时
         """
+        # v2 (2026-12): 手工 YAML/旧客户端可能传 0、负数或非数字，直接建 Semaphore(0)
+        # 或漏建会在下一条 sem = ... 触发 KeyError。统一兜底为至少 1。
+        try:
+            max_parallel = int(max_parallel)
+        except (TypeError, ValueError):
+            max_parallel = 1
+        if max_parallel < 1:
+            max_parallel = 1
         # Issue #106: 信号量升级 - 如果新传入的 max_parallel 大于已记录的值，增加信号量容量
         current_max = self._agent_max_parallel.get(agent_id, 0)
         if max_parallel > current_max:
@@ -397,10 +450,19 @@ class AgentManager:
         Raises:
             TimeoutError: 等待超时
         """
-        if self._global_semaphore is None:
+        sem = self._global_semaphore
+        if sem is None:
             return
+        # v2 (2026-12): 与 acquire_agent 的 0 秒快速路径保持一致。
+        # asyncio.wait_for(coro, timeout=0) 对尚未调度的 semaphore.acquire() 也会立即
+        # 抛 TimeoutError（即使有空槽），导致 queue_timeout=0 时所有命令必然失败。
+        if timeout <= 0:
+            if not sem.locked() and sem._value > 0:
+                await sem.acquire()
+                return
+            raise TimeoutError(t("Global concurrency limit reached, queue timeout ({timeout}s)", timeout=timeout))
         try:
-            await asyncio.wait_for(self._global_semaphore.acquire(), timeout=timeout)
+            await asyncio.wait_for(sem.acquire(), timeout=timeout)
         except asyncio.TimeoutError:
             raise TimeoutError(t("Global concurrency limit reached, queue timeout ({timeout}s)", timeout=timeout))
 

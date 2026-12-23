@@ -94,7 +94,13 @@ def create_executor(
             if effective_max_parallel is not None:
                 agent_data = {**agent_data, "max_parallel": effective_max_parallel}
             return _attach_agent_exec_env(
-                AgentExecutor(agent_id=task.host, manager=manager, agent_data=agent_data), agent_data
+                AgentExecutor(
+                    agent_id=task.host,
+                    manager=manager,
+                    agent_data=agent_data,
+                    project_workdir=project_workdir,
+                ),
+                agent_data,
             )
 
         return _make_ssh_executor(host, port, agent_data, task, project_workdir)
@@ -161,7 +167,13 @@ def _create_plugin_remote_delegate(
             manager = AgentManager.instance()
             if manager.is_connected(task.host):
                 return _attach_agent_exec_env(
-                    AgentExecutor(agent_id=task.host, manager=manager, agent_data=agent_data), agent_data
+                    AgentExecutor(
+                        agent_id=task.host,
+                        manager=manager,
+                        agent_data=agent_data,
+                        project_workdir=project_workdir,
+                    ),
+                    agent_data,
                 )
             return _make_ssh_executor(host, port, agent_data, task, project_workdir)
         return _make_ssh_executor(host, port, agent_data, task, project_workdir)
@@ -173,6 +185,7 @@ def _create_plugin_remote_delegate(
                 agent_id=task.host,
                 manager=manager,
                 agent_data={"id": task.host, "execution_agent": True},
+                project_workdir=project_workdir,
             )
 
     return SSHExecutor(host=task.host)

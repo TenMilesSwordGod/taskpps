@@ -4,6 +4,15 @@ from tests.conftest import resolve_def_id
 import asyncio
 
 import pytest
+import pytest_asyncio
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def _authed_client(client):
+    """JWT 中间件对写接口强制鉴权，本文件通过默认头统一补齐登录态。"""
+    from tests.auth._helpers import register_and_auth_headers
+
+    client.headers.update(await register_and_auth_headers(client))
 
 
 async def _wait_run_done(client, run_id, timeout=6):
@@ -16,6 +25,40 @@ async def _wait_run_done(client, run_id, timeout=6):
             return status
     pytest.fail(f"Pipeline did not complete in time, last status={status}")
     return status
+
+
+async def _wait_retry_done(client, run_id, retry_id, timeout=6):
+    """Issue #98 起重试改为后台执行、API 立即返回 pending，测试需轮询到终态再断言。"""
+    last_status = None
+    for _ in range(int(timeout / 0.2)):
+        await asyncio.sleep(0.2)
+        resp = await client.get(f"/api/runs/{run_id}/retry/{retry_id}")
+        assert resp.status_code == 200
+        data = resp.json()
+        last_status = data["status"]
+        if last_status in ("success", "failed", "cancelled"):
+            return data
+    pytest.fail(f"Retry did not complete in time, last status={last_status}")
+
+
+async def _wait_task_status(client, run_id, task_name, expected, timeout=6):
+    """等待自动选择最新重试结果并同步到 task_run（异步重试完成后的二次落库）。"""
+    last_status = None
+    for _ in range(int(timeout / 0.2)):
+        await asyncio.sleep(0.2)
+        resp = await client.get(f"/api/runs/{run_id}")
+        assert resp.status_code == 200
+        task = next(t for t in resp.json()["tasks"] if t["task_name"] == task_name)
+        last_status = task["status"]
+        if last_status == expected:
+            return task
+    pytest.fail(f"Task {task_name} did not reach {expected}, last status={last_status}")
+
+
+async def _wait_retries_done(client, run_id, retry_records, timeout=8):
+    """多任务重试（含 upstream）需逐个等待终态，只等第一条会与后续重试的进行中校验冲突。"""
+    for record in retry_records:
+        await _wait_retry_done(client, run_id, record["id"], timeout=timeout)
 
 
 @pytest.mark.asyncio
@@ -37,13 +80,16 @@ class TestRetryFunctional:
         data = retry_resp.json()
         assert len(data["retry_records"]) == 1
         assert data["retry_records"][0]["task_name"] == "deploy.step1"
-        assert data["retry_records"][0]["status"] == "success"
+        assert data["retry_records"][0]["status"] == "pending"
+        record = await _wait_retry_done(client, run_id, data["retry_records"][0]["id"])
+        assert record["status"] == "success"
 
         versions_resp = await client.get(f"/api/runs/{run_id}/retry/versions")
         assert versions_resp.status_code == 200
         v = versions_resp.json()
         assert "deploy.step1" in v["task_retries"]
-        assert len(v["task_retries"]["deploy.step1"]) == 1
+        retries = [r for r in v["task_retries"]["deploy.step1"] if r["retry_version"] >= 1]
+        assert len(retries) == 1
 
     @pytest.mark.zentao("TC-S0042", domain="server/functional", priority="P1")
     async def test_retry_with_dependencies(self, client, setup_project, tmp_project, db_engine, clean_db):
@@ -101,7 +147,9 @@ class TestRetryFunctional:
         )
         assert retry_resp.status_code == 200
         data = retry_resp.json()
-        assert data["retry_records"][0]["status"] == "success"
+        record = await _wait_retry_done(client, run_id, data["retry_records"][0]["id"])
+        assert record["status"] == "success"
+        await _wait_task_status(client, run_id, "fail_test.will-fail", "success")
 
         get_resp2 = await client.get(f"/api/runs/{run_id}")
         updated_task = next(t for t in get_resp2.json()["tasks"] if t["task_name"] == "fail_test.will-fail")
@@ -130,7 +178,8 @@ class TestRetryFunctional:
             },
         )
         assert retry_resp.status_code == 200
-        assert retry_resp.json()["retry_records"][0]["status"] == "success"
+        record = await _wait_retry_done(client, run_id, retry_resp.json()["retry_records"][0]["id"])
+        assert record["status"] == "success"
 
     @pytest.mark.zentao("TC-S0046", domain="server/functional", priority="P2")
     async def test_multiple_retries_increment_version(self, client, setup_project, tmp_project, db_engine, clean_db):
@@ -138,21 +187,28 @@ class TestRetryFunctional:
         run_id = resp.json()["id"]
         await _wait_run_done(client, run_id)
 
-        await client.post(
+        first = await client.post(
             f"/api/runs/{run_id}/retry",
             json={"tasks": ["deploy.step1"]},
         )
+        assert first.status_code == 200
+        await _wait_retry_done(client, run_id, first.json()["retry_records"][0]["id"])
+        await _wait_task_status(client, run_id, "deploy.step1", "success")
 
-        await client.post(
+        second = await client.post(
             f"/api/runs/{run_id}/retry",
             json={"tasks": ["deploy.step1"]},
         )
+        assert second.status_code == 200
+        await _wait_retry_done(client, run_id, second.json()["retry_records"][0]["id"])
+        await _wait_task_status(client, run_id, "deploy.step1", "success")
 
         versions_resp = await client.get(f"/api/runs/{run_id}/retry/versions")
         assert versions_resp.status_code == 200
         v = versions_resp.json()
-        assert len(v["task_retries"]["deploy.step1"]) == 2
-        versions = [r["retry_version"] for r in v["task_retries"]["deploy.step1"]]
+        retries = [r for r in v["task_retries"]["deploy.step1"] if r["retry_version"] >= 1]
+        assert len(retries) == 2
+        versions = [r["retry_version"] for r in retries]
         assert versions == [1, 2]
         assert v["selected"]["deploy.step1"] is not None
 
@@ -249,6 +305,7 @@ class TestRetryFunctional:
             json={"tasks": ["deploy.step1"]},
         )
         retry_id = retry_resp.json()["retry_records"][0]["id"]
+        await _wait_retry_done(client, run_id, retry_id)
 
         cmd_resp = await client.get(f"/api/runs/{run_id}/retry/{retry_id}/command")
         assert cmd_resp.status_code == 200
@@ -343,7 +400,8 @@ class TestRetryFunctional:
         versions_resp = await client.get(f"/api/runs/{run_id}/retry/versions")
         assert versions_resp.status_code == 200
         v = versions_resp.json()
-        assert len(v["task_retries"]["deploy.step1"]) == 2
+        retries = [r for r in v["task_retries"]["deploy.step1"] if r["retry_version"] >= 1]
+        assert len(retries) == 2
         assert v["selected"]["deploy.step1"] is None
 
         select_resp = await client.post(
@@ -423,6 +481,7 @@ class TestRetryFunctional:
             json={"tasks": ["deploy.step1"]},
         )
         retry_id = retry_resp.json()["retry_records"][0]["id"]
+        await _wait_retry_done(client, run_id, retry_id)
 
         get_resp = await client.get(f"/api/runs/{run_id}/retry/{retry_id}")
         assert get_resp.status_code == 200
@@ -451,6 +510,7 @@ class TestRetryFunctional:
             json={"tasks": ["deploy.step1"]},
         )
         retry_id = retry_resp.json()["retry_records"][0]["id"]
+        await _wait_retry_done(client, run_id, retry_id)
 
         log_resp = await client.get(f"/api/runs/{run_id}/retry/{retry_id}/logs")
         assert log_resp.status_code == 200
@@ -469,6 +529,7 @@ class TestRetryFunctional:
             json={"tasks": ["deploy.step1"]},
         )
         retry_id = retry_resp.json()["retry_records"][0]["id"]
+        await _wait_retry_done(client, run_id, retry_id)
 
         log_resp = await client.get(f"/api/runs/{run_id}/retry/{retry_id}/logs?tail=1")
         assert log_resp.status_code == 200
@@ -669,7 +730,8 @@ class TestRetryDAGScenarios:
         )
         assert resp.status_code == 200
         data = resp.json()
-        assert data["retry_records"][0]["status"] == "success"
+        record = await _wait_retry_done(client, run_id, data["retry_records"][0]["id"])
+        assert record["status"] == "success"
 
     @pytest.mark.zentao("TC-S0070", domain="server/functional", priority="P1")
     async def test_multi_subpipeline_retry(self, client, setup_project, tmp_project, db_engine, clean_db):
@@ -724,23 +786,28 @@ class TestRetryDAGScenarios:
         run_id = resp.json()["id"]
         await _wait_run_done(client, run_id)
 
-        await client.post(
+        first = await client.post(
             f"/api/runs/{run_id}/retry",
             json={"tasks": ["diamond.b"], "include_upstream": True},
         )
+        assert first.status_code == 200
+        await _wait_retries_done(client, run_id, first.json()["retry_records"])
 
-        await client.post(
+        second = await client.post(
             f"/api/runs/{run_id}/retry",
             json={"tasks": ["diamond.d"], "include_upstream": True},
         )
+        assert second.status_code == 200
+        await _wait_retries_done(client, run_id, second.json()["retry_records"])
 
         resp = await client.get(f"/api/runs/{run_id}/retry/versions")
         assert resp.status_code == 200
         v = resp.json()
-        assert len(v["task_retries"]["diamond.a"]) == 2
-        assert len(v["task_retries"]["diamond.b"]) == 2
-        assert len(v["task_retries"]["diamond.c"]) == 1
-        assert len(v["task_retries"]["diamond.d"]) == 1
+        # v0 是原始执行，versions 返回中包含 v0，故各自 +1
+        assert len(v["task_retries"]["diamond.a"]) == 3
+        assert len(v["task_retries"]["diamond.b"]) == 3
+        assert len(v["task_retries"]["diamond.c"]) == 2
+        assert len(v["task_retries"]["diamond.d"]) == 2
 
     @pytest.mark.zentao("TC-S0074", domain="server/functional", priority="P1")
     async def test_diamond_retry_logs(self, client, setup_project, tmp_project, db_engine, clean_db):
@@ -753,9 +820,9 @@ class TestRetryDAGScenarios:
             json={"tasks": ["diamond.b"]},
         )
         retry_id = resp.json()["retry_records"][0]["id"]
+        await _wait_retry_done(client, run_id, retry_id)
 
         log_resp = await client.get(f"/api/runs/{run_id}/retry/{retry_id}/logs")
         assert log_resp.status_code == 200
         assert log_resp.json()["exists"] is True
         assert "b" in log_resp.json()["content"]
-

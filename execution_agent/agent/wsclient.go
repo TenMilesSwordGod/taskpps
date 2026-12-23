@@ -27,6 +27,7 @@ type WsClient struct {
 	OnComplete     func(CompleteRequest)
 	reconnect      bool
 	pendingResults []ExecResult
+	closeOnce      sync.Once
 }
 
 func NewWsClient(url, agentID, secret, hostname string, agentPID int, osName, archName string) *WsClient {
@@ -105,33 +106,13 @@ func (c *WsClient) readHandshakeResponse() (*HandshakeResponse, error) {
 }
 
 func (c *WsClient) Run() {
-	go c.heartbeatLoop()
 	go c.readLoop()
 }
 
-func (c *WsClient) heartbeatLoop() {
-	ticker := time.NewTicker(15 * time.Second)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-c.done:
-			return
-		case <-ticker.C:
-			c.mu.Lock()
-			if !c.connected || c.conn == nil {
-				c.mu.Unlock()
-				continue
-			}
-			err := c.conn.WriteJSON(Message{Type: MsgTypeHeartbeatResponse, Data: map[string]string{}})
-			c.mu.Unlock()
-			if err != nil {
-				logger.Warn("Heartbeat send failed: %v", err)
-				c.handleDisconnect()
-			}
-		}
-	}
-}
+// v2 (2026-12): 移除主动发送 heartbeat_response 的 heartbeatLoop。
+// 旧实现与协议方向相反（心跳请求由 Server→Agent 发起），且会让 Server 的
+// “无消息才发请求”逻辑永远不触发，导致空闲连接 90s 读超时反复重连。
+// 现在由 Server 周期性下发 heartbeat_request，Agent 在 handleMessage 中回复。
 
 func (c *WsClient) readLoop() {
 	for {
@@ -146,7 +127,10 @@ func (c *WsClient) readLoop() {
 		c.mu.Unlock()
 
 		if conn == nil {
-			if c.reconnect {
+			c.mu.Lock()
+			reconnect := c.reconnect
+			c.mu.Unlock()
+			if reconnect {
 				c.tryReconnect()
 				c.mu.Lock()
 				isConnected := c.connected
@@ -165,8 +149,17 @@ func (c *WsClient) readLoop() {
 		if err := conn.ReadJSON(&msg); err != nil {
 			logger.Warn("WebSocket read error: %v", err)
 			c.handleDisconnect()
-			if c.reconnect {
+			c.mu.Lock()
+			reconnect := c.reconnect
+			c.mu.Unlock()
+			if reconnect {
 				c.tryReconnect()
+				// v2 (2026-12): 读错误触发的重连路径此前漏掉 flushPendingResults，
+				// 断线期间发送失败的 exec_result 会一直滞留在 pendingResults，
+				// 服务端等待命令结果只能等到超时。重连成功后立即补发。
+				if c.IsConnected() {
+					c.flushPendingResults()
+				}
 				continue
 			}
 			return
@@ -307,8 +300,10 @@ func (c *WsClient) tryReconnect() {
 }
 
 func (c *WsClient) Close() {
+	c.mu.Lock()
 	c.reconnect = false
-	close(c.done)
+	c.mu.Unlock()
+	c.closeOnce.Do(func() { close(c.done) })
 	c.handleDisconnect()
 }
 

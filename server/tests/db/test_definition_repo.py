@@ -92,7 +92,9 @@ class TestPipelineDefinitionRepository:
             assert d2.content == '{"name": "deploy", "tasks": [{"name": "step1"}]}'
 
     @pytest.mark.asyncio
-    async def test_upsert_after_deactivate_new_uuid(self, db_engine, clean_db):
+    async def test_upsert_after_deactivate_reuses_definition_id(self, db_engine, clean_db):
+        # v1 (2026-12): v7 起同 file_path（含 inactive 行）优先复用同一行，
+        # 保持 definition_id 稳定，避免运行历史按旧 definition_id 关联时丢失。
         async with get_session_factory()() as session:
             repo = PipelineDefinitionRepository(session)
             proj_repo = ProjectRepository(session)
@@ -120,7 +122,8 @@ class TestPipelineDefinitionRepository:
                 file_hash="abc12345",
             )
             assert c2 is True
-            assert d2.id != d1.id
+            assert d2.id == d1.id
+            assert d2.active is True
 
     @pytest.mark.asyncio
     async def test_deactivate_others(self, db_engine, clean_db):

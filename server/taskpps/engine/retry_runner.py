@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from taskpps.config import get_settings
 from taskpps.db.engine import get_session_factory
 from taskpps.db.repository import RetryRecordRepository
 from taskpps.domain.context import ExecutionContext
@@ -143,7 +144,10 @@ class RetryRunner:
 
         await self._update_record(record_id, TaskStatus.RUNNING, started_at=datetime.now(timezone.utc))
 
-        timeout = task.timeout or 3600
+        # v2 (2026-12): 之前硬编码 3600，忽略仓库配置的 executor.default_timeout；
+        # Agent 任务无显式 timeout 时传 None，让客户端级 default_timeout 生效。
+        task_timeout = task.timeout if task.timeout and task.timeout > 0 else None
+        timeout = task_timeout or get_settings().executor.default_timeout
         # 优先使用重试记录中的 cwd（用户在弹窗中修改过），否则回退任务原 cwd / 上下文默认目录
         effective_cwd = tp.get("cwd") or task.cwd or self.context.get_workspace()
 
@@ -153,13 +157,14 @@ class RetryRunner:
             if isinstance(executor, AgentExecutor):
                 executor.run_id = self.run_id
                 executor.task_name = task_name
+            exec_timeout = task_timeout if isinstance(executor, AgentExecutor) else timeout
             last_result = await self._dispatch_execution(
                 executor,
                 task,
                 command,
                 env,
                 log_path,
-                timeout,
+                exec_timeout,
                 effective_cwd,
                 command_override=tp.get("command_override", False),
             )
@@ -280,7 +285,9 @@ class RetryRunner:
 
     async def cancel(self) -> None:
         self._cancelled = True
-        for _name, executor in self._running_executors.items():
+        # v2 (2026-12): 先快照再 await，避免并发任务完成时 pop 导致
+        # RuntimeError: dictionary changed size during iteration。
+        for _name, executor in list(self._running_executors.items()):
             await executor.cancel()
 
 

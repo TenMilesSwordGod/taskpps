@@ -211,33 +211,41 @@ class PluginManager:
 
         settings = get_settings()
 
-        async def _get_enabled_names() -> set[str] | None:
+        async def _get_trigger_states() -> dict[str, bool] | None:
             try:
                 async with get_session_factory()() as session:
                     result = await session.execute(
-                        select(Plugin.name).where(Plugin.enabled, Plugin.type == "TriggerPlugin"),
+                        select(Plugin.name, Plugin.enabled).where(Plugin.type == "TriggerPlugin"),
                     )
-                    return {row[0] for row in result.fetchall()}
+                    return {row[0]: bool(row[1]) for row in result.fetchall()}
             except Exception:
                 logger.warning("Failed to query plugin DB for enabled status, assuming all enabled")
                 return None
 
         try:
-            enabled_names = _run_coro_sync(_get_enabled_names())
+            trigger_states = _run_coro_sync(_get_trigger_states())
         except Exception:
-            enabled_names = None
+            trigger_states = None
 
         for trigger_cfg in settings.triggers:
             if trigger_cfg.type == "cron" and trigger_cfg.schedule:
+                # v2 (2026-12): 文档支持 triggers[].enabled，false 时不启动
+                if not getattr(trigger_cfg, "enabled", True):
+                    logger.info("Skipping disabled trigger config: %s", trigger_cfg.pipeline)
+                    continue
                 cron_name = f"cron:{trigger_cfg.schedule}:{trigger_cfg.pipeline}"
 
-                if enabled_names is not None and cron_name not in enabled_names:
+                # 实例级 Plugin 行显式禁用时跳过；没有实例级记录（生产默认只 seed 了
+                # cron_trigger 类记录）时由配置 enabled 字段决定，不再被误判为禁用。
+                if trigger_states is not None and trigger_states.get(cron_name) is False:
                     logger.warning("Skipping disabled plugin: %s", cron_name)
                     continue
 
                 pipeline_path = get_pipelines_dir() / trigger_cfg.pipeline
                 if not pipeline_path.exists():
-                    raise FileNotFoundError(f"Pipeline {trigger_cfg.pipeline} 不存在")
+                    # v2 (2026-12): 单个流水线缺失不应让整个 server lifespan 启动失败
+                    logger.error("Trigger pipeline does not exist, skipped: %s", pipeline_path)
+                    continue
 
                 cron_trigger = CronTrigger(
                     expression=trigger_cfg.schedule,

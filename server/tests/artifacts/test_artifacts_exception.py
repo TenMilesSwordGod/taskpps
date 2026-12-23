@@ -50,12 +50,13 @@ class TestCrossRunExpired:
 
 class TestPromoteErrors:
     @pytest.mark.zentao("TC-E0003", domain="server/artifacts", priority="P1")
-    async def test_promote_nonexistent_source(self, app, sample_run, artifacts_dir, default_artifacts, db_engine):
+    async def test_promote_nonexistent_source(self, app, sample_run, artifacts_dir, default_artifacts, db_engine, auth_headers):
         """异常: promote 不存在的源文件 → 404。"""
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
             resp = await client.post(
                 f"/api/runs/{sample_run.id}/artifacts/promote",
+                headers=auth_headers,
                 json={
                     "task_name": "build",
                     "path": "/tmp/definitely_nonexistent_file_12345.txt",
@@ -66,7 +67,7 @@ class TestPromoteErrors:
 
     @pytest.mark.zentao("TC-E0004", domain="server/artifacts", priority="P1")
     async def test_promote_conflict_existing_artifact(
-        self, app, sample_run, artifacts_dir, default_artifacts, db_engine, tmp_path
+        self, app, sample_run, artifacts_dir, default_artifacts, db_engine, tmp_path, auth_headers
     ):
         """异常: promote 到已存在的 artifact → 409 冲突。"""
         source = tmp_path / "dup.txt"
@@ -76,12 +77,14 @@ class TestPromoteErrors:
         async with AsyncClient(transport=transport, base_url="http://test") as client:
             resp1 = await client.post(
                 f"/api/runs/{sample_run.id}/artifacts/promote",
+                headers=auth_headers,
                 json={"task_name": "build", "path": str(source), "move": False},
             )
             assert resp1.status_code == 200
 
             resp2 = await client.post(
                 f"/api/runs/{sample_run.id}/artifacts/promote",
+                headers=auth_headers,
                 json={"task_name": "build", "path": str(source), "move": False},
             )
             assert resp2.status_code == 409
@@ -123,24 +126,26 @@ class TestInvalidArtifactSyntax:
 
 class TestUploadErrors:
     @pytest.mark.zentao("TC-E0006", domain="server/artifacts", priority="P1")
-    async def test_upload_missing_task_name(self, app, sample_run, artifacts_dir, default_artifacts, db_engine):
+    async def test_upload_missing_task_name(self, app, sample_run, artifacts_dir, default_artifacts, db_engine, auth_headers):
         """异常: upload 缺少 task_name → 422。"""
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
             resp = await client.post(
                 f"/api/runs/{sample_run.id}/artifacts/upload",
+                headers=auth_headers,
                 data={"paths": json.dumps(["file.txt"])},
                 files=[("files", ("file.txt", b"content", "text/plain"))],
             )
             assert resp.status_code == 422
 
     @pytest.mark.zentao("TC-E0007", domain="server/artifacts", priority="P1")
-    async def test_upload_empty_files(self, app, sample_run, artifacts_dir, default_artifacts, db_engine):
+    async def test_upload_empty_files(self, app, sample_run, artifacts_dir, default_artifacts, db_engine, auth_headers):
         """异常: upload files 为空 → 422。"""
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
             resp = await client.post(
                 f"/api/runs/{sample_run.id}/artifacts/upload",
+                headers=auth_headers,
                 data={
                     "task_name": "build",
                     "paths": json.dumps(["file.txt"]),
@@ -149,12 +154,13 @@ class TestUploadErrors:
             assert resp.status_code == 422
 
     @pytest.mark.zentao("TC-E0006", domain="server/artifacts", priority="P1")
-    async def test_upload_paths_files_count_mismatch(self, app, sample_run, artifacts_dir, default_artifacts, db_engine):
+    async def test_upload_paths_files_count_mismatch(self, app, sample_run, artifacts_dir, default_artifacts, db_engine, auth_headers):
         """异常: paths 数组长度与 files 不匹配 → 400。"""
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
             resp = await client.post(
                 f"/api/runs/{sample_run.id}/artifacts/upload",
+                headers=auth_headers,
                 data={
                     "task_name": "build",
                     "paths": json.dumps(["a.txt", "b.txt"]),
@@ -164,12 +170,13 @@ class TestUploadErrors:
             assert resp.status_code == 400
 
     @pytest.mark.zentao("TC-E0006", domain="server/artifacts", priority="P1")
-    async def test_upload_invalid_paths_json(self, app, sample_run, artifacts_dir, default_artifacts, db_engine):
+    async def test_upload_invalid_paths_json(self, app, sample_run, artifacts_dir, default_artifacts, db_engine, auth_headers):
         """异常: paths 不是合法 JSON → 400。"""
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
             resp = await client.post(
                 f"/api/runs/{sample_run.id}/artifacts/upload",
+                headers=auth_headers,
                 data={
                     "task_name": "build",
                     "paths": "not-json",
@@ -205,7 +212,7 @@ class TestNonexistentSubpipeline:
 
 class TestPromoteToNonexistentRun:
     @pytest.mark.zentao("TC-E0003", domain="server/artifacts", priority="P1")
-    async def test_promote_to_nonexistent_run(self, app, db_engine, tmp_path):
+    async def test_promote_to_nonexistent_run(self, app, db_engine, tmp_path, auth_headers):
         """异常: promote 到不存在的 run → 404。"""
         source = tmp_path / "file.txt"
         source.write_bytes(b"content")
@@ -214,6 +221,7 @@ class TestPromoteToNonexistentRun:
         async with AsyncClient(transport=transport, base_url="http://test") as client:
             resp = await client.post(
                 "/api/runs/nonexistent_run/artifacts/promote",
+                headers=auth_headers,
                 json={"task_name": "build", "path": str(source), "move": False},
             )
             assert resp.status_code == 404

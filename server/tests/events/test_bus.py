@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from taskpps.events.bus import (
     SIGNAL_PIPELINE_STARTED,
     SIGNAL_RUN_CANCELLED,
@@ -291,4 +293,3 @@ class TestEventBusBoundary:
     def test_init_empty_signals(self):
         bus = EventBus()
         assert bus._signals == {}
-

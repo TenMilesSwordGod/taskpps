@@ -16,7 +16,7 @@ from taskpps.services.artifact_service import collect_task_artifacts, promote_ar
 class TestConcurrentPromote:
     @pytest.mark.zentao("TC-C0001", domain="server/artifacts", priority="P1")
     async def test_concurrent_promote_same_path(
-        self, app, sample_run, artifacts_dir, default_artifacts, db_engine, tmp_path
+        self, app, sample_run, artifacts_dir, default_artifacts, db_engine, tmp_path, auth_headers
     ):
         """并发: 两个请求同时 promote 同一路径，只有一个成功。"""
         source = tmp_path / "race.txt"
@@ -28,10 +28,12 @@ class TestConcurrentPromote:
                 client.post(
                     f"/api/runs/{sample_run.id}/artifacts/promote",
                     json={"task_name": "build", "path": str(source), "move": False},
+                    headers=auth_headers,
                 ),
                 client.post(
                     f"/api/runs/{sample_run.id}/artifacts/promote",
                     json={"task_name": "build", "path": str(source), "move": False},
+                    headers=auth_headers,
                 ),
                 return_exceptions=True,
             )
@@ -124,7 +126,7 @@ class TestConcurrentArtifactCollection:
 class TestConcurrentUpload:
     @pytest.mark.zentao("TC-C0004", domain="server/artifacts", priority="P1")
     async def test_concurrent_uploads_from_multiple_agents(
-        self, app, sample_run, artifacts_dir, default_artifacts, db_engine
+        self, app, sample_run, artifacts_dir, default_artifacts, db_engine, auth_headers
     ):
         """并发: 多个远程 Agent 同时 upload 到同一 run。"""
         transport = ASGITransport(app=app)
@@ -132,6 +134,7 @@ class TestConcurrentUpload:
             results = await asyncio.gather(
                 client.post(
                     f"/api/runs/{sample_run.id}/artifacts/upload",
+                    headers=auth_headers,
                     data={
                         "task_name": "agent-a-build",
                         "paths": json.dumps(["output.txt"]),
@@ -140,6 +143,7 @@ class TestConcurrentUpload:
                 ),
                 client.post(
                     f"/api/runs/{sample_run.id}/artifacts/upload",
+                    headers=auth_headers,
                     data={
                         "task_name": "agent-b-build",
                         "paths": json.dumps(["output.txt"]),
@@ -148,6 +152,7 @@ class TestConcurrentUpload:
                 ),
                 client.post(
                     f"/api/runs/{sample_run.id}/artifacts/upload",
+                    headers=auth_headers,
                     data={
                         "task_name": "agent-c-build",
                         "paths": json.dumps(["result.bin"]),

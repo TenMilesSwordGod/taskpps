@@ -98,6 +98,32 @@ class AgentService:
             raise ValueError(t("Agent not found: {id}", id=agent_id))
         return await asyncio.to_thread(self._check_one, agent_data, timeout)
 
+    async def get_expected_secret(self, agent_id: str) -> str:
+        """解析 agent 配置中的预共享密钥（PSK），供 WebSocket 握手校验使用。
+
+        v2 (2026-12): 设计文档要求 Server 在 handshake 时验证 agent_secret，
+        且 agent_secret 支持 `${credential:<id>.<field>}` 引用。这里统一做
+        配置加载 + 模板替换；未配置或找不到 agent 时返回空串（不启用校验）。
+        """
+        agents = await self._load_all_from_projects_async()
+        agent_data = agents.get(agent_id)
+        if not agent_data:
+            return ""
+        raw = agent_data.get("agent_secret", "")
+        if not raw:
+            return ""
+        from pathlib import Path
+
+        from taskpps.loaders.pipeline_loader import substitute_env_vars
+
+        workdir = agent_data.get("_project_workdir")
+        resolved = substitute_env_vars(str(raw), {}, Path(workdir) if workdir else None)
+        # 凭据引用解析失败时 substitute 会保留 ${credential:...} 原文。配置了 agent_secret
+        # 却无法解析属于配置故障，必须显式报错而不是静默放行（fail-closed）。
+        if resolved.startswith("${") and resolved.endswith("}"):
+            raise ValueError(f"Failed to resolve agent_secret for agent '{agent_id}'")
+        return resolved
+
     def _select_targets(self, all_agents: dict[str, dict], request: AgentCheckRequest) -> list[dict]:
         """按 agent_id / file_filter 过滤出需要检查的 agent 配置。"""
         target: list[dict] = []

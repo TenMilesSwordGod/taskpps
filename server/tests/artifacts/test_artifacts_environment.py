@@ -231,7 +231,7 @@ class TestDirectoryWithSubdirectories:
 class TestPromoteWithNestedSourcePath:
     @pytest.mark.zentao("TC-EN0001", domain="server/artifacts", priority="P2")
     async def test_promote_from_nested_source(
-        self, app, sample_run, artifacts_dir, default_artifacts, db_engine, tmp_path
+        self, app, sample_run, artifacts_dir, default_artifacts, db_engine, tmp_path, auth_headers
     ):
         """环境: promote 从深层嵌套路径的源文件。"""
         nested = tmp_path / "deep" / "nested" / "dir"
@@ -244,6 +244,7 @@ class TestPromoteWithNestedSourcePath:
             resp = await client.post(
                 f"/api/runs/{sample_run.id}/artifacts/promote",
                 json={"task_name": "analysis", "path": str(source), "move": False},
+                headers=auth_headers,
             )
             assert resp.status_code == 200
             assert resp.json()["artifact"]["path"] == "report.csv"

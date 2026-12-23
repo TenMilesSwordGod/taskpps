@@ -71,6 +71,14 @@ class TaskRun(SQLModel, table=True):
     finished_at: datetime | None = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     selected_retry_id: str | None = Field(default=None)
+    # v2 (2026-12): 选择重试版本会覆盖任务状态/日志路径等，需保留 v0 快照以便切回
+    # 原始版本时恢复，避免 v0 永远显示最近一次重试的结果。
+    original_status: TaskStatus | None = None
+    original_exit_code: int | None = None
+    original_error: str | None = None
+    original_log_path: str = ""
+    original_started_at: datetime | None = None
+    original_finished_at: datetime | None = None
 
 
 class TaskRetryRecord(SQLModel, table=True):

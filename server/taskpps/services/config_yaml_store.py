@@ -12,12 +12,29 @@
 from __future__ import annotations
 
 import os
+import tempfile
+import threading
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import yaml
+
+# v2 (2026-12): 同进程内对同一 YAML 文件的 read-modify-write 加锁，避免两个网页
+# 请求分别改同文件不同条目时互相覆盖；临时文件名改为随机名，避免 .tmp 竞争。
+_file_locks: dict[str, threading.Lock] = {}
+_file_locks_guard = threading.Lock()
+
+
+def _file_lock(path: Path) -> threading.Lock:
+    key = str(path.resolve())
+    with _file_locks_guard:
+        lock = _file_locks.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _file_locks[key] = lock
+        return lock
 
 
 @dataclass
@@ -63,7 +80,9 @@ def iter_entries(base_dir: Path, container_key: str) -> Iterator[tuple[str, dict
                 if isinstance(item, dict) and item.get("id"):
                     yield str(item["id"]), item, EntryLocation(path=path, form="list", item=item)
         else:
-            yield path.stem, data, EntryLocation(path=path, form="single", item=data)
+            # v2 (2026-12): 单文件可显式写 id；未写时沿用文件名（历史约定）
+            entry_id = str(data.get("id") or path.stem)
+            yield entry_id, data, EntryLocation(path=path, form="single", item=data)
 
 
 def find_entry(base_dir: Path, container_key: str, entry_id: str) -> EntryLocation | None:
@@ -77,13 +96,16 @@ def secure_write_yaml(path: Path, data: dict[str, Any]) -> None:
     """原子写入 YAML：先写 0600 临时文件再 replace，保证权限与完整性。"""
     path.parent.mkdir(parents=True, exist_ok=True)
     content = yaml.safe_dump(data, allow_unicode=True, sort_keys=False)
-    tmp = path.with_name(path.name + ".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    fd, tmp_name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=str(path.parent))
+    tmp = Path(tmp_name)
     try:
-        os.write(fd, content.encode("utf-8"))
-    finally:
-        os.close(fd)
-    os.replace(tmp, path)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(content)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
     os.chmod(path, 0o600)
 
 
@@ -100,30 +122,32 @@ def replace_entry(
     base_dir: Path, container_key: str, entry_id: str, location: EntryLocation, item: dict[str, Any]
 ) -> None:
     """原地替换条目：列表文件只改对应项，单文件整体覆盖。"""
-    if location.form == "single":
-        secure_write_yaml(location.path, item)
-        return
-    data = read_yaml(location.path)
-    if not data or not isinstance(data.get(container_key), list):
-        raise FileNotFoundError(f"配置文件结构已变化: {location.path}")
-    data[container_key] = [item if i.get("id") == entry_id else i for i in data[container_key]]
-    secure_write_yaml(location.path, data)
+    with _file_lock(location.path):
+        if location.form == "single":
+            secure_write_yaml(location.path, item)
+            return
+        data = read_yaml(location.path)
+        if not data or not isinstance(data.get(container_key), list):
+            raise FileNotFoundError(f"配置文件结构已变化: {location.path}")
+        data[container_key] = [item if i.get("id") == entry_id else i for i in data[container_key]]
+        secure_write_yaml(location.path, data)
 
 
 def delete_entry(base_dir: Path, container_key: str, entry_id: str, location: EntryLocation) -> None:
     """删除条目；列表文件删空后移除文件，避免留下空壳配置。"""
-    if location.form == "single":
-        location.path.unlink(missing_ok=True)
-        return
-    data = read_yaml(location.path)
-    if not data or not isinstance(data.get(container_key), list):
-        return
-    remaining = [i for i in data[container_key] if i.get("id") != entry_id]
-    if remaining:
-        data[container_key] = remaining
-        secure_write_yaml(location.path, data)
-    else:
-        location.path.unlink(missing_ok=True)
+    with _file_lock(location.path):
+        if location.form == "single":
+            location.path.unlink(missing_ok=True)
+            return
+        data = read_yaml(location.path)
+        if not data or not isinstance(data.get(container_key), list):
+            return
+        remaining = [i for i in data[container_key] if i.get("id") != entry_id]
+        if remaining:
+            data[container_key] = remaining
+            secure_write_yaml(location.path, data)
+        else:
+            location.path.unlink(missing_ok=True)
 
 
 def find_references(base_dir: Path, container_key: str, field_names: tuple[str, ...], value: str) -> list[str]:

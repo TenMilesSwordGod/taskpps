@@ -53,7 +53,10 @@ class AgentLoader:
                                 logger.warning(t("Agent entry in '{name}' missing 'id', skipped", name=filename))
                     else:
                         data["_source_file"] = source_file
-                        result[filename] = data
+                        # v2 (2026-12): 单文件形态若有显式 id 则优先使用，与列表形态/网页
+                        # 编辑（config_yaml_store.iter_entries）保持同一口径，避免同一份
+                        # 配置在“执行解析”和“配置管理”里出现不同 ID。
+                        result[str(data.get("id") or filename)] = data
                 except Exception:
                     continue
         return result

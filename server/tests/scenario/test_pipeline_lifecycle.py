@@ -5,6 +5,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from taskpps.main import app as _app
+from tests.auth._helpers import register_and_auth_headers
 
 
 @pytest.fixture
@@ -27,9 +28,11 @@ class TestPipelineCreateAndFetch:
     async def test_create_run_and_fetch(self, app, project_env, db_engine):
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
+            headers = await register_and_auth_headers(client)
             create_resp = await client.post(
                 "/api/runs/",
                 json={"definition_id": await resolve_def_id(client, "deploy.yaml")},
+                headers=headers,
             )
             assert create_resp.status_code == 201
             run_data = create_resp.json()
@@ -47,9 +50,10 @@ class TestPipelineCreateAndFetch:
     async def test_list_runs_after_create(self, app, project_env, db_engine):
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
+            headers = await register_and_auth_headers(client)
             for name in ["simple.yaml", "deploy.yaml", "fail_test.yaml"]:
                 def_id = await resolve_def_id(client, name)
-                await client.post("/api/runs/", json={"definition_id": def_id})
+                await client.post("/api/runs/", json={"definition_id": def_id}, headers=headers)
 
             list_resp = await client.get("/api/runs/")
             assert list_resp.status_code == 200
@@ -61,8 +65,9 @@ class TestPipelineCreateAndFetch:
     async def test_list_runs_filter_by_pipeline(self, app, project_env, db_engine):
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
-            await client.post("/api/runs/", json={"definition_id": await resolve_def_id(client, "simple.yaml")})
-            await client.post("/api/runs/", json={"definition_id": await resolve_def_id(client, "deploy.yaml")})
+            headers = await register_and_auth_headers(client)
+            await client.post("/api/runs/", json={"definition_id": await resolve_def_id(client, "simple.yaml")}, headers=headers)
+            await client.post("/api/runs/", json={"definition_id": await resolve_def_id(client, "deploy.yaml")}, headers=headers)
 
             list_resp = await client.get("/api/runs/", params={"pipeline": "simple"})
             assert list_resp.status_code == 200
@@ -75,7 +80,8 @@ class TestPipelineCreateAndFetch:
     async def test_list_runs_filter_by_status(self, app, project_env, db_engine):
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
-            await client.post("/api/runs/", json={"definition_id": await resolve_def_id(client, "simple.yaml")})
+            headers = await register_and_auth_headers(client)
+            await client.post("/api/runs/", json={"definition_id": await resolve_def_id(client, "simple.yaml")}, headers=headers)
 
             list_resp = await client.get("/api/runs/", params={"status": "pending"})
             assert list_resp.status_code == 200
@@ -88,12 +94,14 @@ class TestPipelineCreateAndFetch:
     async def test_create_run_with_params(self, app, project_env, db_engine):
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
+            headers = await register_and_auth_headers(client)
             create_resp = await client.post(
                 "/api/runs/",
                 json={
                     "definition_id": await resolve_def_id(client, "deploy.yaml"),
                     "params": {"config": {"env": {"version": "1.0", "env": "staging"}}},
                 },
+                headers=headers,
             )
             assert create_resp.status_code == 201
             run_data = create_resp.json()
@@ -114,11 +122,12 @@ class TestPipelineCancel:
     async def test_cancel_pending_run(self, app, project_env, db_engine):
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
-            create_resp = await client.post("/api/runs/", json={"definition_id": await resolve_def_id(client, "simple.yaml")})
+            headers = await register_and_auth_headers(client)
+            create_resp = await client.post("/api/runs/", json={"definition_id": await resolve_def_id(client, "simple.yaml")}, headers=headers)
             assert create_resp.status_code == 201
             run_id = create_resp.json()["id"]
 
-            cancel_resp = await client.post(f"/api/runs/{run_id}/cancel")
+            cancel_resp = await client.post(f"/api/runs/{run_id}/cancel", headers=headers)
             assert cancel_resp.status_code == 200
 
             get_resp = await client.get(f"/api/runs/{run_id}")
@@ -129,7 +138,8 @@ class TestPipelineCancel:
     async def test_cancel_nonexistent_run(self, app, project_env, db_engine):
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
-            resp = await client.post("/api/runs/nonexistent/cancel")
+            headers = await register_and_auth_headers(client)
+            resp = await client.post("/api/runs/nonexistent/cancel", headers=headers)
             assert resp.status_code == 404
 
 
@@ -139,12 +149,14 @@ class TestPipelineCleanup:
     async def test_cleanup_runs_force(self, app, project_env, db_engine):
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
+            headers = await register_and_auth_headers(client)
             for _i in range(3):
-                await client.post("/api/runs/", json={"definition_id": await resolve_def_id(client, "simple.yaml")})
+                await client.post("/api/runs/", json={"definition_id": await resolve_def_id(client, "simple.yaml")}, headers=headers)
 
             cleanup_resp = await client.delete(
                 "/api/runs/",
                 params={"force": True},
+                headers=headers,
             )
             assert cleanup_resp.status_code == 200
             data = cleanup_resp.json()
@@ -155,11 +167,13 @@ class TestPipelineCleanup:
     async def test_cleanup_no_force_no_delete_recent(self, app, project_env, db_engine):
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
-            await client.post("/api/runs/", json={"definition_id": await resolve_def_id(client, "simple.yaml")})
+            headers = await register_and_auth_headers(client)
+            await client.post("/api/runs/", json={"definition_id": await resolve_def_id(client, "simple.yaml")}, headers=headers)
 
             cleanup_resp = await client.delete(
                 "/api/runs/",
                 params={"older_than": 365},
+                headers=headers,
             )
             assert cleanup_resp.status_code == 200
             data = cleanup_resp.json()
@@ -172,7 +186,8 @@ class TestPipelineErrorHandling:
     async def test_create_run_missing_pipeline_field(self, app, project_env, db_engine):
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
-            resp = await client.post("/api/runs/", json={})
+            headers = await register_and_auth_headers(client)
+            resp = await client.post("/api/runs/", json={}, headers=headers)
             assert resp.status_code == 422
 
     @pytest.mark.asyncio
@@ -180,7 +195,8 @@ class TestPipelineErrorHandling:
     async def test_create_run_empty_pipeline_name(self, app, project_env, db_engine):
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
-            resp = await client.post("/api/runs/", json={"definition_id": ""})
+            headers = await register_and_auth_headers(client)
+            resp = await client.post("/api/runs/", json={"definition_id": ""}, headers=headers)
             assert resp.status_code == 400
 
     @pytest.mark.asyncio
@@ -188,7 +204,8 @@ class TestPipelineErrorHandling:
     async def test_create_run_nonexistent_pipeline(self, app, project_env, db_engine):
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
-            resp = await client.post("/api/runs/", json={"definition_id": "deadbeef1234", "params": {}})
+            headers = await register_and_auth_headers(client)
+            resp = await client.post("/api/runs/", json={"definition_id": "deadbeef1234", "params": {}}, headers=headers)
             assert resp.status_code == 400
 
     @pytest.mark.asyncio
@@ -196,10 +213,11 @@ class TestPipelineErrorHandling:
     async def test_invalid_json_body(self, app, project_env, db_engine):
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
+            headers = await register_and_auth_headers(client)
             resp = await client.post(
                 "/api/runs/",
                 content="not-json",
-                headers={"Content-Type": "application/json"},
+                headers={**headers, "Content-Type": "application/json"},
             )
             assert resp.status_code == 422
 
@@ -208,6 +226,7 @@ class TestPipelineErrorHandling:
     async def test_create_run_with_cycle_detection(self, app, project_env, db_engine):
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
-            resp = await client.post("/api/runs/", json={"definition_id": await resolve_def_id(client, "cycle.yaml")})
+            headers = await register_and_auth_headers(client)
+            resp = await client.post("/api/runs/", json={"definition_id": await resolve_def_id(client, "cycle.yaml")}, headers=headers)
             assert resp.status_code == 400
 

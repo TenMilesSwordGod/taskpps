@@ -204,7 +204,7 @@ class TestAgentManager:
                 "secret": "secret",
                 "version": "1.0.0",
                 "hostname": "new",
-                "agent_pid": 2,
+                "agent_pid": 1,
             },
         }
         _, new_conn = await manager.handle_connection(new_ws)
@@ -213,6 +213,44 @@ class TestAgentManager:
         # the original future identity is preserved (executors are awaiting it).
         assert new_conn._pending_commands.get("cmd-keep").future is old_fut
         assert "cmd-keep" in new_conn._output_callbacks
+
+    @pytest.mark.asyncio
+    @pytest.mark.zentao("TC-S0424B", domain="server/agent", priority="P1")
+    async def test_restart_with_new_pid_fails_old_pending(self):
+        """v2 (2026-12): agent 进程重启（pid 变化）时旧 pending 必须立即失败，
+        不能迁移到新连接后一直挂到任务超时。"""
+        manager = AgentManager()
+
+        old_ws = create_mock_ws()
+        old_ws.receive_json.return_value = {
+            "type": "handshake_request",
+            "data": {
+                "agent_id": "agent-1",
+                "secret": "secret",
+                "version": "1.0.0",
+                "hostname": "old",
+                "agent_pid": 1,
+            },
+        }
+        _, old_conn = await manager.handle_connection(old_ws)
+        old_fut = old_conn.register_pending("cmd-old")
+
+        new_ws = create_mock_ws()
+        new_ws.receive_json.return_value = {
+            "type": "handshake_request",
+            "data": {
+                "agent_id": "agent-1",
+                "secret": "secret",
+                "version": "1.0.0",
+                "hostname": "new",
+                "agent_pid": 2,
+            },
+        }
+        _, new_conn = await manager.handle_connection(new_ws)
+
+        assert old_fut.done()
+        assert old_fut.result().get("error") == "connection lost"
+        assert "cmd-old" not in new_conn._pending_commands
 
     @pytest.mark.asyncio
     @pytest.mark.zentao("TC-S0425", domain="server/agent", priority="P1")
@@ -391,4 +429,3 @@ class TestAgentManagerMore:
         manager._connections["test-agent"] = conn
 
         assert manager.is_connected("test-agent") is True
-

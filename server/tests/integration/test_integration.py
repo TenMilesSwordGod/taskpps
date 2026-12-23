@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from tests.conftest import resolve_def_id
 import pytest
 from httpx import ASGITransport, AsyncClient
 
@@ -9,6 +8,8 @@ from taskpps.domain.pipeline import ResolvedPipeline, ResolvedTask
 from taskpps.engine.runner import PipelineRunner
 from taskpps.main import app as _app
 from taskpps.schemas.pipeline import OptionsYAML
+from tests.auth._helpers import register_and_auth_headers
+from tests.conftest import resolve_def_id
 
 
 def _setup_config(tmp_project):
@@ -121,7 +122,8 @@ class TestPipelineLoading:
         loader = PipelineLoader(tmp_project / "pipelines")
         spec = loader.load("deploy.yaml")
         assert spec.name == "deploy"
-        assert len(spec.tasks) == 2
+        # v1 (2026-12): PipelineYAML 顶层 tasks 已归一化进 pipelines[0].tasks。
+        assert len(spec.pipelines[0].tasks) == 2
 
         agent_loader = AgentLoader(tmp_project / "agents")
         agent = agent_loader.load("staging-server")
@@ -144,9 +146,12 @@ class TestIntegrationEndToEnd:
         transport = ASGITransport(app=_app)
 
         async with AsyncClient(transport=transport, base_url="http://test") as client:
+            # v1 (2026-12): #204 起 POST 接口需要 JWT（JWT 中间件对写操作强制认证）。
+            headers = await register_and_auth_headers(client)
             create_resp = await client.post(
                 "/api/runs/",
                 json={"definition_id": await resolve_def_id(client, "deploy.yaml"), "params": {}},
+                headers=headers,
             )
             assert create_resp.status_code in (200, 201)
             run_id = create_resp.json()["id"]
@@ -169,9 +174,12 @@ class TestIntegrationEndToEnd:
         transport = ASGITransport(app=_app)
 
         async with AsyncClient(transport=transport, base_url="http://test") as client:
+            # v1 (2026-12): 写接口需要 JWT，未登录会先被中间件 401 拦截。
+            headers = await register_and_auth_headers(client)
             create_resp = await client.post(
                 "/api/plugins/triggers/",
                 json={"type": "cron", "config": {"schedule": "0 * * * *"}, "definition_id": "deploy.yaml"},
+                headers=headers,
             )
             assert create_resp.status_code in (200, 201)
 
@@ -235,9 +243,11 @@ class TestCoverageGaps:
         _setup_config(tmp_project)
         transport = ASGITransport(app=_app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
+            headers = await register_and_auth_headers(client)
             resp = await client.post(
                 "/api/runs/",
                 json={"definition_id": "deadbeef1234", "params": {}},
+                headers=headers,
             )
             assert resp.status_code in (400, 404, 422)
 
@@ -247,7 +257,8 @@ class TestCoverageGaps:
         _setup_config(tmp_project)
         transport = ASGITransport(app=_app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
-            resp = await client.post("/api/runs/nonexistent/cancel")
+            headers = await register_and_auth_headers(client)
+            resp = await client.post("/api/runs/nonexistent/cancel", headers=headers)
             assert resp.status_code in (400, 404)
 
     @pytest.mark.zentao("TC-S0092", domain="server/integration", priority="P2")
@@ -284,4 +295,3 @@ class TestCoverageGaps:
         assert len(results) == 2
         bus.off("test_event", handler1)
         bus.off("test_event", handler2)
-

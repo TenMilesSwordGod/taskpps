@@ -56,6 +56,9 @@ async def run_commands(
                 exit_code=result.exit_code,
                 stdout=combined_output,
                 stderr=t("Command {n} failed: {error}", n=i + 1, error=result.stderr),
+                # v2 (2026-12): 保留基础设施故障标记，否则多 commands 的 agent 任务
+                # connection lost 后不再 block 后续 task（Issue #202 回归）。
+                is_infrastructure_failure=getattr(result, "is_infrastructure_failure", False),
             )
 
     return ExecutorResult(exit_code=0, stdout=combined_output)
@@ -111,6 +114,8 @@ async def run_steps(
                 exit_code=result.exit_code,
                 stdout=combined_output,
                 stderr=t("Step {n} failed: {error}", n=i + 1, error=result.stderr),
+                # v2 (2026-12): 同上，steps 任务也必须保留基础设施故障标记
+                is_infrastructure_failure=getattr(result, "is_infrastructure_failure", False),
             )
 
     return ExecutorResult(exit_code=0, stdout=combined_output)
