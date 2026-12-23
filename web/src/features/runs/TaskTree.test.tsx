@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { renderWithProviders, screen, fireEvent, waitFor } from '@/test/render';
+import { renderWithProviders, screen, fireEvent, waitFor, within } from '@/test/render';
 import TaskTree from './TaskTree';
 import type { PipelineDetail, TaskYAML, SubPipeline } from '@/types';
 
@@ -361,7 +361,8 @@ describe('<TaskTree /> 语义树与键盘可达性', () => {
 
 // v8 (2026-12): 任务树改用官方 Card 外框 + Sidebar accent 选中态
 // v11 (2026-12): 选中态改为 accent 浅钴蓝底 + 2px primary 左条；头部补阶段/任务汇总，图标全部 Lucide 1.75
-describe('<TaskTree /> v8/v11 官方 Card 与选中态', () => {
+// v13 (2026-12-23): 用户反馈任务树不像正儿八经的侧边栏；改为停靠 <aside> 侧栏，移除 Card 外框
+describe('<TaskTree /> v13 停靠侧栏与选中态', () => {
   it('头部展示由流水线结构计算的阶段与任务汇总', () => {
     const pipeline = makePipeline({
       pipelines: [
@@ -375,12 +376,13 @@ describe('<TaskTree /> v8/v11 官方 Card 与选中态', () => {
 
     expect(screen.getByText('2 个阶段')).toBeInTheDocument();
     expect(screen.getByText('3 个任务')).toBeInTheDocument();
-    const header = screen.getByText('demo').closest('[data-slot="card-header"]');
+    const header = screen.getByText('demo').closest('[data-slot="task-tree-header"]');
+    expect(header).not.toBeNull();
     // v10 (2026-12-18): 面板头不再放装饰性图标（只有可选的折叠按钮才带 svg），结构靠字重与留白
     expect(header?.querySelector('svg')).toBeNull();
   });
 
-  it('整棵树位于官方 Card 内，选中任务行使用 Apple 中性淡底 + 左 2px ring 蓝条', () => {
+  it('整棵树位于停靠侧栏而非浮动 Card 内，选中任务行使用中性淡底 + 左 2px ring 蓝条', () => {
     renderWithProviders(
       <TaskTree
         pipeline={makePipeline()}
@@ -392,12 +394,81 @@ describe('<TaskTree /> v8/v11 官方 Card 与选中态', () => {
     );
 
     const tree = screen.getByRole('tree', { name: '任务树' });
-    expect(tree.closest('[data-slot="card"]')).not.toBeNull();
+    const sidebar = tree.closest('aside[aria-label="任务树侧栏"]');
+    expect(sidebar).not.toBeNull();
+    expect(sidebar).not.toHaveClass('rounded-2xl');
+    expect(tree.closest('[data-slot="card"]')).toBeNull();
     const row = treeItemFor('taskA').querySelector('[data-tree-row]');
     // v10 (2026-12-18): 选中态只保留中性 accent 底 + 左侧 2px Apple system blue（ring）细条，
     // 不再使用整行钴蓝或 primary 实心条，避免列表显得“彩色后台”。
     expect(row).toHaveClass('bg-accent');
     expect(row.className).toContain('before:bg-ring');
     expect(row.className).not.toContain('before:bg-primary');
+  });
+});
+
+// v12 (2026-12-22): 任务树降噪与层级重排
+// 为什么新增这些测试：
+// - 用户反馈左侧结构树“不好看”，实测每行常驻 CMD 类型字、调色细条和竖向 rail 线让 248px 面板更像文件树；
+// - 目标是把主读收敛为「状态点 + 任务名」，command 类型不再逐行占位，非 command 仍保留类型标识；
+// - 长任务名在窄面板里必须可截断且可通过 title 读取完整名称，避免视觉改善后丢失信息可达性。
+describe('<TaskTree /> v12 任务树降噪与信息可达性', () => {
+  it('command 任务不再逐行显示 CMD，非 command 任务保留类型标识', () => {
+    const pipeline = makePipeline({
+      pipelines: [
+        makeSub({
+          tasks: [
+            makeTask({ name: 'taskA' }),
+            makeTask({
+              name: 'taskB',
+              command: null,
+              invoke: { task: 'demo.handler', args: [], kwargs: {} },
+            }),
+          ],
+        }),
+      ],
+    });
+
+    renderWithProviders(
+      <TaskTree pipeline={pipeline} taskRuns={[]} onSelect={vi.fn()} isLive={false} />,
+    );
+
+    const tree = screen.getByRole('tree', { name: '任务树' });
+    expect(within(tree).queryByText('CMD')).not.toBeInTheDocument();
+    expect(within(tree).getByText('INV')).toBeInTheDocument();
+  });
+
+  it('状态点提供屏幕阅读器可读的状态名称，避免只依赖颜色', () => {
+    const pipeline = makePipeline();
+    const taskRuns = [
+      {
+        task_name: 'sub1.taskA',
+        status: 'failed' as const,
+        exit_code: 1,
+        error: null,
+        started_at: '2026-01-01T00:00:00Z',
+        finished_at: '2026-01-01T00:00:01Z',
+      },
+    ];
+
+    renderWithProviders(
+      <TaskTree pipeline={pipeline} taskRuns={taskRuns} onSelect={vi.fn()} isLive={false} />,
+    );
+
+    const tree = screen.getByRole('tree', { name: '任务树' });
+    expect(within(tree).getByRole('img', { name: '失败' })).toBeInTheDocument();
+  });
+
+  it('长任务名被截断时仍通过 title 提供完整名称', () => {
+    const longName = 'a-very-long-task-name-that-needs-truncation-in-the-sidebar';
+    const pipeline = makePipeline({
+      pipelines: [makeSub({ tasks: [makeTask({ name: longName })] })],
+    });
+
+    renderWithProviders(
+      <TaskTree pipeline={pipeline} taskRuns={[]} onSelect={vi.fn()} isLive={false} />,
+    );
+
+    expect(screen.getByText(longName)).toHaveAttribute('title', longName);
   });
 });

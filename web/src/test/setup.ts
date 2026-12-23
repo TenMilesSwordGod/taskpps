@@ -105,6 +105,23 @@ if (typeof HTMLElement !== 'undefined' && !('getBoundingClientRect' in HTMLEleme
   }
 }
 
+// jsdom 未实现 Range 的几何测量接口；CodeMirror 6 在 measure 阶段会调用 getClientRects，
+// 属性弹窗里的命令/步骤代码编辑器需要该桩，否则会打印未捕获的 TypeError。
+if (typeof Range !== 'undefined') {
+  if (!Range.prototype.getClientRects) {
+    // @ts-expect-error jsdom fallback
+    Range.prototype.getClientRects = function () {
+      return [] as unknown as DOMRectList
+    }
+  }
+  if (!Range.prototype.getBoundingClientRect) {
+    // @ts-expect-error jsdom fallback
+    Range.prototype.getBoundingClientRect = function () {
+      return { top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => ({}) }
+    }
+  }
+}
+
 // jsdom 不实现 SVG 几何接口（SVGPathElement/SVGGeometryElement）
 if (typeof SVGElement !== 'undefined' && typeof SVGElement.prototype.getTotalLength !== 'function') {
   Object.defineProperty(SVGElement.prototype, 'getTotalLength', {

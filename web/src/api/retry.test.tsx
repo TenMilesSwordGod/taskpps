@@ -1,4 +1,4 @@
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { type ReactNode } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -183,6 +183,55 @@ describe('retry API hooks', () => {
 
       expect(result.current.fetchStatus).toBe('idle');
       expect(mockGet).not.toHaveBeenCalled();
+    });
+
+    it('存在进行中的重试时按 1s 轮询，全部终态后停止', async () => {
+      const pendingData = {
+        task_retries: {
+          'deploy.step1': [{ id: 'rec1', retry_version: 1, status: 'pending' }],
+        },
+        selected: {},
+      };
+      const doneData = {
+        task_retries: {
+          'deploy.step1': [{ id: 'rec1', retry_version: 1, status: 'success' }],
+        },
+        selected: { 'deploy.step1': 'rec1' },
+      };
+      mockGet
+        .mockResolvedValueOnce({ data: pendingData })
+        .mockResolvedValueOnce({ data: doneData })
+        .mockResolvedValue({ data: doneData });
+
+      vi.useFakeTimers();
+      try {
+        const { wrapper } = createWrapper();
+        const { result } = renderHook(() => useRetryVersions('run1'), { wrapper });
+
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(0);
+        });
+        expect(mockGet).toHaveBeenCalledTimes(1);
+        expect(result.current.data?.task_retries['deploy.step1'][0].status).toBe('pending');
+
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(1000);
+        });
+        expect(mockGet).toHaveBeenCalledTimes(2);
+        // React Query 在渲染订阅通知前还会排一次微任务/调度
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(10);
+        });
+        expect(result.current.data?.task_retries['deploy.step1'][0].status).toBe('success');
+
+        // 已全部终态，不应继续轮询
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(3000);
+        });
+        expect(mockGet).toHaveBeenCalledTimes(2);
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 

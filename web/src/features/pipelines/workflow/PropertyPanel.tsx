@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useMemo, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { FormProvider, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { z } from 'zod';
 import { Trash2Icon, XIcon } from 'lucide-react';
 import type { Edge, Node } from '@xyflow/react';
 import type { TaskYAML } from '@/types';
@@ -25,106 +24,30 @@ import {
   DialogDescription,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Textarea } from '@/components/ui/textarea';
 import type { EditorEdgeData, EditorNodeData } from './yamlToNodes';
 import { POST_VARIANT_META, nodeIdentity } from './nodeMeta';
-
-/**
- * v7 (2026-08): 运行期只识别 fail/continue（runner: `on_failure != "continue"` 即按 fail），
- * 旧面板写入的 stop/ignore/retry 实际都按 fail 执行，统一归一，避免 UI 语义与执行相反。
- * 返回 '' 表示「未设置（继承上层配置）」。
- * v8 (2026-12): Radix SelectItem 禁止空字符串 value，改用 'inherit' 哨兵表示未设置，
- * 保存时再还原为 undefined 写回 YAML，保持既有序列化语义不变。
- */
-function normalizeOnFailure(value: string | undefined): 'inherit' | 'fail' | 'continue' {
-  if (value === 'continue') return 'continue';
-  if (value === 'fail') return 'fail';
-  if (value === 'stop' || value === 'ignore' || value === 'retry') return 'fail';
-  return 'inherit';
-}
-
-/**
- * 属性表单校验（v8 2026-12 新增）
- * 为什么：迁移前依赖旧 InputNumber 的 min/max 约束，但非受控输入仍可能提交越界值；
- * 迁移到 RHF + zod 后把数值边界与必填名称显式化，错误文案与原业务约束保持一致。
- */
-const propertySchema = z.object({
-  name: z.string().trim().min(1, '请输入名称'),
-  description: z.string(),
-  command: z.string(),
-  cwd: z.string(),
-  executionStrategy: z.enum(['sequential', 'parallel']),
-  maxConcurrentTasks: z
-    .number({ error: '请输入数字' })
-    .int('最大并发数必须为整数')
-    .min(1, '最小为 1')
-    .max(20, '最大为 20')
-    .optional(),
-  when: z.string(),
-  timeout: z
-    .number({ error: '请输入数字' })
-    .int('超时必须为整数')
-    .min(0, '超时不能为负数')
-    .optional(),
-  retry: z
-    .number({ error: '请输入数字' })
-    .int('重试次数必须为整数')
-    .min(0, '重试次数不能为负数')
-    .max(10, '重试次数不超过 10'),
-  on_failure: z.enum(['inherit', 'fail', 'continue']),
-});
-
-type PropertyFormValues = z.infer<typeof propertySchema>;
-
-/**
- * 把选中节点映射为表单默认值（v8 2026-12）
- * 为什么集中构造：RHF 需要在 selectedNode 变化时整体 reset，避免上次编辑残留影响新节点。
- */
-function buildFormValues(node: Node<EditorNodeData>): PropertyFormValues {
-  const task = node.data?.task as TaskYAML | undefined;
-  const description = (task as unknown as Record<string, string> | undefined)?.description || '';
-  return {
-    name: task?.name || node.data?.label || '',
-    description,
-    command: task?.command || '',
-    cwd: task?.cwd || '',
-    executionStrategy: node.data?.executionStrategy === 'parallel' ? 'parallel' : 'sequential',
-    maxConcurrentTasks:
-      typeof node.data?.maxConcurrentTasks === 'number' ? node.data.maxConcurrentTasks : undefined,
-    when: task?.when || '',
-    timeout: typeof task?.timeout === 'number' ? task.timeout : undefined,
-    retry: typeof task?.retry === 'number' ? task.retry : 0,
-    on_failure: normalizeOnFailure(task?.on_failure),
-  };
-}
-
-const EMPTY_FORM_VALUES: PropertyFormValues = {
-  name: '',
-  description: '',
-  command: '',
-  cwd: '',
-  executionStrategy: 'sequential',
-  maxConcurrentTasks: undefined,
-  when: '',
-  timeout: undefined,
-  retry: 0,
-  on_failure: 'inherit',
-};
-
-/**
- * 表单分组标题（v9 2026-12）
- * 为什么需要：旧面板把 8 个字段平铺，只用 3 条分隔线硬切，用户看不出「基础信息 / 命令 / 执行控制」
- * 的语义分组；增加小号分组标题后，字段层级与视觉节奏都清晰，且不改变任何字段/校验行为。
- */
-function FormSection({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="flex flex-col gap-3" aria-label={title}>
-      {/* v12 (2026-12-18): 分组标题 12px/600 muted，间距留给排版而非分隔线（Apple 设置分组）。 */}
-      <h3 className="text-[12px] font-semibold text-muted-foreground">{title}</h3>
-      {children}
-    </section>
-  );
-}
+import { FormSection } from './formSection';
+import TaskConfigFields from './TaskConfigFields';
+import DependencyListEditor from './DependencyListEditor';
+import {
+  EMPTY_FORM_VALUES,
+  buildFormValues,
+  propertySchema,
+  resolveTaskConfigType,
+  type PropertyFormValues,
+} from './propertyForm';
+import {
+  createDependencyEdge,
+  dependencyExists,
+  dependencyNodeLabel,
+  getDependencyCandidates,
+  isDependencyEditableNode,
+  recomputeTaskDependsOn,
+  removeDependencyEdges,
+  wouldCreateCycle,
+  type DependencyDirection,
+  type DependencyItem,
+} from './dependencyEditing';
 
 /**
  * 属性编辑面板 — 右侧 Sheet
@@ -163,6 +86,14 @@ interface PropertyPanelProps {
   nodes?: Node<EditorNodeData>[];
   edges?: Edge<EditorEdgeData>[];
   /**
+   * 2026-12-23（用户要求弹窗内编辑上下游）：依赖增删会同时改变选中节点/目标节点与连线，
+   * 因此提供整图保存回调；未提供时退回旧 onSave(node) 契约（兼容既有单测/调用方）。
+   */
+  onSaveGraph?: (
+    updatedNodes: Node<EditorNodeData>[],
+    updatedEdges: Edge<EditorEdgeData>[],
+  ) => void;
+  /**
    * v14 (2026-12-21，用户反馈): 查看模式点击节点也打开只读属性框。
    * 只读时表单控件 disabled、隐藏保存/删除，只保留关闭按钮；不影响编辑模式契约。
    */
@@ -179,35 +110,6 @@ function DetailSection({ title, children }: { title: string; children: ReactNode
   );
 }
 
-/** 节点在 NDV 依赖列表中的可读名称（v14：START/END 不再显示内部 id；流水线容器显示名称） */
-function dependencyLabel(node: Node<EditorNodeData>): string {
-  if (node.type === 'editorStartEnd') {
-    return node.data?.variant === 'end' ? '结束节点' : '开始节点';
-  }
-  if (node.type === 'editorPipeline') return node.data?.label || '流水线';
-  return node.data?.task?.name || node.data?.label || node.id;
-}
-
-/** NDV 侧栏的依赖列表（v13）：只展示真实图中的上下游节点名，无数据时明确说明 */
-function DetailList({ items, empty }: { items: string[]; empty: string }) {
-  if (items.length === 0) {
-    return <p className="text-[13px] leading-5 text-muted-foreground">{empty}</p>;
-  }
-  return (
-    <ul className="flex flex-col gap-1.5">
-      {items.map((item) => (
-        <li
-          key={item}
-          title={item}
-          className="truncate rounded-lg border border-border/60 bg-card px-2.5 py-1.5 text-[13px] leading-5 text-foreground"
-        >
-          {item}
-        </li>
-      ))}
-    </ul>
-  );
-}
-
 export default function PropertyPanel({
   selectedNode,
   visible,
@@ -216,46 +118,240 @@ export default function PropertyPanel({
   onDelete,
   nodes,
   edges,
+  onSaveGraph,
   readOnly = false,
 }: PropertyPanelProps) {
   const form = useForm<PropertyFormValues>({
     resolver: zodResolver(propertySchema),
     defaultValues: EMPTY_FORM_VALUES,
   });
+  // 2026-12-23：依赖编辑先在弹窗本地草稿里改，点「确认」才同步画布/YAML；
+  // 取消时草稿随弹窗关闭丢弃，避免"点一下依赖就永久改变画布"的隐式提交。
+  const [draftNodes, setDraftNodes] = useState<Node<EditorNodeData>[]>(() => nodes ?? []);
+  const [draftEdges, setDraftEdges] = useState<Edge<EditorEdgeData>[]>(() => edges ?? []);
 
   // 初始化/切换节点时重置编辑数据；仅依赖 selectedNode?.id/visible，
   // 避免把 form（每次渲染可能为新对象）放进依赖导致输入过程中被重置回默认值。
   useEffect(() => {
     if (!selectedNode) return;
     form.reset(buildFormValues(selectedNode));
+    setDraftNodes(nodes ?? []);
+    setDraftEdges(edges ?? []);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedNode?.id, visible]);
+
+  const currentSelected = useMemo(() => {
+    if (!selectedNode) return null;
+    return draftNodes.find((node) => node.id === selectedNode.id) ?? selectedNode;
+  }, [draftNodes, selectedNode]);
+
+  const hasGraph = nodes !== undefined && edges !== undefined;
+  const supportsDependencyEditing = Boolean(
+    currentSelected && isDependencyEditableNode(currentSelected) && hasGraph,
+  );
+  const canEditDependencies = !readOnly && supportsDependencyEditing;
+
+  const dependencyCandidates = useMemo(() => {
+    if (!supportsDependencyEditing || !currentSelected) return [];
+    return getDependencyCandidates(currentSelected, draftNodes);
+  }, [supportsDependencyEditing, currentSelected, draftNodes]);
+
+  /*
+   * v13 (2026-12-21): NDV 输入/输出两栏的数据源。
+   * 2026-12-23：任务/容器节点改用候选集合 + 显式依赖（排除 implicit/display 骨架边），
+   * 因为只有显式依赖才真正写入 YAML depends_on；被编辑节点的 depends_on 已在草稿中同步。
+   * 非可编辑节点（START/END/POST/Pipeline）仍沿用旧的全边展示，保证只读信息完整。
+   */
+  const legacyUpstream = useMemo(() => {
+    if (!currentSelected) return [] as string[];
+    const found = new Set<string>();
+    for (const dep of currentSelected.data?.task?.depends_on ?? []) found.add(dep);
+    for (const edge of draftEdges) {
+      if (edge.target !== currentSelected.id) continue;
+      const source = draftNodes.find((node) => node.id === edge.source);
+      if (source) found.add(dependencyNodeLabel(source));
+    }
+    return [...found];
+  }, [currentSelected, draftEdges, draftNodes]);
+
+  const legacyDownstream = useMemo(() => {
+    if (!currentSelected) return [] as string[];
+    const found = new Set<string>();
+    for (const edge of draftEdges) {
+      if (edge.source !== currentSelected.id) continue;
+      const target = draftNodes.find((node) => node.id === edge.target);
+      if (target) found.add(dependencyNodeLabel(target));
+    }
+    return [...found];
+  }, [currentSelected, draftEdges, draftNodes]);
+
+  const upstreamItems = useMemo<DependencyItem[]>(() => {
+    if (!supportsDependencyEditing || !currentSelected) {
+      return legacyUpstream.map((label, index) => ({ id: `legacy-up-${index}-${label}`, label }));
+    }
+    return dependencyCandidates
+      .filter((candidate) => dependencyExists(candidate, currentSelected, draftEdges))
+      .map((candidate) => ({ id: candidate.id, label: dependencyNodeLabel(candidate) }));
+  }, [supportsDependencyEditing, currentSelected, legacyUpstream, dependencyCandidates, draftEdges]);
+
+  const downstreamItems = useMemo<DependencyItem[]>(() => {
+    if (!supportsDependencyEditing || !currentSelected) {
+      return legacyDownstream.map((label, index) => ({ id: `legacy-down-${index}-${label}`, label }));
+    }
+    return dependencyCandidates
+      .filter((candidate) => dependencyExists(currentSelected, candidate, draftEdges))
+      .map((candidate) => ({ id: candidate.id, label: dependencyNodeLabel(candidate) }));
+  }, [supportsDependencyEditing, currentSelected, legacyDownstream, dependencyCandidates, draftEdges]);
+
+  const upstreamAvailable = useMemo<DependencyItem[]>(() => {
+    if (!canEditDependencies || !currentSelected) return [];
+    return dependencyCandidates
+      .filter(
+        (candidate) =>
+          !dependencyExists(candidate, currentSelected, draftEdges) &&
+          !wouldCreateCycle(candidate.id, currentSelected.id, draftNodes, draftEdges),
+      )
+      .map((candidate) => ({ id: candidate.id, label: dependencyNodeLabel(candidate) }));
+  }, [canEditDependencies, currentSelected, dependencyCandidates, draftEdges, draftNodes]);
+
+  const downstreamAvailable = useMemo<DependencyItem[]>(() => {
+    if (!canEditDependencies || !currentSelected) return [];
+    return dependencyCandidates
+      .filter(
+        (candidate) =>
+          !dependencyExists(currentSelected, candidate, draftEdges) &&
+          !wouldCreateCycle(currentSelected.id, candidate.id, draftNodes, draftEdges),
+      )
+      .map((candidate) => ({ id: candidate.id, label: dependencyNodeLabel(candidate) }));
+  }, [canEditDependencies, currentSelected, dependencyCandidates, draftEdges, draftNodes]);
+
+  const upstreamHiddenCount = useMemo(() => {
+    if (!canEditDependencies || !currentSelected) return 0;
+    return dependencyCandidates.filter(
+      (candidate) =>
+        !dependencyExists(candidate, currentSelected, draftEdges) &&
+        wouldCreateCycle(candidate.id, currentSelected.id, draftNodes, draftEdges),
+    ).length;
+  }, [canEditDependencies, currentSelected, dependencyCandidates, draftEdges, draftNodes]);
+
+  const downstreamHiddenCount = useMemo(() => {
+    if (!canEditDependencies || !currentSelected) return 0;
+    return dependencyCandidates.filter(
+      (candidate) =>
+        !dependencyExists(currentSelected, candidate, draftEdges) &&
+        wouldCreateCycle(currentSelected.id, candidate.id, draftNodes, draftEdges),
+    ).length;
+  }, [canEditDependencies, currentSelected, dependencyCandidates, draftEdges, draftNodes]);
+
+  const applyDependencyEdit = useCallback(
+    (nextEdges: Edge<EditorEdgeData>[], targetNodeId: string) => {
+      setDraftEdges(nextEdges);
+      setDraftNodes((prev) =>
+        recomputeTaskDependsOn(prev, nextEdges, new Set<string>([targetNodeId])),
+      );
+    },
+    [],
+  );
+
+  const handleAddDependency = useCallback(
+    (candidateId: string, direction: DependencyDirection) => {
+      if (!canEditDependencies || !currentSelected) return;
+      const candidate = draftNodes.find((node) => node.id === candidateId);
+      if (!candidate) return;
+      const source = direction === 'upstream' ? candidate : currentSelected;
+      const target = direction === 'upstream' ? currentSelected : candidate;
+      if (
+        dependencyExists(source, target, draftEdges) ||
+        wouldCreateCycle(source.id, target.id, draftNodes, draftEdges)
+      ) {
+        return;
+      }
+      const edge = createDependencyEdge(source, target, draftEdges);
+      if (!edge) return;
+      // 目标任务一旦拥有显式依赖，yamlToNodes 在重载时不再生成进入它的 implicit 顺序边；
+      // 这里同步移除旧 implicit 边，避免画布上同时出现两条重叠连线（YAML 语义以显式依赖为准）。
+      const nextEdges = [
+        ...draftEdges.filter(
+          (existing) => !(existing.data?.edgeType === 'implicit' && existing.target === target.id),
+        ),
+        edge,
+      ];
+      applyDependencyEdit(nextEdges, target.id);
+    },
+    [canEditDependencies, currentSelected, draftNodes, draftEdges, applyDependencyEdit],
+  );
+
+  const handleRemoveDependency = useCallback(
+    (candidateId: string, direction: DependencyDirection) => {
+      if (!canEditDependencies || !currentSelected) return;
+      const candidate = draftNodes.find((node) => node.id === candidateId);
+      if (!candidate) return;
+      const source = direction === 'upstream' ? candidate : currentSelected;
+      const target = direction === 'upstream' ? currentSelected : candidate;
+      const nextEdges = removeDependencyEdges(draftEdges, source.id, target.id);
+      applyDependencyEdit(nextEdges, target.id);
+    },
+    [canEditDependencies, currentSelected, draftNodes, draftEdges, applyDependencyEdit],
+  );
 
   const handleSave = useCallback((values: PropertyFormValues) => {
     if (!selectedNode || readOnly) return;
 
-    const updatedNode = { ...selectedNode };
-    const task = updatedNode.data?.task as TaskYAML | undefined;
+    // 依赖编辑可能已更新选中节点的 depends_on，这里以草稿节点为基底，
+    // 避免被 selectedNode props（旧值）覆盖后再保存导致依赖丢失。
+    const baseNode = draftNodes.find((node) => node.id === selectedNode.id) ?? selectedNode;
+    const updatedNode: Node<EditorNodeData> = { ...baseNode, data: { ...baseNode.data } };
+    const task = baseNode.data?.task as TaskYAML | undefined;
 
     if (task) {
-      // 更新 task 字段
+      const nextTask: TaskYAML = {
+        ...task,
+        name: values.name || task.name,
+        cwd: values.cwd || undefined,
+        timeout: values.timeout || undefined,
+        retry: values.retry || 0,
+        when: values.when || undefined,
+        on_failure: values.on_failure === 'inherit' ? undefined : values.on_failure,
+      };
+      // 2026-12-23：按任务形态只写对应字段，非 command 类型不再出现被运行期忽略的 command。
+      switch (values.configType) {
+        case 'command':
+          if (values.commandMode === 'list') {
+            nextTask.commands = values.commands.map((command) => command.value);
+          } else {
+            nextTask.command = values.command || task.command;
+          }
+          break;
+        case 'steps':
+          nextTask.steps = values.steps.map((step) => ({
+            run: step.run,
+            ...(step.cd ? { cd: step.cd } : {}),
+            env: step.env,
+          }));
+          break;
+        case 'plugin':
+          nextTask.plugin = values.plugin;
+          nextTask.params = JSON.parse(values.paramsJson) as Record<string, unknown>;
+          break;
+        case 'invoke':
+          nextTask.invoke = {
+            task: values.invokeTask,
+            args: JSON.parse(values.invokeArgsJson) as unknown[],
+            kwargs: JSON.parse(values.invokeKwargsJson) as Record<string, unknown>,
+          };
+          break;
+        default:
+          break;
+      }
       updatedNode.data = {
         ...updatedNode.data,
-        task: {
-          ...task,
-          name: values.name || task.name,
-          command: values.command || task.command,
-          cwd: values.cwd || undefined,
-          timeout: values.timeout || undefined,
-          retry: values.retry || 0,
-          when: values.when || undefined,
-          on_failure: values.on_failure === 'inherit' ? undefined : values.on_failure,
-        },
+        task: nextTask,
+        taskType: values.configType,
       };
     }
 
     // 更新容器类型节点
-    if (selectedNode.type === 'editorSubPipeline' || selectedNode.type === 'editorPipeline') {
+    if (baseNode.type === 'editorSubPipeline' || baseNode.type === 'editorPipeline') {
       updatedNode.data = {
         ...updatedNode.data,
         label: values.name,
@@ -264,9 +360,16 @@ export default function PropertyPanel({
       };
     }
 
-    onSave(updatedNode);
+    const updatedNodes = draftNodes.some((node) => node.id === updatedNode.id)
+      ? draftNodes.map((node) => (node.id === updatedNode.id ? updatedNode : node))
+      : [...draftNodes, updatedNode];
+    if (onSaveGraph) {
+      onSaveGraph(updatedNodes, draftEdges);
+    } else {
+      onSave(updatedNode);
+    }
     onClose();
-  }, [selectedNode, onSave, onClose, readOnly]);
+  }, [selectedNode, draftNodes, draftEdges, onSave, onSaveGraph, onClose, readOnly]);
 
   const handleDelete = useCallback(() => {
     if (selectedNode) {
@@ -282,37 +385,6 @@ export default function PropertyPanel({
     return task?.name || selectedNode.data?.label || nodeIdentity(selectedNode.type, selectedNode.data).label;
   }, [selectedNode]);
 
-  /*
-   * v13 (2026-12-21): NDV 输入/输出两栏的数据源。
-   * 为什么从 edges 推导：画布上的连线就是当前 YAML/graph 的真实依赖关系（yamlToNodes 生成的显式边 +
-   * 用户手工连线）；每个任务还会把 YAML 的 depends_on 合并进来，保证即便边尚未绘制也能看到依赖。
-   */
-  const graphNodes = useMemo(() => nodes ?? [], [nodes]);
-  const graphEdges = useMemo(() => edges ?? [], [edges]);
-  const upstream = useMemo(() => {
-    if (!selectedNode) return [] as string[];
-    const found = new Set<string>();
-    for (const dep of selectedNode.data?.task?.depends_on ?? []) found.add(dep);
-    for (const edge of graphEdges) {
-      if (edge.target !== selectedNode.id) continue;
-      const source = graphNodes.find((n) => n.id === edge.source);
-      if (!source) continue;
-      found.add(dependencyLabel(source));
-    }
-    return [...found];
-  }, [graphEdges, graphNodes, selectedNode]);
-  const downstream = useMemo(() => {
-    if (!selectedNode) return [] as string[];
-    const found = new Set<string>();
-    for (const edge of graphEdges) {
-      if (edge.source !== selectedNode.id) continue;
-      const target = graphNodes.find((n) => n.id === edge.target);
-      if (!target) continue;
-      found.add(dependencyLabel(target));
-    }
-    return [...found];
-  }, [graphEdges, graphNodes, selectedNode]);
-
   if (!selectedNode) return null;
 
   const nodeType = selectedNode.type;
@@ -327,6 +399,7 @@ export default function PropertyPanel({
   const identity = nodeIdentity(nodeType, selectedNode.data);
   const IdentityIcon = identity.icon;
   const selectedTask = selectedNode.data?.task;
+  const taskType = resolveTaskConfigType(selectedNode);
   const whenCondition = selectedTask?.when;
   const postVariant = selectedNode.data?.postVariant as keyof typeof POST_VARIANT_META | undefined;
   /** NDV 右栏「节点信息」行：全部为真实字段值，不编造运行数据（运行态在运行详情页展示） */
@@ -403,7 +476,17 @@ export default function PropertyPanel({
             </div>
             <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-5 pb-5">
               <DetailSection title="上游依赖">
-                <DetailList items={upstream} empty="无上游依赖" />
+                <DependencyListEditor
+                  items={upstreamItems}
+                  addable={upstreamAvailable}
+                  readOnly={!canEditDependencies}
+                  empty="无上游依赖"
+                  addLabel="添加上游依赖"
+                  removeLabelPrefix="移除上游依赖"
+                  hiddenCount={upstreamHiddenCount}
+                  onAdd={(id) => handleAddDependency(id, 'upstream')}
+                  onRemove={(id) => handleRemoveDependency(id, 'upstream')}
+                />
               </DetailSection>
               {isTask && (
                 <DetailSection title="触发条件">
@@ -482,53 +565,15 @@ export default function PropertyPanel({
                   </FieldGroup>
                 </FormSection>
 
-                {/* 命令 (CMD) */}
-                {isTask && (
-                  <>
-                    {/* v12 (2026-12-18): 分组间距用留白（gap-6）替代 Separator，减少“满屏结构线”。 */}
-                    {/* v9 (2026-12): 分组标题用「命令配置」而不是「命令」，避免与字段标签「命令」重复 */}
-                    <FormSection title="命令配置">
-                      <FieldGroup className="gap-3">
-                        <FormField
-                          name="command"
-                          label="命令"
-                          render={({ field, id, invalid, describedBy }) => (
-                            <Textarea
-                              id={id}
-                              name={field.name}
-                              disabled={readOnly}
-                              rows={4}
-                              value={field.value ?? ''}
-                              onChange={field.onChange}
-                              onBlur={field.onBlur}
-                              aria-invalid={invalid || undefined}
-                              aria-describedby={describedBy}
-                              className="min-h-[96px] resize-y font-mono text-xs leading-5"
-                            />
-                          )}
-                        />
-                        {/* 工作目录 */}
-                        <FormField
-                          name="cwd"
-                          label="工作目录"
-                          render={({ field, id, invalid, describedBy }) => (
-                            <Input
-                              id={id}
-                              name={field.name}
-                              disabled={readOnly}
-                              value={field.value ?? ''}
-                              onChange={field.onChange}
-                              onBlur={field.onBlur}
-                              placeholder="/home/user"
-                              aria-invalid={invalid || undefined}
-                              aria-describedby={describedBy}
-                              className="font-mono"
-                            />
-                          )}
-                        />
-                      </FieldGroup>
-                    </FormSection>
-                  </>
+                {/* 2026-12-23：任务/Post 子节点按任务类型渲染专属配置（CMD/STEPS/PLUGIN/INVOKE），
+                    不再是所有类型共用一个「命令」文本框。 */}
+                {(isTask || isPost) && (
+                  <TaskConfigFields
+                    taskType={taskType}
+                    commandMode={selectedTask?.commands && selectedTask.commands.length > 0 ? 'list' : 'single'}
+                    readOnly={readOnly}
+                    task={selectedTask}
+                  />
                 )}
 
                 {/* when 条件 + timeout / retry + on_failure */}
@@ -750,7 +795,17 @@ export default function PropertyPanel({
             </div>
             <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-5 pb-5">
               <DetailSection title="下游任务">
-                <DetailList items={downstream} empty="无下游任务" />
+                <DependencyListEditor
+                  items={downstreamItems}
+                  addable={downstreamAvailable}
+                  readOnly={!canEditDependencies}
+                  empty="无下游任务"
+                  addLabel="添加下游依赖"
+                  removeLabelPrefix="移除下游依赖"
+                  hiddenCount={downstreamHiddenCount}
+                  onAdd={(id) => handleAddDependency(id, 'downstream')}
+                  onRemove={(id) => handleRemoveDependency(id, 'downstream')}
+                />
               </DetailSection>
               <DetailSection title="节点信息">
                 <dl className="flex flex-col gap-2">

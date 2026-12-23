@@ -189,6 +189,7 @@ describe('<RetryModal /> Issue #72 - 重试弹窗', () => {
     mockUseDependencyTree.mockReturnValue({ data: makeDepTree(), isLoading: false });
 
     const onClose = vi.fn();
+    const onRetryStarted = vi.fn();
     render(
       <Wrapper>
         <RetryModal
@@ -197,6 +198,7 @@ describe('<RetryModal /> Issue #72 - 重试弹窗', () => {
           taskName="sub.taskA"
           taskStatus="failed"
           onClose={onClose}
+          onRetryStarted={onRetryStarted}
         />
       </Wrapper>,
     );
@@ -214,6 +216,7 @@ describe('<RetryModal /> Issue #72 - 重试弹窗', () => {
       });
     });
     expect(onClose).toHaveBeenCalled();
+    expect(onRetryStarted).toHaveBeenCalledTimes(1);
   });
 
   it('修改命令和 cwd 后确认重试，提交对应 overrides', async () => {
@@ -328,6 +331,7 @@ describe('<RetryModal /> Issue #72 - 重试弹窗', () => {
     mockUseRetryRun.mockReturnValue({ mutateAsync, isPending: false });
     mockUseDependencyTree.mockReturnValue({ data: makeDepTree(), isLoading: false });
     const onClose = vi.fn();
+    const onRetryStarted = vi.fn();
 
     render(
       <Wrapper>
@@ -337,6 +341,7 @@ describe('<RetryModal /> Issue #72 - 重试弹窗', () => {
           taskName="sub.taskA"
           taskStatus="failed"
           onClose={onClose}
+          onRetryStarted={onRetryStarted}
         />
       </Wrapper>,
     );
@@ -348,6 +353,8 @@ describe('<RetryModal /> Issue #72 - 重试弹窗', () => {
     });
     expect(await screen.findByText('重试触发失败')).toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
+    // 触发失败不应安排完成后的刷新
+    expect(onRetryStarted).not.toHaveBeenCalled();
     expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
 });

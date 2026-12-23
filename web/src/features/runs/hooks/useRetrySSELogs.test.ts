@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
-import { useRetrySSELogs } from './useRetrySSELogs'
+import { useRetrySSELogs, RETRY_LOG_FLUSH_INTERVAL_MS } from './useRetrySSELogs'
 
 /** 简易 EventSource 桩：jsdom 不实现 EventSource */
 type Listener = (e: { data: string; type?: string }) => void
@@ -11,6 +11,8 @@ class MockEventSource {
   onopen: (() => void) | null = null
   onerror: (() => void) | null = null
   private listeners: Record<string, Listener[]> = {}
+  /** v14: 批处理专项测试可关闭自动推进 */
+  autoFlushLogs = true
 
   constructor(url: string) {
     this.url = url
@@ -24,6 +26,10 @@ class MockEventSource {
   }
   emit(type: string, data: string) {
     for (const cb of this.listeners[type] ?? []) cb({ data, type })
+    // v14 (2026-12): 日志改为批量提交，测试桩同步推进批处理定时器
+    if (type === 'retry_log' && this.autoFlushLogs) {
+      vi.advanceTimersByTime(RETRY_LOG_FLUSH_INTERVAL_MS)
+    }
   }
   open() {
     this.readyState = 1
@@ -40,6 +46,7 @@ class MockEventSource {
 
 beforeEach(() => {
   MockEventSource.instances = []
+  vi.useFakeTimers()
   // @ts-expect-error - 注入桩
   globalThis.EventSource = MockEventSource
 })
@@ -159,5 +166,20 @@ describe('useRetrySSELogs()', () => {
     const { result } = renderHook(() => useRetrySSELogs('run-1', 'retry-1'))
     act(() => MockEventSource.instances[0].emit('retry_log', ''))
     expect(result.current.logs).toHaveLength(0)
+  })
+
+  // v14 (2026-12): 重试日志同样批量提交，窗口结束后一次性写入
+  it('批处理：同一窗口内的多条重试日志合并提交', () => {
+    const { result } = renderHook(() => useRetrySSELogs('run-1', 'retry-1'))
+    const es = MockEventSource.instances[0]
+    es.autoFlushLogs = false
+    act(() => {
+      es.emit('retry_log', 'a\nb')
+    })
+    expect(result.current.logs).toHaveLength(0)
+    act(() => {
+      vi.advanceTimersByTime(RETRY_LOG_FLUSH_INTERVAL_MS)
+    })
+    expect(result.current.logs.map((l) => l.content)).toEqual(['a', 'b'])
   })
 })

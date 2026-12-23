@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback, useEffect, useId } from 'react';
+import { lazy, Suspense, useState, useMemo, useCallback, useEffect, useId } from 'react';
 import type { ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Controller, FormProvider, useForm, useWatch } from 'react-hook-form';
@@ -48,7 +48,14 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from '@/components/ui/popover';
-import { Calendar } from '@/components/ui/calendar';
+// v14 (2026-12): react-day-picker + date-fns 约 67KB 原始 / 20KB gzip，仅在用户展开
+// 日期范围筛选时才需要；按需加载并保留同尺寸骨架，避免进入运行历史页就下载日历库。
+const Calendar = lazy(() =>
+  import('@/components/ui/calendar').then((module) => ({ default: module.Calendar })),
+);
+const preloadCalendar = () => {
+  void import('@/components/ui/calendar');
+};
 import {
   Select,
   SelectContent,
@@ -356,6 +363,8 @@ function DateRangeFilter({ value, onChange }: DateRangeFilterProps) {
           variant="secondary"
           size="sm"
           aria-label="日期范围筛选"
+          onPointerEnter={preloadCalendar}
+          onFocus={preloadCalendar}
           className="h-9 gap-1.5 bg-secondary/70 px-3.5 font-normal text-foreground hover:bg-secondary"
         >
           <CalendarDays strokeWidth={1.75} data-icon="inline-start" aria-hidden="true" className="text-muted-foreground" />
@@ -367,14 +376,18 @@ function DateRangeFilter({ value, onChange }: DateRangeFilterProps) {
           <PopoverTitle>按日期范围筛选</PopoverTitle>
           <PopoverDescription>选择起止日期，并可调整具体时间。</PopoverDescription>
         </PopoverHeader>
-        <Calendar
-          mode="range"
-          selected={draft}
-          onSelect={setDraft}
-          numberOfMonths={1}
-          showOutsideDays={false}
-          className="p-0"
-        />
+        <Suspense
+          fallback={<Skeleton aria-hidden="true" className="h-[268px] w-[252px] rounded-xl" />}
+        >
+          <Calendar
+            mode="range"
+            selected={draft}
+            onSelect={setDraft}
+            numberOfMonths={1}
+            showOutsideDays={false}
+            className="p-0"
+          />
+        </Suspense>
         <div className="grid grid-cols-2 gap-2">
           <Field>
             <FieldLabel htmlFor={fromTimeId} className="text-xs font-normal text-muted-foreground">

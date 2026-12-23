@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
-import { useSSELogs } from './useSSELogs'
+import { useSSELogs, LOG_FLUSH_INTERVAL_MS } from './useSSELogs'
 
 /** 简易 EventSource 桩：jsdom 不实现 EventSource */
 type Listener = (e: { data: string; type?: string }) => void
@@ -11,6 +11,8 @@ class MockEventSource {
   onopen: (() => void) | null = null
   onerror: (() => void) | null = null
   private listeners: Record<string, Listener[]> = {}
+  /** v14: 批处理专项测试可关闭自动推进，其余用例保持同步断言 */
+  autoFlushLogs = true
 
   constructor(url: string) {
     this.url = url
@@ -25,6 +27,10 @@ class MockEventSource {
   /** 触发自定义事件（仅测试用） */
   emit(type: string, data: string) {
     for (const cb of this.listeners[type] ?? []) cb({ data, type })
+    // v14 (2026-12): 日志改为 50ms 批量提交，测试桩在同一 act 内推进定时器保持原有用例同步可断言
+    if (type === 'log' && this.autoFlushLogs) {
+      vi.advanceTimersByTime(LOG_FLUSH_INTERVAL_MS)
+    }
   }
   /** 模拟连接打开 */
   open() {
@@ -44,6 +50,7 @@ class MockEventSource {
 
 beforeEach(() => {
   MockEventSource.instances = []
+  vi.useFakeTimers()
   // @ts-expect-error - 注入桩
   globalThis.EventSource = MockEventSource
 })
@@ -457,5 +464,55 @@ describe('useSSELogs()', () => {
     for (let i = 1; i < seqs.length; i++) {
       expect(seqs[i]).toBeGreaterThan(seqs[i - 1])
     }
+  })
+
+  // v14 (2026-12): SSE 日志批处理 —— 同窗口多条事件只提交一次状态，done 前冲刷不丢尾部日志
+  it('批处理：同一窗口内的多条日志合并提交', () => {
+    const renderCount = { current: 0 }
+    const { result } = renderHook(() => {
+      renderCount.current++
+      return useSSELogs('run-1')
+    })
+    const es = MockEventSource.instances[0]
+    es.autoFlushLogs = false
+    const rendersBefore = renderCount.current
+    act(() => {
+      es.emit('log', 'build: a')
+      es.emit('log', 'build: b')
+    })
+    expect(result.current.logs).toHaveLength(0)
+    // 关键性能契约：缓冲窗口内不触发重渲染（旧实现每条 SSE 事件都触发一次）
+    expect(renderCount.current).toBe(rendersBefore)
+    act(() => {
+      vi.advanceTimersByTime(LOG_FLUSH_INTERVAL_MS)
+    })
+    expect(renderCount.current).toBe(rendersBefore + 1)
+    expect(result.current.logs.map((l) => l.content)).toEqual(['a', 'b'])
+  })
+
+  it('批处理：done 事件立即冲刷待提交日志', () => {
+    const { result } = renderHook(() => useSSELogs('run-1'))
+    const es = MockEventSource.instances[0]
+    es.autoFlushLogs = false
+    act(() => {
+      es.emit('log', 'build: tail')
+      es.done()
+    })
+    expect(result.current.logs.map((l) => l.content)).toEqual(['tail'])
+    expect(result.current.streamState).toBe('done')
+  })
+
+  it('批处理：断线清空时丢弃未提交缓冲，重连后不复现旧日志', () => {
+    const { result } = renderHook(() => useSSELogs('run-1'))
+    const es = MockEventSource.instances[0]
+    es.autoFlushLogs = false
+    act(() => {
+      es.emit('log', 'build: stale')
+      es.fail()
+    })
+    act(() => {
+      vi.advanceTimersByTime(LOG_FLUSH_INTERVAL_MS)
+    })
+    expect(result.current.logs).toEqual([])
   })
 })

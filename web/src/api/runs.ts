@@ -278,6 +278,28 @@ export function usePipelineSnapshot(runId: string | undefined) {
   });
 }
 
+/**
+ * v2 (2026-12-23): 重试版本轮询间隔（ms）。
+ *
+ * 为什么轮询：重试在后台执行，后端只会在重试结束后自动选中最新成功版本并重算 run；
+ * 旧实现没有刷新信号，任务树与版本弹层会一直停在 pending。仅当存在 pending/running
+ * 记录时轮询，避免运行历史等页面对已完成 run 产生无意义的定时请求。
+ */
+export const RETRY_VERSIONS_POLL_MS = 1000;
+
+/** 是否存在执行中的重试记录（轮询条件，导出便于测试） */
+export function hasActiveRetryVersions(data: RetryVersionsResponse | undefined): boolean {
+  if (!data?.task_retries) return false;
+  return Object.values(data.task_retries).some((records) =>
+    // 只计 retry_version>0：v0 是原始执行记录，运行中的普通 run 也会是 pending/running，
+    // 不应因此把版本接口变成每秒轮询
+    records.some(
+      (record) =>
+        record.retry_version > 0 && (record.status === 'pending' || record.status === 'running'),
+    ),
+  );
+}
+
 /** 获取重试版本列表 */
 export function useRetryVersions(runId: string | undefined) {
   return useQuery<RetryVersionsResponse>({
@@ -287,6 +309,8 @@ export function useRetryVersions(runId: string | undefined) {
       return res.data;
     },
     enabled: !!runId,
+    refetchInterval: (query) =>
+      hasActiveRetryVersions(query.state.data) ? RETRY_VERSIONS_POLL_MS : false,
   });
 }
 

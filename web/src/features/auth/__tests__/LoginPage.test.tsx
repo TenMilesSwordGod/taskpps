@@ -82,6 +82,13 @@ describe('LoginPage 登录与注册流程', () => {
     expect(screen.getByText('欢迎回到 Taskpps')).toBeInTheDocument()
   })
 
+  // v11 (2026-12-23): 品牌定稿 S1 后页脚改为中英双语 slogan，锁定文案避免回退到旧的品类描述
+  it('登录页展示品牌 slogan（中英双语）', () => {
+    renderLogin()
+    expect(screen.getByText('编排，不必大费周章。')).toBeInTheDocument()
+    expect(screen.getByText('Orchestration without ceremony.')).toBeInTheDocument()
+  })
+
   it('TC-W172: 登录成功后保存 token 并跳转 dashboard', async () => {
     const user = userEvent.setup()
     mockLoginSuccess()

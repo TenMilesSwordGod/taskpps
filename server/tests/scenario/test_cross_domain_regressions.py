@@ -567,6 +567,81 @@ class TestRetryVersionSelection:
         async with get_session_factory()() as session:
             assert (await RunRepository(session).get_run(run.id)).status == RunStatus.FAILED
 
+    @pytest.mark.asyncio
+    async def test_selecting_retry_report_recomputes_run_error(self, db_engine, clean_db):
+        """重试通过后清除旧失败原因；切回部分失败版本时重新聚合剩余失败任务。"""
+        from taskpps.db.engine import get_session_factory
+        from taskpps.db.repository import RetryRecordRepository, RunRepository, TaskRunRepository
+        from taskpps.models.run import RunStatus, TaskStatus
+
+        async with get_session_factory()() as session:
+            run = await RunRepository(session).create_run(pipeline_name="p")
+            await RunRepository(session).update_run_status(
+                run.id,
+                RunStatus.PARTIAL,
+                error="SubPipeline 'sub' failed: sub.t1, sub.t2",
+            )
+            task_repo = TaskRunRepository(session)
+            t1 = await task_repo.create_task_run(
+                run_id=run.id, task_name="sub.t1", task_type="command", subpipeline_name="sub"
+            )
+            t2 = await task_repo.create_task_run(
+                run_id=run.id, task_name="sub.t2", task_type="command", subpipeline_name="sub"
+            )
+            t3 = await task_repo.create_task_run(
+                run_id=run.id, task_name="sub.t3", task_type="command", subpipeline_name="sub"
+            )
+            await task_repo.update_task_status(t1.id, TaskStatus.FAILED, exit_code=1, error="boom")
+            await task_repo.update_task_status(t2.id, TaskStatus.FAILED, exit_code=1, error="boom")
+            await task_repo.update_task_status(t3.id, TaskStatus.SUCCESS, exit_code=0)
+
+            retry_repo = RetryRecordRepository(session)
+            r1 = await retry_repo.create_retry_record(
+                run_id=run.id,
+                task_run_id=t1.id,
+                task_name="sub.t1",
+                subpipeline_name="sub",
+                retry_version=1,
+                command="echo ok",
+                original_command="echo boom",
+                log_path="retry1.log",
+            )
+            await retry_repo.update_retry_status(r1.id, TaskStatus.SUCCESS, exit_code=0)
+            r2 = await retry_repo.create_retry_record(
+                run_id=run.id,
+                task_run_id=t2.id,
+                task_name="sub.t2",
+                subpipeline_name="sub",
+                retry_version=1,
+                command="echo ok",
+                original_command="echo boom",
+                log_path="retry2.log",
+            )
+            await retry_repo.update_retry_status(r2.id, TaskStatus.SUCCESS, exit_code=0)
+            run_id = run.id
+            r1_id = r1.id
+            r2_id = r2.id
+
+        svc = PipelineService()
+        await svc.select_retry_report(run_id, "sub.t1", r1_id)
+        async with get_session_factory()() as session:
+            run_after_partial = await RunRepository(session).get_run(run_id)
+            assert run_after_partial.status == RunStatus.PARTIAL
+            # 只应剩下仍未通过的 sub.t2，已通过的 sub.t1 不能继续出现在失败原因里
+            assert run_after_partial.error == "SubPipeline 'sub' failed: sub.t2"
+
+        await svc.select_retry_report(run_id, "sub.t2", r2_id)
+        async with get_session_factory()() as session:
+            run_after_success = await RunRepository(session).get_run(run_id)
+            assert run_after_success.status == RunStatus.SUCCESS
+            assert run_after_success.error is None
+
+        await svc.select_retry_report(run_id, "sub.t1", None)
+        async with get_session_factory()() as session:
+            run_after_revert = await RunRepository(session).get_run(run_id)
+            assert run_after_revert.status == RunStatus.PARTIAL
+            assert run_after_revert.error == "SubPipeline 'sub' failed: sub.t1"
+
 
 class TestRetrySubresourceScoping:
     @pytest.mark.asyncio

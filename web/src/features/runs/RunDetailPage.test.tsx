@@ -11,6 +11,9 @@ const mockUsePipeline = vi.fn()
 const mockUseRetryVersions = vi.fn()
 const mockUseResultPage = vi.fn()
 const mockUseArtifacts = vi.fn()
+const mockReconnect = vi.fn()
+const mockUseRetryRun = vi.fn()
+const mockUseDependencyTree = vi.fn()
 
 vi.mock('@/api/runs', () => ({
   useRun: (id?: string) => mockUseRun(id),
@@ -20,6 +23,18 @@ vi.mock('@/api/runs', () => ({
   useRetryVersions: (id?: string) => mockUseRetryVersions(id),
   useResultPage: (id?: string) => mockUseResultPage(id),
   useArtifacts: (id?: string) => mockUseArtifacts(id),
+  useRetryRun: () => mockUseRetryRun(),
+  useDependencyTree: (...args: unknown[]) => mockUseDependencyTree(...args),
+  hasActiveRetryVersions: (data?: {
+    task_retries?: Record<string, Array<{ status: string; retry_version: number }>>
+  }) =>
+    Object.values(data?.task_retries ?? {}).some((records) =>
+      records.some(
+        (record) =>
+          record.retry_version > 0 &&
+          (record.status === 'pending' || record.status === 'running'),
+      ),
+    ),
 }))
 
 // usePipeline 不应被调用：#57 修复后禁止回退到当前 pipeline 文件
@@ -37,6 +52,12 @@ vi.mock('./TaskTree', () => ({
         {/* 模拟真实 TaskTree 头部的收起按钮，验证页面把 onCollapse 接到了"收起"动作 */}
         {typeof props.onCollapse === 'function' && (
           <button data-testid="tree-collapse" aria-label="隐藏任务树" onClick={props.onCollapse as () => void} />
+        )}
+        {typeof props.onRetry === 'function' && (
+          <button
+            data-testid="tree-retry"
+            onClick={() => (props.onRetry as (taskName: string) => void)('sub.taskA')}
+          />
         )}
       </div>
     )
@@ -65,7 +86,7 @@ vi.mock('./hooks/useSSELogs', () => ({
     logs: [],
     connected: false,
     clearLogs: vi.fn(),
-    reconnect: vi.fn(),
+    reconnect: mockReconnect,
     taskStatusMap: {},
   }),
 }))
@@ -125,6 +146,11 @@ describe('<RunDetailPage /> Issue #57 - 历史运行必须用快照', () => {
     mockUseRetryVersions.mockReturnValue({ data: undefined })
     mockUseResultPage.mockReturnValue({ data: undefined })
     mockUseArtifacts.mockReturnValue({ data: undefined, isLoading: false, error: null })
+    mockUseDependencyTree.mockReturnValue({ data: undefined, isLoading: false })
+    mockUseRetryRun.mockReturnValue({
+      mutateAsync: vi.fn().mockResolvedValue({ run_id: 'run-abc', retry_records: [] }),
+      isPending: false,
+    })
   })
 
   it('使用快照渲染 TaskTree，且不调用 usePipeline', async () => {
@@ -224,6 +250,34 @@ describe('<RunDetailPage /> Issue #57 - 历史运行必须用快照', () => {
     // 收起后树卸载，原位置（左侧）保留展开按钮
     expect(screen.queryByTestId('task-tree')).not.toBeInTheDocument()
     const expandBtn = screen.getByRole('button', { name: '显示任务树' })
+    fireEvent.click(expandBtn)
+    expect(screen.getByTestId('task-tree')).toBeInTheDocument()
+  })
+
+  // v13 (2026-12-23): 用户反馈竖排文字 rail 仍不像正儿八经的侧边栏。
+  // 收起态改为与全局 Sidebar 一致的 56px 图标轨：只在顶部保留一个明确的展开按钮，
+  // 不再让整条 40×588 的 rail 充当按钮，也不再显示竖排中文标签。
+  it('收起态渲染与全局侧栏一致的图标轨，顶部提供唯一展开按钮', async () => {
+    mockUseRun.mockReturnValue({ data: makeRun(), isLoading: false })
+    mockUsePipelineSnapshot.mockReturnValue({ data: makePipeline(), isLoading: false, error: null })
+
+    renderPage()
+
+    await waitFor(() => {
+      expect(screen.getByTestId('task-tree')).toBeInTheDocument()
+    })
+    fireEvent.click(screen.getByTestId('tree-collapse'))
+
+    expect(screen.queryByTestId('task-tree')).not.toBeInTheDocument()
+    const rail = screen.getByTestId('task-tree-rail')
+    expect(rail.tagName).toBe('ASIDE')
+    expect(rail).toHaveClass('w-14')
+    expect(rail).toHaveClass('border-r')
+    const expandBtn = screen.getByRole('button', { name: '显示任务树' })
+    expect(rail).toContainElement(expandBtn)
+    expect(rail.querySelectorAll('button')).toHaveLength(1)
+    expect(rail).not.toHaveTextContent('任务树')
+
     fireEvent.click(expandBtn)
     expect(screen.getByTestId('task-tree')).toBeInTheDocument()
   })
@@ -369,21 +423,115 @@ describe('<RunDetailPage /> Issue #57 - 历史运行必须用快照', () => {
     expect(await screen.findByText('已取消运行')).toBeInTheDocument()
   })
 
-  it('失败原因横幅可关闭，且不再显示失败信息', async () => {
+  it('失败原因改为标题行内按需 Popover，不再渲染整行 Alert', async () => {
     mockUseRun.mockReturnValue({
       data: makeRun({ status: 'failed', error: '构建脚本退出码 2' }),
       isLoading: false,
     })
     mockUsePipelineSnapshot.mockReturnValue({ data: makePipeline(), isLoading: false, error: null })
 
+    const user = userEvent.setup()
     renderPage()
 
-    expect(await screen.findByText('失败原因')).toBeInTheDocument()
-    expect(screen.getByText('构建脚本退出码 2')).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: '关闭失败原因' }))
-
-    expect(screen.queryByText('失败原因')).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId('task-tree')).toBeInTheDocument())
+    // v14: 失败原因不再以整行 Alert 出现在文档流里，也不默认展示错误正文
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(screen.queryByText('构建脚本退出码 2')).not.toBeInTheDocument()
+
+    const trigger = screen.getByRole('button', { name: '失败原因' })
+    await user.click(trigger)
+    expect(await screen.findByText('构建脚本退出码 2')).toBeInTheDocument()
+
+    await user.keyboard('{Escape}')
+    await waitFor(() => {
+      expect(screen.queryByText('构建脚本退出码 2')).not.toBeInTheDocument()
+    })
+  })
+
+  it('成功状态即使带历史 error 也不展示失败原因入口', async () => {
+    mockUseRun.mockReturnValue({
+      data: makeRun({ status: 'success', error: '已经解决的旧失败' }),
+      isLoading: false,
+    })
+    mockUsePipelineSnapshot.mockReturnValue({ data: makePipeline(), isLoading: false, error: null })
+
+    renderPage()
+
+    await waitFor(() => expect(screen.getByTestId('task-tree')).toBeInTheDocument())
+    expect(screen.queryByRole('button', { name: '失败原因' })).not.toBeInTheDocument()
+    expect(screen.queryByText('已经解决的旧失败')).not.toBeInTheDocument()
+  })
+
+  it('重试从运行中变为终态后刷新运行详情、重试版本并重连日志', async () => {
+    mockUseRun.mockReturnValue({
+      data: makeRun({ status: 'failed', error: '旧失败原因' }),
+      isLoading: false,
+    })
+    mockUsePipelineSnapshot.mockReturnValue({ data: makePipeline(), isLoading: false, error: null })
+    mockUseRetryVersions.mockReturnValue({
+      data: {
+        task_retries: {
+          'sub.taskA': [{ id: 'r1', status: 'running', retry_version: 1 }],
+        },
+        selected: {},
+      },
+    })
+
+    const { queryClient, rerender } = renderPage()
+    await waitFor(() => expect(screen.getByTestId('task-tree')).toBeInTheDocument())
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+    mockReconnect.mockClear()
+
+    // 后台重试完成，后端自动选中成功版本
+    mockUseRetryVersions.mockReturnValue({
+      data: {
+        task_retries: {
+          'sub.taskA': [{ id: 'r1', status: 'success', retry_version: 1 }],
+        },
+        selected: { 'sub.taskA': 'r1' },
+      },
+    })
+    rerender(
+      <Routes>
+        <Route path="/runs/:id" element={<RunDetailPage />} />
+      </Routes>,
+    )
+
+    await waitFor(
+      () => expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['run', 'run-abc'] }),
+      { timeout: 1500 },
+    )
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['retryVersions', 'run-abc'] })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['runs'] })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['runStats'] })
+    expect(mockReconnect).toHaveBeenCalled()
+  })
+
+  it('快速重试在未观察到运行中状态时，触发后仍延迟刷新并重连日志', async () => {
+    mockUseRun.mockReturnValue({
+      data: makeRun({ status: 'failed', error: '旧失败原因' }),
+      isLoading: false,
+    })
+    mockUsePipelineSnapshot.mockReturnValue({ data: makePipeline(), isLoading: false, error: null })
+    mockUseRetryVersions.mockReturnValue({
+      data: { task_retries: {}, selected: {} },
+    })
+
+    const { queryClient } = renderPage()
+    await waitFor(() => expect(screen.getByTestId('task-tree')).toBeInTheDocument())
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+    mockReconnect.mockClear()
+
+    fireEvent.click(screen.getByTestId('tree-retry'))
+    await waitFor(() => expect(screen.getByRole('dialog')).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: /确认重试/ }))
+
+    // 未观察到 running/pending 时，仍由 onRetryStarted 的延迟兜底触发刷新
+    await waitFor(
+      () => expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['run', 'run-abc'] }),
+      { timeout: 2000 },
+    )
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['retryVersions', 'run-abc'] })
+    expect(mockReconnect).toHaveBeenCalled()
   })
 })

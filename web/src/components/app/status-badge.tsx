@@ -99,7 +99,11 @@ export function StatusBadge({ status, error, className, pill = false }: StatusBa
     </Badge>
   )
 
-  if (!error) return badge
+  // v2 (2026-12-23): 失败原因只对失败/部分完成状态有意义。
+  // 后端重试通过后会清空 run.error，但历史数据里仍可能有 success + 旧 error 的组合；
+  // 在展示层再按状态兜底，避免成功状态悬浮时仍弹出已解决的失败原因。
+  const showError = Boolean(error) && (status === 'failed' || status === 'partial')
+  if (!showError) return badge
 
   // Tooltip 的触发元素必须是可聚焦控件，键盘用户才能读到失败原因；
   // Badge 本身是 span，因此用 TooltipTrigger 渲染一个语义 button 包裹它。

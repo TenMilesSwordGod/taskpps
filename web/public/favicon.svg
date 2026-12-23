@@ -1,6 +1,25 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
   <!-- v10 (2026-12-18): 反相单色 T 瓦片（Apple × Vercel/Linear 的 monochrome 品牌）；去钴蓝/去节点图 -->
-  <rect width="32" height="32" rx="8" fill="#1d1d1f"/>
-  <rect x="7" y="7" width="18" height="5.2" rx="1.6" fill="#ffffff"/>
-  <rect x="13" y="10.5" width="6" height="14.5" rx="1.6" fill="#ffffff"/>
+  <!--
+    v12 (2026-12-23): 随品牌定稿 B1 Step（阶梯路径）重画；32 格瓦片内字标放大 1.15（占比约 63%），
+    并用 prefers-color-scheme 跟随系统深浅色——深色标签栏下反相为白瓦片黑字标，修复 v10 固定深色瓦片对比不足。
+  -->
+  <style>
+    .tile { fill: #1d1d1f; }
+    .mark { stroke: #ffffff; }
+    @media (prefers-color-scheme: dark) {
+      .tile { fill: #ffffff; }
+      .mark { stroke: #1d1d1f; }
+    }
+  </style>
+  <rect class="tile" width="32" height="32" rx="8"/>
+  <path
+    class="mark"
+    d="M5.6 17H12V7H18.4"
+    fill="none"
+    stroke-width="4.8"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    transform="translate(2.2 2.2) scale(1.15)"
+  />
 </svg>

@@ -18,6 +18,8 @@ import PathPreview from './PathPreview'
 interface CreateFolderModalProps {
   open: boolean
   onClose: () => void
+  /** v13 (2026-12): 项目/文件夹页进入时预选所属项目 */
+  defaultProjectId?: string
 }
 
 const schema = z.object({
@@ -38,7 +40,11 @@ type FormValues = z.infer<typeof schema>
  * v8 (2026-12): 字段集合用 FieldGroup 包裹，保持与其它 shadcn 表单弹窗一致的纵向节奏；
  *   路径预览条（PathPreview）仍只回显用户输入，校验/提交/文案不变。
  */
-export default function CreateFolderModal({ open, onClose }: CreateFolderModalProps) {
+export default function CreateFolderModal({
+  open,
+  onClose,
+  defaultProjectId,
+}: CreateFolderModalProps) {
   const { data: projects } = useProjects(open)
   const { data: pipelineData } = usePipelines()
   const createFolder = useCreateFolder()
@@ -74,8 +80,12 @@ export default function CreateFolderModal({ open, onClose }: CreateFolderModalPr
     if (!open) return
     setSubmitError(null)
     form.reset({ project_id: '', folder: '' })
-    if (projects?.length === 1) form.setValue('project_id', projects[0].id)
-  }, [open, projects, form])
+    // 默认项目只有存在于项目列表时才预选；根页不传默认值，保持原有“单项目自动选中”。
+    const hasDefaultProject =
+      !!defaultProjectId && (projects ?? []).some((project) => project.id === defaultProjectId)
+    if (hasDefaultProject) form.setValue('project_id', defaultProjectId)
+    else if (projects?.length === 1) form.setValue('project_id', projects[0].id)
+  }, [open, projects, form, defaultProjectId])
 
   const handleSubmit = form.handleSubmit(async (values) => {
     setSubmitError(null)

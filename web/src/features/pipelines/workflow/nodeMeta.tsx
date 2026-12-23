@@ -77,11 +77,13 @@ export function taskTypeMeta(taskType?: string): TaskTypeMeta {
 /** 推断任务类型：与 yamlToNodes 保持同一优先级（invoke > steps > plugin > git > nexus > command） */
 export function inferTaskType(task: TaskYAML | undefined): TaskType {
   if (!task) return 'command';
-  if (task.invoke) return 'invoke';
-  if (task.steps) return 'steps';
-  if (task.plugin) return 'plugin';
-  if (task.git) return 'git';
-  if (task.nexus) return 'nexus';
+  // 2026-12-23：与后端 TaskYAML.get_task_type 对齐，空配置字段（plugin: '' 等）也算已声明类型，
+  // 否则新建的 PLUGIN/STEPS 节点会在重载后被推断回 CMD。
+  if (task.invoke != null) return 'invoke';
+  if (task.steps != null) return 'steps';
+  if (task.plugin != null) return 'plugin';
+  if (task.git != null) return 'git';
+  if (task.nexus != null) return 'nexus';
   return 'command';
 }
 

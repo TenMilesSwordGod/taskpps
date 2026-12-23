@@ -116,4 +116,82 @@ describe('节点悬浮信息卡（v24）', () => {
     expect(within(card).getByText('失败时')).toBeInTheDocument();
     expect(within(card).getByText('执行命令')).toBeInTheDocument();
   });
+
+  it('steps 悬浮卡展示每步的目录与环境变量摘要，而不只是 run', async () => {
+    const user = userEvent.setup();
+    const { container } = renderWithProvider(
+      <EditorTaskNode
+        data={{
+          task: {
+            name: 'build-steps',
+            steps: [
+              { run: 'pnpm build', cd: 'apps/web', env: { NODE_ENV: 'test' } },
+              { run: 'pnpm test', env: {} },
+            ],
+            env: {},
+            retry: 0,
+            depends_on: [],
+          },
+          taskType: 'steps',
+        }}
+      />,
+    );
+    const root = container.querySelector('[data-testid="workflow-node"]') as HTMLElement;
+    await user.hover(root);
+    await waitFor(() => expect(screen.getByTestId('node-hover-card')).toBeInTheDocument());
+    const card = screen.getByTestId('node-hover-card');
+    expect(card.textContent).toContain('1. [cd apps/web] pnpm build');
+    expect(card.textContent).toContain('env: NODE_ENV=test');
+    expect(card.textContent).toContain('2. pnpm test');
+  });
+
+  it('plugin 悬浮卡展示插件名与 params，invoke 展示 task/args/kwargs', async () => {
+    const user = userEvent.setup();
+    const plugin = renderWithProvider(
+      <EditorTaskNode
+        data={{
+          task: {
+            name: 'notify',
+            plugin: 'echo',
+            params: { message: 'hello', delay: 2 },
+            env: {},
+            retry: 0,
+            depends_on: [],
+          },
+          taskType: 'plugin',
+        }}
+      />,
+    );
+    const pluginRoot = plugin.container.querySelector('[data-testid="workflow-node"]') as HTMLElement;
+    await user.hover(pluginRoot);
+    await waitFor(() => expect(screen.getByTestId('node-hover-card')).toBeInTheDocument());
+    let card = screen.getByTestId('node-hover-card');
+    expect(card.textContent).toContain('插件配置');
+    expect(card.textContent).toContain('plugin: echo');
+    expect(card.textContent).toContain('"message": "hello"');
+    plugin.unmount();
+
+    const invoke = renderWithProvider(
+      <EditorTaskNode
+        data={{
+          task: {
+            name: 'call-review',
+            invoke: { task: 'review_tasks.notify', args: ['build'], kwargs: { flag: true } },
+            env: {},
+            retry: 0,
+            depends_on: [],
+          },
+          taskType: 'invoke',
+        }}
+      />,
+    );
+    const invokeRoot = invoke.container.querySelector('[data-testid="workflow-node"]') as HTMLElement;
+    await user.hover(invokeRoot);
+    await waitFor(() => expect(screen.getByTestId('node-hover-card')).toBeInTheDocument());
+    card = screen.getByTestId('node-hover-card');
+    expect(card.textContent).toContain('调用配置');
+    expect(card.textContent).toContain('task: review_tasks.notify');
+    expect(card.textContent).toContain('"build"');
+    expect(card.textContent).toContain('"flag": true');
+  });
 });

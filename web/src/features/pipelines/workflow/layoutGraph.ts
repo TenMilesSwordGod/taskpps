@@ -1,6 +1,6 @@
 import dagre from 'dagre';
 import type { Node, Edge } from '@xyflow/react';
-import { WORKFLOW_LAYOUT, WORKFLOW_NODE_SIZES, containerHeaderHeight } from './nodeMetrics';
+import { WORKFLOW_CONTAINER_MIN, WORKFLOW_LAYOUT, WORKFLOW_NODE_SIZES, containerHeaderHeight } from './nodeMetrics';
 
 /**
  * 容器感知的分层布局（Phase 1）
@@ -260,8 +260,13 @@ export function layoutGraph<N extends Node>(nodes: N[], edges: Edge[]): N[] {
       // 不能只靠节点 CSS min-width —— 后者会超出 React Flow 计算框遮挡相邻 END/Post 节点。
       // 这里按类型预留标题栏可读宽度：SubPipeline 需要容纳标题+策略徽标+折叠按钮，PostParent 容纳标题与子节点标签。
       const containerType = nodeById.get(containerId)?.type;
+      // v25 (2026-12-23): 与 containerAutoFit 共用 WORKFLOW_CONTAINER_MIN，避免拖拽贴合与首次布局的尺寸下限漂移。
       const minWidth =
-        containerType === 'editorSubPipeline' ? 220 : containerType === 'editorPostParent' ? 160 : 0;
+        containerType === 'editorSubPipeline'
+          ? WORKFLOW_CONTAINER_MIN.subPipeline.width
+          : containerType === 'editorPostParent'
+            ? WORKFLOW_CONTAINER_MIN.postParent.width
+            : 0;
       computedSizes.set(containerId, {
         width: Math.max(maxRight + PADDING, minWidth),
         height: maxBottom + PADDING,

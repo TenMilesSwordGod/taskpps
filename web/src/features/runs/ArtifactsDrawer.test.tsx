@@ -27,6 +27,16 @@ vi.mock('@/api/runs', () => ({
   useSelectRetryReport: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useRetryLogs: () => ({ data: undefined, isLoading: false }),
   useCancelRetryRun: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  hasActiveRetryVersions: (data?: {
+    task_retries?: Record<string, Array<{ status: string; retry_version: number }>>
+  }) =>
+    Object.values(data?.task_retries ?? {}).some((records) =>
+      records.some(
+        (record) =>
+          record.retry_version > 0 &&
+          (record.status === 'pending' || record.status === 'running'),
+      ),
+    ),
 }))
 
 vi.mock('./hooks/useSSELogs', () => ({

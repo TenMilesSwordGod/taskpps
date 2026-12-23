@@ -63,4 +63,17 @@ describe('<CreateFolderModal /> v3', () => {
     expect(screen.getByText('暂无可选项目，请先注册项目目录')).toBeInTheDocument()
     expect(screen.getByRole('combobox', { name: /所属项目/ })).toBeDisabled()
   })
+
+  it('传入默认项目时优先预选该项目', async () => {
+    mocks.useProjects.mockReturnValue({
+      data: [
+        { id: 'p1', name: 'Proj1', workdir: '/x', created_at: '', updated_at: '' },
+        { id: 'p2', name: 'Proj2', workdir: '/y', created_at: '', updated_at: '' },
+      ],
+    })
+    renderWithProviders(<CreateFolderModal open onClose={vi.fn()} defaultProjectId="p2" />)
+    await waitFor(() =>
+      expect(screen.getByRole('combobox', { name: /所属项目/ })).toHaveTextContent('Proj2'),
+    )
+  })
 })

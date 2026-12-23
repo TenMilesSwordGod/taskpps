@@ -32,7 +32,7 @@ function Wrapper({ children }: { children: React.ReactNode }) {
   })
   return (
     <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={['/pipelines/proj-1/def-1']}>
+      <MemoryRouter initialEntries={['/projects/proj-1/pipelines/def-1']}>
         {children}
       </MemoryRouter>
     </QueryClientProvider>
@@ -443,7 +443,7 @@ describe('<PipelineBreadcrumb />', () => {
     // v2 (2026-07): 验证导航到目标项目第一个流水线
     await waitFor(
       () => {
-        expect(mockNavigate).toHaveBeenCalledWith('/pipelines/proj-2/def-99')
+        expect(mockNavigate).toHaveBeenCalledWith('/projects/proj-2/pipelines/def-99')
       },
       { timeout: 2000 },
     )
@@ -494,9 +494,84 @@ describe('<PipelineBreadcrumb />', () => {
 
     await waitFor(
       () => {
-        expect(mockNavigate).toHaveBeenCalledWith('/pipelines/proj-3')
+        expect(mockNavigate).toHaveBeenCalledWith('/projects/proj-3')
       },
       { timeout: 2000 },
+    )
+  })
+
+  it('点击项目面包屑跳转到项目目录（悬浮才展开项目切换下拉）', () => {
+    mockUseProjectResult.mockReturnValue({
+      data: { id: 'proj-1', name: '测试项目' },
+      isLoading: false,
+    })
+
+    render(
+      <Wrapper>
+        <PipelineBreadcrumb
+          projectId="proj-1"
+          definitionId="def-1"
+          pipelineName="流水线A"
+          isFileMode={false}
+        />
+      </Wrapper>,
+    )
+
+    const projectLink = screen.getByRole('link', { name: '测试项目' })
+    expect(projectLink).toHaveAttribute('href', '/projects/proj-1')
+    expect(projectLink).toHaveAttribute('aria-haspopup', 'dialog')
+
+    fireEvent.click(projectLink)
+    expect(mockNavigate).toHaveBeenCalledWith('/projects/proj-1')
+  })
+
+  it('文件夹路径逐级渲染为链接，点击跳转到对应目录', () => {
+    mockUseProjectResult.mockReturnValue({
+      data: { id: 'proj-1', name: '测试项目' },
+      isLoading: false,
+    })
+
+    render(
+      <Wrapper>
+        <PipelineBreadcrumb
+          projectId="proj-1"
+          definitionId="def-1"
+          pipelineName="流水线A"
+          isFileMode={false}
+          folderPath="release/prod"
+        />
+      </Wrapper>,
+    )
+
+    expect(screen.getByRole('link', { name: '流水线' })).toHaveAttribute('href', '/pipelines')
+    const releaseLink = screen.getByRole('link', { name: 'release' })
+    expect(releaseLink).toHaveAttribute('href', '/projects/proj-1/folders/release')
+    const prodLink = screen.getByRole('link', { name: 'prod' })
+    expect(prodLink).toHaveAttribute('href', '/projects/proj-1/folders/release/prod')
+
+    fireEvent.click(prodLink)
+    expect(mockNavigate).toHaveBeenCalledWith('/projects/proj-1/folders/release/prod')
+  })
+
+  it('缺省项目 _default 显示默认项目名，文件夹链接仍使用 _default 路由', () => {
+    mockUseProjectResult.mockReturnValue({ data: undefined, isLoading: false })
+
+    render(
+      <Wrapper>
+        <PipelineBreadcrumb
+          projectId="_default"
+          definitionId="def-1"
+          pipelineName="流水线A"
+          isFileMode={false}
+          folderPath="ci"
+        />
+      </Wrapper>,
+    )
+
+    expect(screen.getByText('默认项目')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'ci' })).toHaveAttribute(
+      'href',
+      '/projects/_default/folders/ci',
     )
   })
 })

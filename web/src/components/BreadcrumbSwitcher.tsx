@@ -1,6 +1,14 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+} from 'react'
 import { Search } from 'lucide-react'
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
@@ -36,6 +44,9 @@ export interface BreadcrumbSwitchItem {
 
 interface BreadcrumbSwitcherProps {
   items: BreadcrumbSwitchItem[]
+  /** 无障碍导航名；默认「面包屑」，目录页可传「目录路径」与顶栏全局面包屑区分 */
+  ariaLabel?: string
+  className?: string
 }
 
 /**
@@ -48,9 +59,16 @@ interface BreadcrumbSwitcherProps {
  * - 所有 data-testid 契约保留（popover-content/search/list/empty/option-x/dot-x），
  *   便于既有测试迁移；颜色改为语义 token（选中态 bg-accent/bg-primary）。
  */
-export default function BreadcrumbSwitcher({ items }: BreadcrumbSwitcherProps) {
+export default function BreadcrumbSwitcher({
+  items,
+  ariaLabel = '面包屑',
+  className,
+}: BreadcrumbSwitcherProps) {
   return (
-    <nav aria-label="面包屑" className="flex items-center text-sm text-muted-foreground">
+    <nav
+      aria-label={ariaLabel}
+      className={cn('flex items-center text-sm text-muted-foreground', className)}
+    >
       {items.map((item, idx) => (
         <span key={idx} className="inline-flex items-center">
           <BreadcrumbEntry item={item} isLast={idx === items.length - 1} />
@@ -79,6 +97,26 @@ function BreadcrumbEntry({ item, isLast }: { item: BreadcrumbSwitchItem; isLast:
       return (
         <a
           href={href}
+          onClick={
+            onClick
+              ? (event: MouseEvent<HTMLAnchorElement>) => {
+                  // v13 (2026-12，多级路由): 允许面包屑同时是真实链接与 SPA 跳转。
+                  // 为什么拦截：普通左键点击走前端 navigate 避免整页刷新；带修饰键/中键
+                  // 保留浏览器新标签页/新窗口行为，复制链接也能拿到真实 href。
+                  if (
+                    event.metaKey ||
+                    event.ctrlKey ||
+                    event.shiftKey ||
+                    event.altKey ||
+                    event.button !== 0
+                  ) {
+                    return
+                  }
+                  event.preventDefault()
+                  onClick()
+                }
+              : undefined
+          }
           className={cn(
             'rounded px-1 py-0.5 transition-colors hover:bg-muted hover:text-foreground',
             isLast && 'font-medium text-foreground',
@@ -104,6 +142,7 @@ function BreadcrumbEntry({ item, isLast }: { item: BreadcrumbSwitchItem; isLast:
     }
     return (
       <span
+        aria-current={isLast ? 'page' : undefined}
         className={cn(
           'px-1 py-0.5',
           isLast && 'font-medium text-foreground',
@@ -118,10 +157,23 @@ function BreadcrumbEntry({ item, isLast }: { item: BreadcrumbSwitchItem; isLast:
 }
 
 function BreadcrumbHoverItem({ item, isLast }: { item: BreadcrumbSwitchItem; isLast: boolean }) {
-  const { label, options = [], currentKey, onSwitch, loading, popoverTitle, onPopoverOpen } = item
+  const {
+    label,
+    href,
+    onClick,
+    options = [],
+    currentKey,
+    onSwitch,
+    loading,
+    popoverTitle,
+    onPopoverOpen,
+  } = item
   const [open, setOpen] = useState(false)
   const [searchText, setSearchText] = useState('')
   const [visibleCount, setVisibleCount] = useState(20)
+  // v13 (2026-12，用户要求点击面包屑下拉): 点击打开的浮窗不应因鼠标移出触发项而关闭；
+  // 用 pinned 标记区分“悬浮临时打开”与“点击固定打开”，直到选择、点击外部或按 Esc。
+  const pinnedRef = useRef(false)
   const enterTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const leaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const openedRef = useRef(false)
@@ -151,6 +203,7 @@ function BreadcrumbHoverItem({ item, isLast }: { item: BreadcrumbSwitchItem; isL
   }, [openNow])
 
   const scheduleClose = useCallback(() => {
+    if (pinnedRef.current) return
     if (enterTimerRef.current) {
       clearTimeout(enterTimerRef.current)
       enterTimerRef.current = null
@@ -160,6 +213,21 @@ function BreadcrumbHoverItem({ item, isLast }: { item: BreadcrumbSwitchItem; isL
       leaveTimerRef.current = null
       setOpen(false)
     }, 150)
+  }, [])
+
+  const closeNow = useCallback(() => {
+    // 为什么连 enter 定时器一起清：鼠标停留触发项时 scheduleOpen 仍在排队，
+    // 若 Esc/点击外部刚好先关闭浮窗，补发的 openNow 会让浮窗“关不掉”。关闭即取消所有待触发打开。
+    if (enterTimerRef.current) {
+      clearTimeout(enterTimerRef.current)
+      enterTimerRef.current = null
+    }
+    if (leaveTimerRef.current) {
+      clearTimeout(leaveTimerRef.current)
+      leaveTimerRef.current = null
+    }
+    pinnedRef.current = false
+    setOpen(false)
   }, [])
 
   // 清理未触发的定时器，避免卸载后 setState
@@ -201,10 +269,10 @@ function BreadcrumbHoverItem({ item, isLast }: { item: BreadcrumbSwitchItem; isL
 
   const handleSelect = useCallback(
     (key: string) => {
+      closeNow()
       onSwitch?.(key)
-      setOpen(false)
     },
-    [onSwitch],
+    [onSwitch, closeNow],
   )
 
   const handlePopoverOpenChange = useCallback(
@@ -212,10 +280,10 @@ function BreadcrumbHoverItem({ item, isLast }: { item: BreadcrumbSwitchItem; isL
       if (next) {
         openNow()
       } else {
-        setOpen(false)
+        closeNow()
       }
     },
-    [openNow],
+    [openNow, closeNow],
   )
 
   const header: ReactNode = loading ? (
@@ -300,22 +368,84 @@ function BreadcrumbHoverItem({ item, isLast }: { item: BreadcrumbSwitchItem; isL
 
   return (
     <Popover open={open} onOpenChange={handlePopoverOpenChange}>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          data-testid={`crumb-hover-${label}`}
-          className={cn(
-            'rounded px-1 py-0.5 underline decoration-dotted underline-offset-4 transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-            isLast && 'font-medium text-foreground',
-          )}
-          onMouseEnter={scheduleOpen}
-          onMouseLeave={scheduleClose}
-          onFocus={openNow}
-          onBlur={scheduleClose}
-        >
-          {label}
-        </button>
-      </PopoverTrigger>
+      {href ? (
+        <PopoverAnchor asChild>
+          <a
+            href={href}
+            data-testid={`crumb-hover-${label}`}
+            aria-haspopup="dialog"
+            aria-expanded={open}
+            aria-current={isLast ? 'page' : undefined}
+            className={cn(
+              'rounded px-1 py-0.5 underline decoration-dotted underline-offset-4 transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+              isLast && 'font-medium text-foreground',
+            )}
+            onMouseEnter={scheduleOpen}
+            onMouseLeave={scheduleClose}
+            onBlur={scheduleClose}
+            onKeyDown={(event: KeyboardEvent<HTMLElement>) => {
+              // v13 (2026-12，用户反馈): 点击/Enter 跳转普通链接；键盘用 ArrowDown 打开快速切换，
+              // 鼠标悬浮也打开下拉，避免“点击只出下拉不跳转”。
+              if (event.key === 'ArrowDown') {
+                event.preventDefault()
+                pinnedRef.current = true
+                openNow()
+              }
+            }}
+            onClick={(event: MouseEvent<HTMLAnchorElement>) => {
+              if (!onClick) return
+              // 带修饰键/中键保留浏览器新标签页行为；普通左键走 SPA 跳转，并关闭已悬浮打开的下拉。
+              if (
+                event.metaKey ||
+                event.ctrlKey ||
+                event.shiftKey ||
+                event.altKey ||
+                event.button !== 0
+              ) {
+                return
+              }
+              event.preventDefault()
+              closeNow()
+              onClick()
+            }}
+          >
+            {label}
+          </a>
+        </PopoverAnchor>
+      ) : (
+        <PopoverAnchor asChild>
+          <button
+            type="button"
+            data-testid={`crumb-hover-${label}`}
+            aria-haspopup="dialog"
+            aria-expanded={open}
+            aria-current={isLast ? 'page' : undefined}
+            className={cn(
+              'rounded px-1 py-0.5 underline decoration-dotted underline-offset-4 transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+              isLast && 'font-medium text-foreground',
+            )}
+            onMouseEnter={scheduleOpen}
+            onMouseLeave={scheduleClose}
+            onBlur={scheduleClose}
+            onKeyDown={(event: KeyboardEvent<HTMLElement>) => {
+              if (event.key === 'ArrowDown') {
+                event.preventDefault()
+                pinnedRef.current = true
+                openNow()
+              }
+            }}
+            onClick={(event) => {
+              // 没有 href 的切换项（如详情页当前流水线）点击仍固定打开下拉；
+              // 有链接的项上面走跳转分支。
+              event.preventDefault()
+              pinnedRef.current = true
+              openNow()
+            }}
+          >
+            {label}
+          </button>
+        </PopoverAnchor>
+      )}
       <PopoverContent
         align="start"
         sideOffset={6}

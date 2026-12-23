@@ -74,6 +74,32 @@ function isStderr(content: string): boolean {
 }
 
 /**
+ * v14 (2026-12): 逐条日志的分析结果（ANSI 清理 + 级别 + stderr 判定）缓存。
+ *
+ * 为什么用 WeakMap 按 LogEntry 对象缓存：
+ * - SSE 追加日志时已有行对象保持不变（只在尾部追加），旧实现每次收到日志都对全量日志
+ *   重新 stripTerminalControl、跑 4 条正则判断级别并创建全新对象，5 万行日志下每批都是
+ *   O(n) 正则扫描 + n 个新对象，既卡主线程又让所有已渲染行的 props 引用失效；
+ * - WeakMap 不阻止被裁剪掉的日志对象被 GC，无需手工清理；source 比对避免测试/调用方
+ *   复用同一个 LogEntry 对象并就地修改 content 时返回旧结果。
+ */
+const logAnalysisCache = new WeakMap<LogEntry, { source: string; entry: FilteredLogEntry }>();
+
+function analyzeLog(log: LogEntry): FilteredLogEntry {
+  const cached = logAnalysisCache.get(log);
+  if (cached && cached.source === log.content) return cached.entry;
+  const content = log.content ? stripTerminalControl(log.content) : log.content;
+  const entry: FilteredLogEntry = {
+    ...log,
+    content,
+    level: detectLevel(content),
+    stderr: isStderr(content),
+  };
+  logAnalysisCache.set(log, { source: log.content, entry });
+  return entry;
+}
+
+/**
  * 终端配色（2026-12 迁移，v8 2026-12 改为语义 token 派生）
  *
  * 为什么用 color-mix 而不是写死 hex：
@@ -305,16 +331,28 @@ export default function LogViewer({
   /**
    * v2 (2026-12): 渲染前剥离 ANSI 颜色码与控制字符。
    * 放在过滤/搜索之前，保证搜索关键字、级别判断、行高估算与所见文本一致。
+   * v14 (2026-12): 合并为单次遍历（复用 analyzeLog 缓存），同时产出任务名与级别统计，
+   * 避免旧实现每批日志做 3 次全量 map/filter + 2 次全量正则级别判断。
    */
-  const sanitizedLogs = useMemo(
-    () => logs.map((l) => (l.content ? { ...l, content: stripTerminalControl(l.content) } : l)),
-    [logs],
-  );
-
-  const taskNames = useMemo(
-    () => [...new Set(sanitizedLogs.map((l) => l.taskName).filter(Boolean))],
-    [sanitizedLogs],
-  );
+  const analysis = useMemo(() => {
+    const entries: FilteredLogEntry[] = new Array(logs.length);
+    const names: string[] = [];
+    const seenNames = new Set<string>();
+    const stats: Record<LogLevel, number> = { error: 0, warn: 0, info: 0, debug: 0, unknown: 0 };
+    for (let i = 0; i < logs.length; i++) {
+      const entry = analyzeLog(logs[i]);
+      entries[i] = entry;
+      stats[entry.level]++;
+      if (entry.taskName && !seenNames.has(entry.taskName)) {
+        seenNames.add(entry.taskName);
+        names.push(entry.taskName);
+      }
+    }
+    return { entries, taskNames: names, levelStats: stats };
+  }, [logs]);
+  const analyzedLogs = analysis.entries;
+  const taskNames = analysis.taskNames;
+  const levelStats = analysis.levelStats;
 
   const effectiveFilter = selectedTaskId ?? taskFilter;
 
@@ -328,40 +366,29 @@ export default function LogViewer({
   }, [effectiveFilter]);
 
   const filtered = useMemo(() => {
-    let result: FilteredLogEntry[] = sanitizedLogs.map((l) => ({
-      ...l,
-      level: detectLevel(l.content),
-      stderr: isStderr(l.content),
-    }));
+    const hasTaskFilter = !!(phaseFilter || effectiveFilter);
+    const hasSearch = !!searchText;
+    const hasLevelFilter = levelFilter.length < ALL_LEVELS.length;
+    // v14 (2026-12): 无筛选时直接复用分析结果，跳过全量 filter 与数组复制（默认视图最常见）。
+    if (!hasTaskFilter && !hasSearch && !hasLevelFilter) return analyzedLogs;
 
+    let result = analyzedLogs;
     if (phaseFilter) {
       result = result.filter((l) => l.taskName === phaseFilter);
     } else if (effectiveFilter) {
       result = result.filter((l) => l.taskName === effectiveFilter);
     }
-    if (searchText) result = result.filter((l) => l.content.includes(searchText));
-    if (levelFilter.length < ALL_LEVELS.length) {
+    if (hasSearch) result = result.filter((l) => l.content.includes(searchText));
+    if (hasLevelFilter) {
       result = result.filter((l) => levelFilter.includes(l.level));
     }
     return result;
-  }, [sanitizedLogs, effectiveFilter, phaseFilter, searchText, levelFilter]);
+  }, [analyzedLogs, effectiveFilter, phaseFilter, searchText, levelFilter]);
   // 选区监听与异步滚动回调需要读取最新值，避免把过期闭包写进事件/动画帧
   const filteredLengthRef = useRef(filtered.length);
   filteredLengthRef.current = filtered.length;
   const filteredRef = useRef(filtered);
   filteredRef.current = filtered;
-
-  const levelStats = useMemo(() => {
-    const stats: Record<LogLevel, number> = { error: 0, warn: 0, info: 0, debug: 0, unknown: 0 };
-    const scoped = effectiveFilter
-      ? sanitizedLogs.map((l) => ({ ...l, level: detectLevel(l.content) }))
-      : sanitizedLogs;
-    for (const l of scoped) {
-      const lv = 'level' in l ? (l as FilteredLogEntry).level : detectLevel((l as LogEntry).content);
-      stats[lv]++;
-    }
-    return stats;
-  }, [sanitizedLogs, effectiveFilter]);
 
   const taskOptions = useMemo(
     () => taskNames.map((name) => ({ value: name, label: name })),

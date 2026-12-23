@@ -17,11 +17,16 @@ import { Label } from '@/components/ui/label'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { relativePathSchema } from '@/lib/relative-path'
+import { pipelineUrl } from '../pipelinePaths'
 import PathPreview from './PathPreview'
 
 interface CreatePipelineModalProps {
   open: boolean
   onClose: () => void
+  /** v13 (2026-12): 项目/文件夹页进入时预选所属项目，避免深层目录下重复查找 */
+  defaultProjectId?: string
+  /** v13 (2026-12): 文件夹页新建时把当前目录作为默认文件夹路径 */
+  defaultFolder?: string
 }
 
 /** 文件名允许的字符：中英文、数字、点、下划线、短横线（避免 YAML/URL 转义问题） */
@@ -61,7 +66,12 @@ type FormValues = z.infer<typeof schema>
  *   文案字号回到 text-sm/text-xs；去掉与 placeholder 重复的字段描述，改用真实校验规则提示；
  * - 全部 label/placeholder/dialog title/提交行为保持不变。
  */
-export default function CreatePipelineModal({ open, onClose }: CreatePipelineModalProps) {
+export default function CreatePipelineModal({
+  open,
+  onClose,
+  defaultProjectId,
+  defaultFolder,
+}: CreatePipelineModalProps) {
   const navigate = useNavigate()
   const templateId = useId()
   const { data: projects } = useProjects(open)
@@ -111,9 +121,13 @@ export default function CreatePipelineModal({ open, onClose }: CreatePipelineMod
   useEffect(() => {
     if (!open) return
     setSubmitError(null)
-    form.reset({ project_id: '', folder: '', filename: '', template: 'blank' })
-    if (projects?.length === 1) form.setValue('project_id', projects[0].id)
-  }, [open, projects, form])
+    form.reset({ project_id: '', folder: defaultFolder ?? '', filename: '', template: 'blank' })
+    // 默认项目只有在确实存在于项目列表时才预选；否则沿用旧的“仅一个项目自动选中”行为。
+    const hasDefaultProject =
+      !!defaultProjectId && (projects ?? []).some((project) => project.id === defaultProjectId)
+    if (hasDefaultProject) form.setValue('project_id', defaultProjectId)
+    else if (projects?.length === 1) form.setValue('project_id', projects[0].id)
+  }, [open, projects, form, defaultProjectId, defaultFolder])
 
   const handleSubmit = form.handleSubmit(async (values) => {
     setSubmitError(null)
@@ -133,10 +147,13 @@ export default function CreatePipelineModal({ open, onClose }: CreatePipelineMod
       })
       toast.success('流水线已创建')
       onClose()
+      // v14 (2026-12，路由丰富化): 与列表/面包屑共用同一套 /projects/... 地址生成规则
       navigate(
-        result.definition_id
-          ? `/pipelines/${values.project_id}/${result.definition_id}`
-          : `/pipelines/${values.project_id}/_file_/${encodeURIComponent(result.file)}`,
+        pipelineUrl(values.project_id, {
+          id: result.definition_id ?? '',
+          file: result.file,
+          valid: !!result.definition_id,
+        }),
       )
     } catch (err: unknown) {
       setSubmitError(err instanceof Error ? err.message : '创建流水线失败')

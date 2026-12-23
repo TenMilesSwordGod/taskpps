@@ -238,7 +238,7 @@ describe('点击节点打开属性框（v14）', () => {
     );
     await screen.findByRole('dialog');
     expect(screen.getByLabelText(/名称/)).toBeDisabled();
-    expect(screen.getByLabelText('命令')).toBeDisabled();
+    expect(screen.getByLabelText('命令')).toHaveAttribute('aria-readonly', 'true');
     expect(screen.queryByRole('button', { name: '确认' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '删除节点' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '关闭属性面板' })).toBeInTheDocument();

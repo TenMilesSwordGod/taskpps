@@ -340,6 +340,12 @@ _filter_writable_paths() {
 #   LIB_SERVER_HOME  部署根(默认 /opt/taskpps)
 #   LIB_VENV_DIR     venv 路径(默认 /opt/taskpps/server/.venv)
 # service_name 固定 taskpps(全项目唯一)
+#
+# v2 (2026-12): ProtectSystem 从 strict 调整为 full、ProtectHome 设为 false。
+# 为什么：网页端支持把项目目录注册到任意绝对路径（如 /home/vncuser/debug_tps），
+# 而 strict + ProtectHome=read-only 会让整个文件系统只读（ReadWritePaths 只能预列
+# 部署时已知路径），导致新注册项目的 agents/credentials/pipelines 保存全部 500。
+# full + ProtectHome=false 仍保留 /usr /boot /etc 只读，项目目录按 Unix 权限控制。
 generate_systemd_service_file() {
     local server_home="${LIB_SERVER_HOME:-/opt/taskpps}"
     local venv_dir="${LIB_VENV_DIR:-$server_home/server/.venv}"
@@ -376,8 +382,9 @@ Environment=TASKPPS_SERVER_HOME=$server_home
 # Security hardening
 NoNewPrivileges=true
 PrivateTmp=true
-ProtectSystem=strict
-ProtectHome=read-only
+# v2 (2026-12): 支持任意项目工作目录的网页写入，详见 generate_systemd_service_file 注释
+ProtectSystem=full
+ProtectHome=false
 ReadWritePaths=$rw_paths
 ProtectKernelTunables=true
 ProtectKernelModules=true
@@ -434,6 +441,8 @@ EOF
 #   2) 包含 TASKPPS_WORKDIR 环境变量(旧模板的残留,新模板不应再写)
 #   3) ReadWritePaths 含 taskpps 不可写的路径
 #   4) ExecStart 路径跟当前 server_home/venv 不一致
+#   5) v2 (2026-12): 旧的 ProtectSystem=strict / ProtectHome=read-only 沙箱会阻断
+#      任意项目目录的网页写配置（agents/credentials/pipelines），需要重写单元放开
 service_file_needs_rewrite() {
     local service_file="/etc/systemd/system/taskpps.service"
     local server_home="${LIB_SERVER_HOME:-/opt/taskpps}"
@@ -449,6 +458,10 @@ service_file_needs_rewrite() {
     fi
     if ! grep -q "ExecStart=${venv_dir}/bin/gunicorn" "$service_file"; then
         echo "exec-mismatch"
+        return 0
+    fi
+    if grep -qE '^ProtectSystem=(strict|true)|^ProtectHome=(read-only|yes|true)' "$service_file"; then
+        echo "stale-sandbox"
         return 0
     fi
     # 检查 ReadWritePaths 里每个路径是否 taskpps 仍可写

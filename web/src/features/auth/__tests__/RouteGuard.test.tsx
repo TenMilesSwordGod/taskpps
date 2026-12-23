@@ -100,9 +100,45 @@ describe('RouteGuard (issue #204)', () => {
     expect(screen.queryByTestId('login-page')).not.toBeInTheDocument()
   })
 
+  it('显式资源路由：项目页/文件夹页匹配目录浏览页，流水线/文件详情匹配详情页', async () => {
+    mocks.getToken.mockReturnValue('valid-token')
+    const projectView = renderApp('/projects/demo')
+    expect(await screen.findByTestId('pipelines-page')).toBeInTheDocument()
+    projectView.unmount()
+
+    const folderView = renderApp('/projects/demo/folders/ci/deep')
+    expect(await screen.findByTestId('pipelines-page')).toBeInTheDocument()
+    folderView.unmount()
+
+    const detailView = renderApp('/projects/demo/pipelines/def-1')
+    expect(await screen.findByTestId('pipeline-detail-page')).toBeInTheDocument()
+    detailView.unmount()
+
+    renderApp('/projects/demo/files/ci/broken.yaml')
+    expect(await screen.findByTestId('pipeline-detail-page')).toBeInTheDocument()
+  })
+
+  it('旧 /pipelines/... 地址仍可访问，并重定向到新的资源路由', async () => {
+    mocks.getToken.mockReturnValue('valid-token')
+    const legacyProject = renderApp('/pipelines/demo')
+    expect(await screen.findByTestId('pipelines-page')).toBeInTheDocument()
+    legacyProject.unmount()
+
+    const legacyFolder = renderApp('/pipelines/demo/folder/ci')
+    expect(await screen.findByTestId('pipelines-page')).toBeInTheDocument()
+    legacyFolder.unmount()
+
+    const legacyDetail = renderApp('/pipelines/demo/def-1')
+    expect(await screen.findByTestId('pipeline-detail-page')).toBeInTheDocument()
+    legacyDetail.unmount()
+
+    renderApp('/pipelines/demo/_file_/ci/broken.yaml')
+    expect(await screen.findByTestId('pipeline-detail-page')).toBeInTheDocument()
+  })
+
   it('已登录访问动态详情路由按真实路由表匹配，不再暴露 /e2e 测试路由', async () => {
     mocks.getToken.mockReturnValue('valid-token')
-    renderApp('/pipelines/demo/deploy')
+    renderApp('/projects/demo/pipelines/deploy')
     expect(await screen.findByTestId('pipeline-detail-page')).toBeInTheDocument()
 
     renderApp('/e2e/workflow-editor')

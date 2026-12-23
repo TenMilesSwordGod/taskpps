@@ -83,6 +83,18 @@ export function workflowArrow(color: string) {
   };
 }
 
+/**
+ * 分组容器最小尺寸（v25 2026-12-23，用户反馈拖 task 时 SubPipeline 边框应跟着变）
+ *
+ * 为什么集中在这里：自动贴合（containerAutoFit）与布局算法（layoutGraph）都要用同一下限；
+ * 旧实现各自写 220/160，若后续只改一处，拖拽贴合后的分组会与首次布局出现尺寸跳变。
+ * 高度 120 与 NodeResizer 的 minHeight 对齐，避免贴合后比手动缩放允许的下限还小。
+ */
+export const WORKFLOW_CONTAINER_MIN = {
+  subPipeline: { width: 220, height: 120 },
+  postParent: { width: 160, height: 120 },
+} as const;
+
 export const WORKFLOW_LAYOUT = {
   /** 容器内侧留白（左/右/底）；v14 18 与标签溢出宽度对齐（116-80）/2=18，标签不越出容器
    * v18 (140-104)/2=18 保持不变。

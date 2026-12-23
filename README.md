@@ -7,7 +7,10 @@
   <img src="https://img.shields.io/badge/PRs-welcome-brightgreen" alt="prs">
 </p>
 
-轻量级、可扩展的任务编排系统，替代 Jenkins 等重量级 CI/CD 工具，适合中小团队和项目。
+编排，不必大费周章。  
+*Orchestration without ceremony.*
+
+轻量级、可扩展的自托管任务编排系统，替代 Jenkins 等重量级 CI/CD 工具，适合中小团队和项目。
 
 ## 特性
 

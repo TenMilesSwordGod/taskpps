@@ -36,6 +36,21 @@ describe('<BreadcrumbSwitcher />', () => {
     expect(link).toHaveAttribute('href', '/home')
   })
 
+  it('同时提供 href 与 onClick 时普通点击走 SPA 回调，修饰键点击保留浏览器跳转', () => {
+    const onClick = vi.fn()
+    render(<BreadcrumbSwitcher items={[{ label: '目录', href: '/dir', onClick }]} />)
+    const link = screen.getByText('目录').closest('a')!
+    expect(link).toHaveAttribute('href', '/dir')
+
+    const clickResult = fireEvent.click(link)
+    expect(clickResult).toBe(false)
+    expect(onClick).toHaveBeenCalledTimes(1)
+
+    onClick.mockClear()
+    fireEvent.click(link, { ctrlKey: true })
+    expect(onClick).not.toHaveBeenCalled()
+  })
+
   it('悬浮 300ms 后弹出浮窗', async () => {
     render(<BreadcrumbSwitcher items={makeItems()} />)
     const hoverTarget = screen.getByTestId('crumb-hover-项目A')
@@ -44,6 +59,104 @@ describe('<BreadcrumbSwitcher />', () => {
     await waitFor(() => {
       expect(screen.getByTestId('popover-content')).toBeInTheDocument()
     }, { timeout: 500 })
+  })
+
+  it('点击触发项打开浮窗，鼠标移出后保持打开，选择选项后调用切换', async () => {
+    const onSwitch = vi.fn()
+    render(
+      <BreadcrumbSwitcher
+        items={[
+          {
+            label: '项目',
+            options: [
+              { key: 'a', label: 'Alpha' },
+              { key: 'b', label: 'Beta' },
+            ],
+            currentKey: 'a',
+            onSwitch,
+          },
+        ]}
+      />,
+    )
+
+    const trigger = screen.getByTestId('crumb-hover-项目')
+    fireEvent.click(trigger)
+    expect(await screen.findByTestId('popover-content')).toBeInTheDocument()
+
+    // v13: 点击固定打开后，鼠标移出触发项/浮窗不应立即关闭
+    fireEvent.mouseLeave(trigger)
+    fireEvent.mouseLeave(screen.getByTestId('popover-content'))
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 200))
+    })
+    expect(screen.getByTestId('popover-content')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId('popover-option-b'))
+    expect(onSwitch).toHaveBeenCalledWith('b')
+  })
+
+  it('按 Esc 关闭点击打开的浮窗，且不会被残留的悬浮计时重新打开', async () => {
+    render(
+      <BreadcrumbSwitcher
+        items={[
+          {
+            label: '项目',
+            options: [{ key: 'a', label: 'Alpha' }],
+            currentKey: 'a',
+          },
+        ]}
+      />,
+    )
+
+    const trigger = screen.getByTestId('crumb-hover-项目')
+    fireEvent.mouseEnter(trigger)
+    fireEvent.click(trigger)
+    expect(await screen.findByTestId('popover-content')).toBeInTheDocument()
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => {
+      expect(screen.queryByTestId('popover-content')).not.toBeInTheDocument()
+    })
+    // 等待 mouseEnter 队列里的 300ms 打开计时走完，确认不会重新弹出
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 350))
+    })
+    expect(screen.queryByTestId('popover-content')).not.toBeInTheDocument()
+  })
+
+  it('带链接的切换项：点击跳转，悬浮才展开下拉，选择选项走切换', async () => {
+    const onClick = vi.fn()
+    const onSwitch = vi.fn()
+    render(
+      <BreadcrumbSwitcher
+        items={[
+          {
+            label: '项目',
+            href: '/projects',
+            onClick,
+            options: [
+              { key: 'a', label: 'Alpha' },
+              { key: 'b', label: 'Beta' },
+            ],
+            currentKey: 'a',
+            onSwitch,
+          },
+        ]}
+      />,
+    )
+
+    const link = screen.getByRole('link', { name: '项目' })
+    expect(link).toHaveAttribute('href', '/projects')
+
+    fireEvent.click(link)
+    expect(onClick).toHaveBeenCalledTimes(1)
+    expect(screen.queryByTestId('popover-content')).not.toBeInTheDocument()
+
+    fireEvent.mouseEnter(link)
+    expect(await screen.findByTestId('popover-content')).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('popover-option-b'))
+    expect(onSwitch).toHaveBeenCalledWith('b')
+    expect(onClick).toHaveBeenCalledTimes(1)
   })
 
   it('浮窗内搜索框过滤选项', async () => {

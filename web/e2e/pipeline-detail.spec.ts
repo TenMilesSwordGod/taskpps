@@ -16,20 +16,21 @@ test.describe('流水线详情与工作流', () => {
     await navigateTo(page, '流水线', /\/pipelines$/)
     await expectHealthyPage(page)
 
-    // 先等列表数据加载并渲染出项目行，再做展开动作（否则会早于数据到达，展开点击被跳过）
-    const table = page.getByRole('table', { name: '流水线列表' })
-    await expect(table).toBeVisible()
-    await expect(table.getByText('taskpps-demo').first()).toBeVisible()
+    // v13 (2026-12，多级路由): 项目 → 文件夹 → 流水线逐级点击进入，不再需要展开树
+    const projectTable = page.getByRole('table', { name: '项目列表' })
+    await expect(projectTable).toBeVisible()
+    await projectTable.getByRole('link', { name: 'taskpps-demo', exact: true }).click()
+    await page.waitForURL(/\/projects\/[^/]+$/)
 
-    const projectExpand = page.getByRole('button', { name: '展开 taskpps-demo' })
-    if ((await projectExpand.count()) > 0) await projectExpand.first().click()
-    const ciExpand = page.getByRole('button', { name: '展开 ci' })
-    if ((await ciExpand.count()) > 0) await ciExpand.first().click()
+    const directory = page.getByRole('table', { name: '流水线目录' })
+    await expect(directory).toBeVisible()
+    await directory.getByRole('link', { name: 'ci/' }).click()
+    await page.waitForURL(/\/projects\/[^/]+\/folders\/ci$/)
 
     const pipelineLink = page.getByRole('link', { name: 'Web 前端构建与测试' })
     await expect(pipelineLink).toBeVisible()
     await pipelineLink.click()
-    await page.waitForURL(/\/pipelines\/[^/]+\/[^/]+$/)
+    await page.waitForURL(/\/projects\/[^/]+\/pipelines\/[^/]+$/)
     await expect(page.getByTestId('workflow-editor-root')).toBeVisible()
     await expect(page.getByRole('button', { name: '触发运行' })).toBeVisible()
 

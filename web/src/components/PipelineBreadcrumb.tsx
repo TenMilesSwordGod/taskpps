@@ -1,11 +1,17 @@
 import { useCallback, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useQuery } from '@tanstack/react-query';
 import apiClient from '@/api/client';
 import { useProject } from '@/api/projects';
 import BreadcrumbSwitcher from '@/components/BreadcrumbSwitcher';
 import type { BreadcrumbSwitchItem, BreadcrumbSwitchOption } from '@/components/BreadcrumbSwitcher';
+import {
+  DEFAULT_PROJECT_SLUG,
+  folderUrl,
+  pipelineUrl,
+  projectUrl,
+} from '@/features/pipelines/pipelinePaths';
 import type { ProjectResponse, PipelineSummary } from '@/types';
 
 interface PipelineBreadcrumbProps {
@@ -15,6 +21,8 @@ interface PipelineBreadcrumbProps {
   pipelineName?: string;
   isFileMode: boolean;
   filePath?: string;
+  /** v13 (2026-12，多级路由): 流水线所在文件夹路径，用于在面包屑中提供逐级返回入口 */
+  folderPath?: string;
 }
 
 /**
@@ -33,12 +41,25 @@ export default function PipelineBreadcrumb({
   pipelineName: propPipelineName,
   isFileMode,
   filePath,
+  folderPath,
 }: PipelineBreadcrumbProps) {
   const navigate = useNavigate();
+  const location = useLocation();
+  const isDefaultProject = projectId === DEFAULT_PROJECT_SLUG;
+  const routeProjectId = isDefaultProject ? null : projectId;
+  // 点击面包屑负责跳转；hover（或键盘 ArrowDown/Enter）才展开快速切换浮窗。
+  // 与当前页面路径相同时不重复 push，避免在当前面包屑上点击产生多余历史记录。
+  const goTo = (target: string) => {
+    if (target !== location.pathname) navigate(target);
+  };
 
   // 页面加载时获取项目名称（优先使用 props 传入的名称）
-  const { data: project, isLoading: projectLoading } = useProject(projectId);
-  const projectName = propProjectName || project?.name;
+  // 为什么把缺省项目传 undefined：/api/projects/_default 不存在，跳过请求并直接显示占位名。
+  const { data: project, isLoading: projectLoading } = useProject(
+    isDefaultProject ? undefined : projectId,
+  );
+  const projectName =
+    propProjectName || (isDefaultProject ? '默认项目' : project?.name);
 
   // 悬浮浮窗数据 — 项目列表（首次 hover 时按需加载）
   const projectsLoadedRef = useRef(false);
@@ -64,8 +85,16 @@ export default function PipelineBreadcrumb({
   } = useQuery<PipelineSummary[]>({
     queryKey: ['pipelines', 'popover', projectId],
     queryFn: async () => {
-      const res = await apiClient.get('/api/pipelines/', { params: { project_id: projectId } });
-      return (res.data as { items: PipelineSummary[] }).items ?? res.data;
+      // 缺省项目没有独立 project_id 查询参数，全量拉取后再筛出 project_id 为空的项；
+      // 普通项目仍按 project_id 精确查询，避免无谓拉取全部数据。
+      const res = await apiClient.get(
+        '/api/pipelines/',
+        isDefaultProject ? undefined : { params: { project_id: projectId } },
+      );
+      const items = (res.data as { items: PipelineSummary[] }).items ?? res.data;
+      return isDefaultProject
+        ? items.filter((item) => (item.project_id ?? null) === null)
+        : items;
     },
     enabled: false,
   });
@@ -104,12 +133,19 @@ export default function PipelineBreadcrumb({
         });
         const pipelines: PipelineSummary[] = (res.data as { items: PipelineSummary[] }).items ?? res.data;
         if (pipelines.length > 0) {
-          navigate(`/pipelines/${key}/${pipelines[0].id}`);
+          navigate(
+            pipelineUrl(key, {
+              id: pipelines[0].id,
+              file: pipelines[0].file,
+              valid: pipelines[0].valid,
+            }),
+          );
         } else {
-          navigate(`/pipelines/${key}`);
+          // v13 (2026-12): /pipelines/:projectId 现在是真实存在的项目目录路由
+          navigate(projectUrl(key));
         }
       } catch {
-        navigate(`/pipelines/${key}`);
+        navigate(projectUrl(key));
       } finally {
         switchingRef.current = false;
         switchingCountRef.current += 1;
@@ -141,15 +177,19 @@ export default function PipelineBreadcrumb({
   }));
 
   // 面包屑项构建
+  const projectTarget = projectUrl(routeProjectId);
   const items: BreadcrumbSwitchItem[] = [
     {
       label: '流水线',
-      onClick: () => navigate('/pipelines'),
+      href: '/pipelines',
+      onClick: () => goTo('/pipelines'),
     },
     {
       label: projectName || projectId,
+      href: projectTarget,
+      onClick: () => goTo(projectTarget),
       options: projectOptions,
-      currentKey: projectId,
+      currentKey: isDefaultProject ? DEFAULT_PROJECT_SLUG : projectId,
       onSwitch: handleProjectSwitch,
       loading: projectsFetching || switchingRef.current,
       popoverTitle: '切换项目',
@@ -157,16 +197,37 @@ export default function PipelineBreadcrumb({
     },
   ];
 
-  // 第三个面包屑项
+  // v13 (2026-12，多级路由): 项目名后插入所在文件夹链，每一级都能点击回到对应目录。
+  // 用真实 href 而不是纯按钮：便于复制链接/新标签页打开，同时普通点击仍走 SPA 导航。
+  const folderSegments = (folderPath ?? '').split('/').filter(Boolean);
+  folderSegments.forEach((segment, index) => {
+    const prefix = folderSegments.slice(0, index + 1).join('/');
+    const target = folderUrl(routeProjectId, prefix);
+    items.push({
+      label: segment,
+      href: target,
+      onClick: () => goTo(target),
+    });
+  });
+
+  // 最后一个面包屑项
   if (isFileMode) {
     // v2 (2026-07): 文件模式下不提供流水线切换，仅显示文件路径
     items.push({ label: filePath || '--' });
   } else if (definitionId) {
+    const pipelineTarget = pipelineUrl(routeProjectId, {
+      id: definitionId,
+      file: '',
+      valid: true,
+    });
     items.push({
       label: propPipelineName || definitionId,
+      href: pipelineTarget,
+      onClick: () => goTo(pipelineTarget),
       options: pipelineOptions,
       currentKey: definitionId,
-      onSwitch: (key: string) => navigate(`/pipelines/${projectId}/${key}`),
+      onSwitch: (key: string) =>
+        navigate(pipelineUrl(routeProjectId, { id: key, file: '', valid: true })),
       loading: pipelinesFetching,
       popoverTitle: `当前项目: ${projectName || projectId}`,
       onPopoverOpen: handlePipelinePopoverOpen,

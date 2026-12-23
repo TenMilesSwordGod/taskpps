@@ -52,6 +52,7 @@ function YamlEditorFallback() {
 import { HelpPanel } from './HelpPanel';
 import TriggerRunModal from '@/components/TriggerRunModal';
 import PipelineBreadcrumb from '@/components/PipelineBreadcrumb';
+import { DEFAULT_PROJECT_SLUG } from './pipelinePaths';
 import { exportAsPng, exportAsSvg, copyToClipboard } from '@/utils/exportImage';
 import { useAppStore } from '@/stores/appStore';
 import { parseYamlToPipeline, pipelineToYaml } from '@/utils/yamlParser';
@@ -116,6 +117,11 @@ const CONFIRM_COPY: Record<
 /** 流水线详情页 */
 export default function PipelineDetailPage() {
   const { projectId, definitionId } = useParams<{ projectId: string; definitionId: string }>();
+  // v13 (2026-12，多级路由): 缺省项目在 URL 中用 _default 占位；API 侧没有该 project_id，按“不按项目过滤”处理。
+  // 这样从 /pipelines/_default 进入的流水线详情不会把 _default 当成真实项目 id 发给后端。
+  const isDefaultProject = projectId === DEFAULT_PROJECT_SLUG;
+  const apiProjectId = isDefaultProject ? undefined : projectId;
+  const metaProjectId = isDefaultProject ? null : (projectId ?? null);
   // React Router v6 splat param：_file_/* 路由的剩余路径
   const splat = useParams<{ '*': string }>()['*'];
 
@@ -126,11 +132,11 @@ export default function PipelineDetailPage() {
 
   // 正常模式：通过 definition_id 加载
   const { data: pipeline, isLoading: pipelineLoading } = usePipelineById(
-    !isFileMode ? definitionId : undefined, projectId
+    !isFileMode ? definitionId : undefined, apiProjectId
   );
   // 文件模式：通过文件路径加载原始 YAML
   const { data: fileData, isLoading: fileLoading } = usePipelineByFile(
-    isFileMode ? projectId : undefined,
+    isFileMode ? apiProjectId : undefined,
     isFileMode ? actualFilePath : undefined,
   );
   // v12 (2026-12): 第二轮视觉重设计 —— 标题区的元信息（项目名、文件路径、最近运行）
@@ -244,7 +250,7 @@ export default function PipelineDetailPage() {
 
   // 保存：正常模式用 by-id，文件模式用 by-file
   const saveByIdMutation = useSavePipelineById(!isFileMode ? definitionId : undefined);
-  const saveByFileMutation = useSavePipelineByFile(isFileMode ? projectId : undefined);
+  const saveByFileMutation = useSavePipelineByFile(isFileMode ? apiProjectId : undefined);
 
   const saving = isFileMode ? saveByFileMutation.isPending : saveByIdMutation.isPending;
 
@@ -446,6 +452,20 @@ export default function PipelineDetailPage() {
     setEditNodes(prev => prev.map(n => n.id === updatedNode.id ? updatedNode : n));
   }, []);
 
+  // 2026-12-23：属性弹窗同时可能增删上下游依赖，节点与连线必须一次性写回画布，
+  // 再由 WorkflowEditor 的 onGraphChange 序列化为 YAML，保证「所见即所跑」。
+  const handlePropertySaveGraph = useCallback(
+    (updatedNodes: Node<EditorNodeData>[], updatedEdges: Edge<EditorEdgeData>[]) => {
+      if (workflowEditorRef.current) {
+        workflowEditorRef.current.updateGraph(updatedNodes, updatedEdges);
+      } else {
+        setEditNodes(updatedNodes);
+        setEditEdges(updatedEdges);
+      }
+    },
+    [],
+  );
+
   // 编辑器节点删除
   // v4 (2026-07): 委托给 WorkflowEditor 的 handleDeleteNode（单数据源）
   const handlePropertyDelete = useCallback((nodeId: string) => {
@@ -606,16 +626,30 @@ export default function PipelineDetailPage() {
   const metaRow = useMemo(() => {
     const items = pipelineList?.items ?? [];
     if (isFileMode) {
-      return items.find((it) => it.project_id === projectId && it.file === actualFilePath);
+      return items.find(
+        (it) => (it.project_id ?? null) === metaProjectId && it.file === actualFilePath,
+      );
     }
     return items.find((it) => it.id === definitionId);
-  }, [pipelineList, isFileMode, projectId, actualFilePath, definitionId]);
+  }, [pipelineList, isFileMode, metaProjectId, actualFilePath, definitionId]);
+
+  // v13 (2026-12，多级路由): 详情页顶部面包屑需要补出流水线所在文件夹。
+  // 正常模式从列表行读取 folder；非法 YAML/列表尚未命中时用文件路径的目录部分兜底。
+  const breadcrumbFolderPath = useMemo(() => {
+    if (metaRow) return metaRow.folder || '';
+    if (actualFilePath) {
+      const parts = actualFilePath.split('/');
+      return parts.length > 1 ? parts.slice(0, -1).join('/') : '';
+    }
+    return '';
+  }, [metaRow, actualFilePath]);
 
   const meta = useMemo(() => {
     const subPipelines = displayPipeline?.pipelines ?? [];
     const hasStructure = !!displayPipeline;
     return {
-      projectName: metaRow?.project_name || projectId || '—',
+      projectName:
+        metaRow?.project_name || (isDefaultProject ? '默认项目' : projectId) || '—',
       filePath: isFileMode ? actualFilePath : metaRow?.file,
       subCount: hasStructure ? subPipelines.length : undefined,
       taskCount: hasStructure
@@ -625,7 +659,7 @@ export default function PipelineDetailPage() {
       // v4 (2026-12): 校验态来自真实解析结果/列表摘要，不再用装饰性对勾方块
       validationFailed: isFileMode || !!yamlError || metaRow?.valid === false,
     };
-  }, [displayPipeline, metaRow, isFileMode, yamlError, actualFilePath, projectId]);
+  }, [displayPipeline, metaRow, isFileMode, yamlError, actualFilePath, projectId, isDefaultProject]);
 
   // YAML 光标所在行 → 画布节点高亮（taskName → 编辑器节点 ID 映射）
   // v3 (2026-07): 查看模式统一为 WorkflowEditor 后节点 ID 使用 __task__<sub>.<task>，
@@ -659,7 +693,7 @@ export default function PipelineDetailPage() {
   const hasAgentRef = yamlText.includes('${agent:');
   const hasCredentialRef = yamlText.includes('${credential:');
   const { data: agentsWithConfig } = useAgentsWithConfig(hasAgentRef, { refetchInterval: false });
-  const { data: credentials } = useCredentials(projectId, hasCredentialRef && isAdmin);
+  const { data: credentials } = useCredentials(apiProjectId, hasCredentialRef && isAdmin);
 
   const variableHover = useMemo<VariableHoverData | undefined>(() => {
     if (!yamlText) return undefined;
@@ -890,6 +924,7 @@ export default function PipelineDetailPage() {
             pipelineName={pipeline?.name}
             isFileMode={isFileMode}
             filePath={actualFilePath}
+            folderPath={breadcrumbFolderPath}
           />
         </div>
         <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
@@ -1196,6 +1231,7 @@ export default function PipelineDetailPage() {
                 setEditingNode(null);
               }}
               onSave={handlePropertySave}
+              onSaveGraph={handlePropertySaveGraph}
               onDelete={handlePropertyDelete}
             />
           </>

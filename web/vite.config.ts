@@ -18,47 +18,15 @@ export default defineConfig({
     // 关闭压缩大小评估可让 build 更快
     reportCompressedSize: false,
     rollupOptions: {
-      output: {
-        // 拆分 vendor 提升缓存命中率 + 减少首屏 JS 体积
-        manualChunks(id) {
-          if (!id.includes('node_modules')) return undefined
-          if (id.includes('react-flow') || id.includes('@xyflow') || id.includes('dagre')) {
-            return 'flow-vendor'
-          }
-          if (id.includes('@codemirror') || id.includes('@lezer')) {
-            return 'editor-vendor'
-          }
-          if (
-            id.includes('@radix-ui') ||
-            id.includes('radix-ui') ||
-            id.includes('lucide-react') ||
-            id.includes('sonner') ||
-            id.includes('cmdk') ||
-            id.includes('next-themes') ||
-            id.includes('react-hook-form') ||
-            id.includes('@hookform') ||
-            id.includes('zod')
-          ) {
-            return 'ui-vendor'
-          }
-          if (id.includes('@tanstack')) {
-            return 'query-vendor'
-          }
-          if (id.includes('html-to-image')) {
-            return 'image-vendor'
-          }
-          if (id.includes('react-window')) {
-            return 'window-vendor'
-          }
-          if (id.match(/[\\/]node_modules[\\/](react|react-dom|react-router|react-router-dom|scheduler)[\\/]/)) {
-            return 'react-vendor'
-          }
-          if (id.match(/[\\/]node_modules[\\/](dayjs|zustand|axios)[\\/]/)) {
-            return 'misc-vendor'
-          }
-          return 'vendor'
-        },
-      },
+      // v14 (2026-12): 移除手写 manualChunks。
+      // 为什么删除：Vite 8 / Rolldown 下该函数会把 react 核心等公共依赖归入
+      // flow-vendor，并被入口静态 import，导致每个页面首屏预加载 React Flow /
+      // Recharts / react-day-picker 等约 1.6MB 原始体积（504KB gzip）；
+      // 另外兜底 'vendor' 与 recharts/react-day-picker/marked 混在一起，任何页面
+      // 用到 clsx 都会整包加载图表库。改由 Rolldown 自动按路由动态导入拆分，
+      // 首屏只保留入口真正需要的依赖（实测 ~559KB 原始 / 182KB gzip）。
+      // 旧注释保留：
+      // 拆分 vendor 提升缓存命中率 + 减少首屏 JS 体积
     },
   },
   esbuild: {

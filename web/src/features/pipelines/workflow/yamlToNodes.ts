@@ -76,11 +76,14 @@ function taskSizeStyle(task: TaskYAML): { width: number; height: number } {
 
 /** 推断任务类型 */
 function inferType(task: TaskYAML): TaskType {
-  if (task.invoke) return 'invoke';
-  if (task.steps) return 'steps';
-  if (task.plugin) return 'plugin';
-  if (task.git) return 'git';
-  if (task.nexus) return 'nexus';
+  // 2026-12-23：与后端 TaskYAML.get_task_type 对齐（判断字段是否为 None，而不是真值）。
+  // 新建 steps/plugin/invoke 节点会先写入空配置（steps: []、plugin: ''、invoke 空对象），
+  // 用真值判断会把它们误判回 command，导致保存/重载后节点类型丢失。
+  if (task.invoke != null) return 'invoke';
+  if (task.steps != null) return 'steps';
+  if (task.plugin != null) return 'plugin';
+  if (task.git != null) return 'git';
+  if (task.nexus != null) return 'nexus';
   return 'command';
 }
 

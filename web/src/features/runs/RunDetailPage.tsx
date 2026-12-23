@@ -1,4 +1,4 @@
-import { useMemo, useState, useRef, useEffect } from 'react';
+import { useCallback, useMemo, useState, useRef, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import {
   XCircle,
@@ -8,11 +8,18 @@ import {
   Bug,
   Package,
   PanelLeftOpen,
-  X,
 } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { useRun, useCancelRun, useRunConsole, usePipelineSnapshot, useRetryVersions, useResultPage } from '@/api/runs';
+import {
+  hasActiveRetryVersions,
+  useRun,
+  useCancelRun,
+  useRunConsole,
+  usePipelineSnapshot,
+  useRetryVersions,
+  useResultPage,
+} from '@/api/runs';
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -22,13 +29,14 @@ import {
   BreadcrumbSeparator,
 } from '@/components/ui/breadcrumb';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
 import { Progress } from '@/components/ui/progress';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import {
   Popover,
   PopoverContent,
+  PopoverHeader,
+  PopoverTitle,
   PopoverTrigger,
 } from '@/components/ui/popover';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -133,8 +141,6 @@ export default function RunDetailPage() {
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [debugVisible, setDebugVisible] = useState(false);
   const [artifactsOpen, setArtifactsOpen] = useState(false);
-  // v2 (2026-12): Alert 不再自带 closable，失败横幅关闭状态由页面持有；run.error 变化时重新展示
-  const [errorBannerDismissed, setErrorBannerDismissed] = useState(false);
 
   // Issue #154: 结果页状态 — pipeline 完成后自动拉取
   const [resultViewVisible, setResultViewVisible] = useState(false);
@@ -203,11 +209,6 @@ export default function RunDetailPage() {
     }
   }, [isLive, run]);
 
-  // v2 (2026-12): 失败原因变化（新的失败信息）时重新展示横幅，避免沿用上一次的关闭状态
-  useEffect(() => {
-    setErrorBannerDismissed(false);
-  }, [run?.error]);
-
   // Debug 模式：拉取 console.log 并合并 phase 日志
   const { data: consoleData } = useRunConsole(debugVisible ? id : undefined, 500);
 
@@ -227,6 +228,65 @@ export default function RunDetailPage() {
 
   const connected = sseResult.connected;
   const clearLogs = sseResult.clearLogs;
+
+  // v2 (2026-12-23): 重试完成后自动刷新运行详情。
+  // 为什么需要：重试在后台执行，POST /retry 立即返回；旧实现只在触发瞬间失效一次查询，
+  // 后台完成时既没有轮询也没有 SSE 推送，失败原因提示、状态徽章、任务树和日志会一直停在旧结果。
+  const hasActiveRetry = useMemo(
+    () => hasActiveRetryVersions(retryVersions),
+    [retryVersions],
+  );
+
+  const retryRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeRetryRef = useRef(hasActiveRetry);
+  activeRetryRef.current = hasActiveRetry;
+  const reconnectLogsRef = useRef(sseResult.reconnect);
+  reconnectLogsRef.current = sseResult.reconnect;
+
+  const refreshAfterRetry = useCallback(() => {
+    if (!id) return;
+    queryClient.invalidateQueries({ queryKey: ['run', id] });
+    queryClient.invalidateQueries({ queryKey: ['retryVersions', id] });
+    queryClient.invalidateQueries({ queryKey: ['runs'] });
+    queryClient.invalidateQueries({ queryKey: ['runStats'] });
+    // 重试仍在执行时不打断当前日志流；等终态刷新后再重连，才能读到自动选中版本的 task.log
+    if (!activeRetryRef.current) reconnectLogsRef.current?.();
+  }, [id, queryClient]);
+
+  const scheduleRetryRefresh = useCallback(
+    (delay: number) => {
+      if (retryRefreshTimerRef.current !== null) clearTimeout(retryRefreshTimerRef.current);
+      retryRefreshTimerRef.current = setTimeout(() => {
+        retryRefreshTimerRef.current = null;
+        refreshAfterRetry();
+      }, delay);
+    },
+    [refreshAfterRetry],
+  );
+
+  const wasRetryActiveRef = useRef(false);
+  useEffect(() => {
+    if (wasRetryActiveRef.current && !hasActiveRetry) {
+      // 400ms 窗口：重试记录终态与后端自动选中版本/重算 run 落库之间可能有短暂间隔
+      scheduleRetryRefresh(400);
+    }
+    wasRetryActiveRef.current = hasActiveRetry;
+  }, [hasActiveRetry, scheduleRetryRefresh]);
+
+  const handleRetryStarted = useCallback(() => {
+    // 快速命令可能在首轮轮询前就结束、观察不到运行中状态，因此安排一次延迟兜底刷新
+    scheduleRetryRefresh(1200);
+  }, [scheduleRetryRefresh]);
+
+  useEffect(
+    () => () => {
+      if (retryRefreshTimerRef.current !== null) {
+        clearTimeout(retryRefreshTimerRef.current);
+        retryRefreshTimerRef.current = null;
+      }
+    },
+    [],
+  );
 
   // 进度与耗时（使用服务端计算的 duration_ms，避免客户端时钟偏差）
   const progress = useMemo(() => calcProgress(run), [run]);
@@ -306,7 +366,10 @@ export default function RunDetailPage() {
     );
 
   return (
-    <div className="flex h-full flex-col gap-6 bg-background p-8">
+    <div className="flex h-full flex-col bg-background">
+      {/* v13 (2026-12-23): 页头保持 32px 页边距；下方工作区横向铺满，
+          让任务树成为贴靠内容区左缘的全高侧边栏，而不是浮在页内边距里的圆角卡片。 */}
+      <div className="flex shrink-0 flex-col gap-6 px-8 pt-8 pb-6">
       {/* v3 (2026-12): 页头去掉大卡片边框，改为平直页头（面包屑 + mono 运行名 + 状态/进度/耗时 + 右侧操作） */}
       {/* v8 (2026-12): 标题/间距对齐 PageHeader 刻度（text-2xl/600 + tracking-tight）；标题行需同时容纳
           状态、进度与耗时徽标，因此保留自定义标题行结构，动作纽与 PageHeader 一致右置。 */}
@@ -351,7 +414,36 @@ export default function RunDetailPage() {
               >
                 {run.display_name || run.id.slice(0, 8)}
               </h1>
-              <StatusBadge status={run.status} error={run.error} />
+              <StatusBadge status={run.status} />
+              {/* v14 (2026-12-23): 用户反馈失败原因整行 Alert 直接挤占工作区高度。
+                  改为标题行内的按需 Popover：默认只保留紧凑的“失败原因”入口，点击后再展示完整原文；
+                  仅 failed/partial 展示，历史 success + 旧 error 不会出现误导入口。 */}
+              {run.error && (run.status === 'failed' || run.status === 'partial') && (
+                <Popover>
+                  <PopoverTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      className="gap-1 rounded-full px-2 text-[12px] font-normal text-destructive hover:bg-destructive/10 hover:text-destructive aria-expanded:bg-destructive/10"
+                    >
+                      <AlertCircle data-icon="inline-start" strokeWidth={1.75} aria-hidden="true" />
+                      失败原因
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent align="start" className="min-w-64 w-auto max-w-sm">
+                    <PopoverHeader className="gap-0.5">
+                      <PopoverTitle className="text-[13px] font-medium text-foreground">
+                        失败原因
+                      </PopoverTitle>
+                    </PopoverHeader>
+                    {/* v14: 完整保留服务端返回原文（可能含换行/长路径），限高滚动避免撑破浮层 */}
+                    <p className="max-h-60 overflow-y-auto break-words whitespace-pre-wrap text-[13px] leading-relaxed text-muted-foreground">
+                      {run.error}
+                    </p>
+                  </PopoverContent>
+                </Popover>
+              )}
             </div>
             {/* v10 (2026-12-18，Apple × Vercel/Linear): 元信息收敛为 12.5px muted 文本，不再放图标/彩色胶囊；
                 进度条改为细线 + 数字，耗时/开始时间/任务数用间隔点对齐；保留全部工具提示与可访问名称。 */}
@@ -481,59 +573,50 @@ export default function RunDetailPage() {
         {/* v3 (2026-09): 节点面板改为进度徽标悬浮内容（见 ProgressBadge detail），头部恢复紧凑 */}
       </div>
 
-      {/* 失败原因横幅 */}
-      {run.error && (run.status === 'failed' || run.status === 'partial') && !errorBannerDismissed && (
-        <Alert variant="destructive" className="shrink-0">
-          <AlertCircle strokeWidth={1.75} aria-hidden="true" />
-          <AlertTitle>失败原因</AlertTitle>
-          <AlertDescription>{run.error}</AlertDescription>
-          <AlertAction>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label="关闭失败原因"
-              onClick={() => setErrorBannerDismissed(true)}
-            >
-              <X strokeWidth={1.75} aria-hidden="true" />
-            </Button>
-          </AlertAction>
-        </Alert>
-      )}
+      </div>
 
       {/* 主内容区：树 + 日志/结果页（可拖拽调整） */}
-      <div className="flex min-h-0 flex-1 gap-4">
-        {/* v3 (2026-09): 树收起后在同位置保留窄栏展开入口，开关不跑到别处 */}
-        {/* v8 (2026-12): 收起态也使用官方 Card 外框，和展开态左树面板同一语言 */}
+      <div className="flex min-h-0 flex-1">
+        {/* v13 (2026-12-23): 用户反馈收起态竖排文字 rail 仍不像正儿八经的侧边栏。
+            改为与全局 Sidebar 收起态一致的 56px 图标轨：全高 sidebar 表面 + hairline 右边线，
+            仅顶部 52px 头部区放一个 32px 展开按钮，去掉竖排标签和「整条 rail 都可点」的伪装按钮。 */}
         {treeCollapsed && (
-          <Card className="flex w-11 shrink-0 flex-col items-center gap-2 py-2">
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="显示任务树"
-                  onClick={() => setTreeCollapsed(false)}
-                >
-                  <PanelLeftOpen strokeWidth={1.75} aria-hidden="true" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="right">显示任务树</TooltipContent>
-            </Tooltip>
-            {/* v8 (2026-12): 收起态只保留官方 icon 按钮 + Tooltip（与 Sidebar 折叠态一致）；
-                原先的 vertical-rl 竖排文字在当前字体下会叠字，已移除，可访问名称由按钮 aria-label 提供 */}
-          </Card>
+          <aside
+            data-testid="task-tree-rail"
+            aria-label="任务树侧栏（已收起）"
+            className="flex w-14 shrink-0 flex-col items-center border-r border-sidebar-border/70 bg-sidebar/60"
+          >
+            <div className="flex h-[52px] w-full shrink-0 items-center justify-center border-b border-sidebar-border/60">
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="显示任务树"
+                    onClick={() => setTreeCollapsed(false)}
+                    className="rounded-full text-muted-foreground hover:bg-accent hover:text-foreground"
+                  >
+                    <PanelLeftOpen aria-hidden="true" strokeWidth={1.75} />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="right">显示任务树</TooltipContent>
+              </Tooltip>
+            </div>
+          </aside>
         )}
         {treeCollapsed ? (
-          // 树隐藏时，日志占满
-          <Card className="flex min-h-0 flex-1 flex-col gap-0 overflow-hidden py-0">
-            <CardContent className="min-h-0 flex-1 overflow-hidden p-0">{logPanel}</CardContent>
-          </Card>
+          // 树隐藏时，日志占满右侧；保留 16px 侧栏间距与 32px 右/底页边距
+          <div className="min-h-0 min-w-0 flex-1 pr-8 pb-8 pl-4">
+            <Card className="flex h-full min-h-0 flex-col gap-0 overflow-hidden py-0">
+              <CardContent className="min-h-0 flex-1 overflow-hidden p-0">{logPanel}</CardContent>
+            </Card>
+          </div>
         ) : (
           // v2 (2026-12): AntD Splitter → shadcn Resizable（react-resizable-panels）
           // v4 (2026-12): 按参考收敛回 240px 平直任务树面板（任务名 13px + 状态点 + 耗时并排）
-          // v8 (2026-12): 左树与右终端各自用官方 Card 包裹（TaskTree 自带 Card）；终端 Card 内保留深色 --terminal 主题
+          // v13 (2026-12-23): 任务树不再包 Card，直接作为停靠侧栏铺满左侧；hairline 由 ResizableHandle 承担，
+          // 右侧终端 Card 保留，工作区左缘与侧栏贴合、右/底保留 32px 页边距。
           <ResizablePanelGroup orientation="horizontal" className="min-h-0 flex-1">
             <ResizablePanel defaultSize={248} minSize={208} maxSize={420}>
               {pipeline ? (
@@ -560,15 +643,19 @@ export default function RunDetailPage() {
                   onCollapse={() => setTreeCollapsed(true)}
                 />
               ) : (
-                // v8 (2026-12): 快照未就绪时同样用 Card 占位：加载用 Skeleton、失败用官方 Alert(ErrorState)、
-                // 空快照用官方 Empty，不再用一行纯文本撑满 240px 面板。
-                <Card className="flex h-full min-h-0 flex-col gap-0 overflow-hidden py-0">
-                  <CardHeader className="flex shrink-0 flex-row items-center gap-2 px-4 py-3.5">
-                    <span className="truncate text-sm font-semibold tracking-[-0.01em] text-foreground">
+                // v13: 快照未就绪时用同款侧栏骨架占位（加载 Skeleton、失败 Alert、空快照 Empty），
+                // 避免加载完成后从左卡片跳成停靠侧栏。
+                <aside
+                  aria-label="任务树侧栏"
+                  data-testid="task-tree-sidebar"
+                  className="flex h-full min-h-0 flex-col bg-sidebar/60"
+                >
+                  <header className="flex h-[52px] shrink-0 items-center border-b border-sidebar-border/60 px-3.5">
+                    <span className="truncate text-[13px] font-semibold tracking-[-0.01em] text-foreground">
                       {run.pipeline_name || '任务树'}
                     </span>
-                  </CardHeader>
-                  <CardContent className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3">
+                  </header>
+                  <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3">
                     {snapshotLoading ? (
                       <>
                         <span className="text-sm text-muted-foreground">加载历史快照中…</span>
@@ -587,15 +674,17 @@ export default function RunDetailPage() {
                     ) : (
                       <EmptyState compact title="暂无快照" description="该运行没有可用的流水线快照。" />
                     )}
-                  </CardContent>
-                </Card>
+                  </div>
+                </aside>
               )}
             </ResizablePanel>
-            <ResizableHandle withHandle className="mx-0 bg-border" />
+            <ResizableHandle className="w-px bg-sidebar-border/70" />
             <ResizablePanel className="min-w-0">
-              <Card className="flex h-full min-h-0 flex-col gap-0 overflow-hidden py-0">
-                <CardContent className="min-h-0 flex-1 overflow-hidden p-0">{logPanel}</CardContent>
-              </Card>
+              <div className="h-full min-h-0 pr-8 pb-8 pl-4">
+                <Card className="flex h-full min-h-0 flex-col gap-0 overflow-hidden py-0">
+                  <CardContent className="min-h-0 flex-1 overflow-hidden p-0">{logPanel}</CardContent>
+                </Card>
+              </div>
             </ResizablePanel>
           </ResizablePanelGroup>
         )}
@@ -618,6 +707,7 @@ export default function RunDetailPage() {
           }
           taskCwd={findTaskDef(retryTaskName)?.cwd ?? undefined}
           onClose={() => setRetryTaskName(null)}
+          onRetryStarted={handleRetryStarted}
         />
       )}
 

@@ -9,6 +9,9 @@ export interface RetryLogEntry {
 /** 日志最大行数（DOM 性能保护） */
 const MAX_LOG_LINES = 50000;
 
+/** v14 (2026-12): 重试日志批处理窗口（ms），与 useSSELogs 同一策略：≤50ms 合并提交 */
+export const RETRY_LOG_FLUSH_INTERVAL_MS = 50;
+
 /** 全局日志序列号（模块级，避免 hook 重 mount 后 seq 回零导致冲突） */
 let retryGlobalSeq = 0;
 
@@ -27,6 +30,37 @@ export function useRetrySSELogs(runId: string | undefined, retryId: string | und
   const retryIdRef = useRef(retryId);
   runIdRef.current = runId;
   retryIdRef.current = retryId;
+  const pendingLogsRef = useRef<RetryLogEntry[]>([]);
+  const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const cancelPendingFlush = useCallback(() => {
+    if (flushTimerRef.current !== null) {
+      clearTimeout(flushTimerRef.current);
+      flushTimerRef.current = null;
+    }
+  }, []);
+
+  const flushPendingLogs = useCallback(() => {
+    cancelPendingFlush();
+    const pending = pendingLogsRef.current;
+    if (pending.length === 0) return;
+    pendingLogsRef.current = [];
+    setLogs((prev) => {
+      const next = [...prev, ...pending];
+      if (next.length > MAX_LOG_LINES) {
+        return next.slice(next.length - Math.floor(MAX_LOG_LINES * 0.75));
+      }
+      return next;
+    });
+  }, [cancelPendingFlush]);
+
+  const scheduleLogFlush = useCallback(() => {
+    if (flushTimerRef.current !== null) return;
+    flushTimerRef.current = setTimeout(() => {
+      flushTimerRef.current = null;
+      flushPendingLogs();
+    }, RETRY_LOG_FLUSH_INTERVAL_MS);
+  }, [flushPendingLogs]);
 
   const connect = useCallback(() => {
     const currentRunId = runIdRef.current;
@@ -61,21 +95,20 @@ export function useRetrySSELogs(runId: string | undefined, retryId: string | und
       }
       if (lines.length === 0) return;
 
-      setLogs((prev) => {
-        const appended = lines.map((content) => ({
+      // v14 (2026-12): 批量提交，先入缓冲并分配递增 seq，避免每条日志整页重渲染
+      for (const content of lines) {
+        pendingLogsRef.current.push({
           seq: ++retryGlobalSeq,
           content,
           timestamp: Date.now(),
-        }));
-        const next = [...prev, ...appended];
-        if (next.length > MAX_LOG_LINES) {
-          return next.slice(next.length - Math.floor(MAX_LOG_LINES * 0.75));
-        }
-        return next;
-      });
+        });
+      }
+      scheduleLogFlush();
     });
 
     es.addEventListener('done', () => {
+      // v14 (2026-12): 结束前提交缓冲，保证最后几行完整显示
+      flushPendingLogs();
       setConnected(false);
       es.close();
       eventSourceRef.current = null;
@@ -87,6 +120,8 @@ export function useRetrySSELogs(runId: string | undefined, retryId: string | und
       eventSourceRef.current = null;
 
       // 重连时清空已有日志（服务端不支持断点续传）
+      cancelPendingFlush();
+      pendingLogsRef.current = [];
       setLogs([]);
 
       // 指数退避重连
@@ -95,7 +130,7 @@ export function useRetrySSELogs(runId: string | undefined, retryId: string | und
       if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
       reconnectTimerRef.current = setTimeout(() => connect(), delay);
     };
-  }, []);
+  }, [cancelPendingFlush, flushPendingLogs, scheduleLogFlush]);
 
   useEffect(() => {
     if (!runId || !retryId) return;
@@ -106,15 +141,21 @@ export function useRetrySSELogs(runId: string | undefined, retryId: string | und
         clearTimeout(reconnectTimerRef.current);
         reconnectTimerRef.current = null;
       }
+      cancelPendingFlush();
+      pendingLogsRef.current = [];
       if (eventSourceRef.current) {
         eventSourceRef.current.close();
         eventSourceRef.current = null;
       }
       setConnected(false);
     };
-  }, [runId, retryId, connect]);
+  }, [runId, retryId, connect, cancelPendingFlush]);
 
-  const clearLogs = useCallback(() => setLogs([]), []);
+  const clearLogs = useCallback(() => {
+    cancelPendingFlush();
+    pendingLogsRef.current = [];
+    setLogs([]);
+  }, [cancelPendingFlush]);
 
   return { logs, connected, clearLogs };
 }

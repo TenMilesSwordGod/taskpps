@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { EditorView } from '@codemirror/view';
 import { renderWithProviders } from '@/test/render';
 import PropertyPanel from '../PropertyPanel';
 import type { Node } from '@xyflow/react';
@@ -57,6 +58,23 @@ function makeSubPipelineNode(): Node<EditorNodeData> {
   };
 }
 
+/** 读取 CodeMirror 编辑器的当前文档（测试里替代原生 textarea 的 toHaveValue） */
+function getEditorValue(label: string): string {
+  const content = screen.getByLabelText(label) as HTMLElement;
+  const view = EditorView.findFromDOM(content);
+  return view ? view.state.doc.toString() : (content.textContent ?? '');
+}
+
+/** 通过 EditorView transaction 修改文档，等价于真实输入（userEvent 无法驱动 contenteditable） */
+function setEditorValue(label: string, value: string) {
+  const content = screen.getByLabelText(label) as HTMLElement;
+  const view = EditorView.findFromDOM(content);
+  if (!view) throw new Error(`CodeMirror editor not found for ${label}`);
+  act(() => {
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: value } });
+  });
+}
+
 function renderPanel(
   node: Node<EditorNodeData> | null,
   props: Partial<{
@@ -102,7 +120,7 @@ describe('PropertyPanel', () => {
       expect(screen.getByText('命令')).toBeInTheDocument();
       expect(screen.getByText('工作目录')).toBeInTheDocument();
       expect(screen.getByLabelText(/名称/)).toHaveValue('compile');
-      expect(screen.getByLabelText('命令')).toHaveValue('gcc main.c');
+      expect(getEditorValue('命令')).toBe('gcc main.c');
     });
 
     it('SubPipeline 节点显示执行策略选择与最大并发数', async () => {
@@ -192,9 +210,7 @@ describe('PropertyPanel', () => {
       const nameInput = screen.getByLabelText(/名称/);
       await user.clear(nameInput);
       await user.type(nameInput, 'build-final');
-      const commandInput = screen.getByLabelText('命令');
-      await user.clear(commandInput);
-      await user.type(commandInput, 'make -j4');
+      setEditorValue('命令', 'make -j4');
       await user.click(screen.getByRole('button', { name: '确认' }));
 
       await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));

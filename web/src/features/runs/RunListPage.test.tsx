@@ -389,7 +389,8 @@ describe('<RunListPage /> UI 优化 - 统计与过滤', () => {
     // 选区变化后 Calendar 会重建日按钮（foundation 内联 components），因此每次点击前重新查询。
     const getDayButtons = () =>
       Array.from(document.querySelectorAll<HTMLButtonElement>('button[data-day]'))
-    expect(getDayButtons().length).toBeGreaterThan(10)
+    // v14 (2026-12): 日历改为按需加载，等待 chunk 注入后再断言日期按钮
+    await waitFor(() => expect(getDayButtons().length).toBeGreaterThan(10))
     fireEvent.click(getDayButtons()[0])
     fireEvent.click(getDayButtons()[9])
     fireEvent.click(screen.getByRole('button', { name: '应用' }))

@@ -35,6 +35,18 @@ export type SSEStreamState =
 /** 日志最大行数（DOM 性能保护） */
 const MAX_LOG_LINES = 50000;
 
+/**
+ * v14 (2026-12): SSE 日志批处理窗口（ms）。
+ *
+ * 为什么批量合并再 setState：
+ * - 服务端可能每秒推送几十到上百条日志事件，旧实现每条事件都触发一次整页
+ *   （RunDetailPage + LogViewer 虚拟列表分析/偏移计算）重渲染；
+ * - 缓冲最多 50ms 统一提交，既保证日志肉眼实时（≤50ms），又把渲染次数压到
+ *   每秒最多约 20 次；`done` / 断线 / 清空 / 卸载时同步冲刷或丢弃缓冲，避免
+ *   丢最后几行或把旧日志带进下一次连接。
+ */
+export const LOG_FLUSH_INTERVAL_MS = 50;
+
 /** 全局日志序列号（模块级，避免 hook 重 mount 后 seq 回零导致冲突） */
 let globalSeq = 0;
 
@@ -56,6 +68,49 @@ export function useSSELogs(runId: string | undefined) {
   const reconnectAttemptRef = useRef(0);
   const runIdRef = useRef(runId);
   runIdRef.current = runId;
+  // v14 (2026-12): 待提交日志缓冲与批处理定时器（见 LOG_FLUSH_INTERVAL_MS 注释）
+  const pendingLogsRef = useRef<LogEntry[]>([]);
+  const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const cancelPendingFlush = useCallback(() => {
+    if (flushTimerRef.current !== null) {
+      clearTimeout(flushTimerRef.current);
+      flushTimerRef.current = null;
+    }
+  }, []);
+
+  const flushPendingLogs = useCallback(() => {
+    cancelPendingFlush();
+    const pending = pendingLogsRef.current;
+    if (pending.length === 0) return;
+    pendingLogsRef.current = [];
+    setLogs((prev) => {
+      const next = [...prev, ...pending];
+      if (next.length <= MAX_LOG_LINES) return next;
+      // 按 task 保留：每个 task 保留最后 N 行，避免顺序执行时
+      // 前面 task 的日志被全局 slice 完全丢弃（"无匹配日志"问题）
+      const buckets = new Map<string, LogEntry[]>();
+      for (const l of next) {
+        if (!buckets.has(l.taskName)) buckets.set(l.taskName, []);
+        buckets.get(l.taskName)!.push(l);
+      }
+      const perTask = Math.max(1, Math.floor((MAX_LOG_LINES * 0.75) / buckets.size));
+      const kept: LogEntry[] = [];
+      for (const arr of buckets.values()) {
+        kept.push(...arr.slice(-perTask));
+      }
+      kept.sort((a, b) => a.seq - b.seq);
+      return kept;
+    });
+  }, [cancelPendingFlush]);
+
+  const scheduleLogFlush = useCallback(() => {
+    if (flushTimerRef.current !== null) return;
+    flushTimerRef.current = setTimeout(() => {
+      flushTimerRef.current = null;
+      flushPendingLogs();
+    }, LOG_FLUSH_INTERVAL_MS);
+  }, [flushPendingLogs]);
 
   const connect = useCallback(() => {
     const currentRunId = runIdRef.current;
@@ -94,30 +149,16 @@ export function useSSELogs(runId: string | undefined) {
       }
       if (lines.length === 0) return;
 
-      setLogs((prev) => {
-        const appended = lines.map((content) => ({
+      // v14 (2026-12): 先入缓冲再定时批量提交，seq 在入缓冲时分配以保持全局严格递增
+      for (const content of lines) {
+        pendingLogsRef.current.push({
           seq: ++globalSeq,
           taskName,
           content,
           timestamp: Date.now(),
-        }));
-        const next = [...prev, ...appended];
-        if (next.length <= MAX_LOG_LINES) return next;
-        // 按 task 保留：每个 task 保留最后 N 行，避免顺序执行时
-        // 前面 task 的日志被全局 slice 完全丢弃（"无匹配日志"问题）
-        const buckets = new Map<string, LogEntry[]>();
-        for (const l of next) {
-          if (!buckets.has(l.taskName)) buckets.set(l.taskName, []);
-          buckets.get(l.taskName)!.push(l);
-        }
-        const perTask = Math.max(1, Math.floor((MAX_LOG_LINES * 0.75) / buckets.size));
-        const kept: LogEntry[] = [];
-        for (const arr of buckets.values()) {
-          kept.push(...arr.slice(-perTask));
-        }
-        kept.sort((a, b) => a.seq - b.seq);
-        return kept;
-      });
+        });
+      }
+      scheduleLogFlush();
     });
 
     es.addEventListener('status', (e) => {
@@ -132,6 +173,8 @@ export function useSSELogs(runId: string | undefined) {
     });
 
     es.addEventListener('done', () => {
+      // v14 (2026-12): 正常结束前同步提交尚未落盘的缓冲日志，避免最后一屏日志丢失
+      flushPendingLogs();
       setConnected(false);
       // done 是服务端正常结束（运行已终态），不是断线：记录为 done 供 UI 展示真实状态
       setStreamState('done');
@@ -149,6 +192,9 @@ export function useSSELogs(runId: string | undefined) {
       // Issue #66: 重连时清空已有日志和 taskStatusMap。
       // 服务端 SSE 不支持断点续传，每次连接都从 position 0 重发全部日志。
       // 若不清空，重连后旧日志 + 重发日志 = 全部重复。
+      // v14 (2026-12): 丢弃未提交缓冲并取消定时提交，避免重连清空后又被旧缓冲写回
+      cancelPendingFlush();
+      pendingLogsRef.current = [];
       setLogs([]);
       setTaskStatusMap({});
 
@@ -158,7 +204,7 @@ export function useSSELogs(runId: string | undefined) {
       if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
       reconnectTimerRef.current = setTimeout(() => connect(), delay);
     };
-  }, []);
+  }, [cancelPendingFlush, flushPendingLogs, scheduleLogFlush]);
 
   useEffect(() => {
     if (!runId) return;
@@ -169,15 +215,21 @@ export function useSSELogs(runId: string | undefined) {
         clearTimeout(reconnectTimerRef.current);
         reconnectTimerRef.current = null;
       }
+      cancelPendingFlush();
+      pendingLogsRef.current = [];
       if (eventSourceRef.current) {
         eventSourceRef.current.close();
         eventSourceRef.current = null;
       }
       setConnected(false);
     };
-  }, [runId, connect]);
+  }, [runId, connect, cancelPendingFlush]);
 
-  const clearLogs = useCallback(() => setLogs([]), []);
+  const clearLogs = useCallback(() => {
+    cancelPendingFlush();
+    pendingLogsRef.current = [];
+    setLogs([]);
+  }, [cancelPendingFlush]);
 
   /** Issue #99: 主动重连 SSE，用于外部触发（如切换最终版本后刷新日志） */
   const reconnect = useCallback(() => {
@@ -191,11 +243,13 @@ export function useSSELogs(runId: string | undefined) {
     }
     setConnected(false);
     setStreamState(runIdRef.current ? 'connecting' : 'idle');
+    cancelPendingFlush();
+    pendingLogsRef.current = [];
     setLogs([]);
     setTaskStatusMap({});
     reconnectAttemptRef.current = 0;
     connect();
-  }, [connect]);
+  }, [connect, cancelPendingFlush]);
 
   return { logs, connected, streamState, clearLogs, taskStatusMap, reconnect };
 }

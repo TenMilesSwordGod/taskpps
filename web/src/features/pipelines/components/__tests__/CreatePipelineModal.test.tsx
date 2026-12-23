@@ -49,7 +49,7 @@ describe('<CreatePipelineModal /> v3', () => {
     expect(arg.content).toContain('name: demo')
     expect(arg.content).toContain('tasks: []')
     expect(onClose).toHaveBeenCalled()
-    expect(mocks.navigate).toHaveBeenCalledWith('/pipelines/p1/def-1')
+    expect(mocks.navigate).toHaveBeenCalledWith('/projects/p1/pipelines/def-1')
   })
 
   it('文件夹 + 示例模板：生成嵌套路径与 shell 示例内容', async () => {
@@ -108,5 +108,24 @@ describe('<CreatePipelineModal /> v3', () => {
     renderWithProviders(<CreatePipelineModal open onClose={vi.fn()} />)
     expect(screen.getByText('暂无可选项目，请先注册项目目录')).toBeInTheDocument()
     expect(screen.getByRole('combobox', { name: /所属项目/ })).toBeDisabled()
+  })
+
+  it('项目/文件夹页传入默认值时预选项目并带入当前文件夹路径', async () => {
+    const secondProject = { ...project, id: 'p2', name: 'Proj2' }
+    mocks.useProjects.mockReturnValue({ data: [project, secondProject] })
+    const user = userEvent.setup()
+    renderWithProviders(
+      <CreatePipelineModal open onClose={vi.fn()} defaultProjectId="p2" defaultFolder="ci" />,
+    )
+
+    await waitFor(() =>
+      expect(screen.getByRole('combobox', { name: /所属项目/ })).toHaveTextContent('Proj2'),
+    )
+    expect(
+      screen.getByPlaceholderText('例如：deploy/prod，留空则放在 pipelines/ 根目录'),
+    ).toHaveValue('ci')
+
+    await user.type(screen.getByPlaceholderText(/deploy\.yaml/), 'demo')
+    expect(screen.getByText('pipelines/ci/demo.yaml')).toBeInTheDocument()
   })
 })

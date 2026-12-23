@@ -14,7 +14,7 @@ test.describe('认证与会话', () => {
     await submitLogin(page)
     await page.waitForURL(/\/pipelines$/)
     await expect(page.getByRole('heading', { level: 1, name: '流水线' })).toBeVisible()
-    await expect(page.getByPlaceholder('搜索流水线名称或文件')).toBeVisible()
+    await expect(page.getByPlaceholder('搜索项目名称')).toBeVisible()
   })
 
   test('空提交展示 zod 字段错误；错误密码展示 401 中文提示且停留登录页', async ({ page }) => {

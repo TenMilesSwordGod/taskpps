@@ -264,7 +264,10 @@ export default function DashboardPage() {
   const recentRuns = runs.slice(0, RECENT_RUNS_LIMIT);
 
   // 按天聚合的任务成功率（支持按项目过滤）：每日内所有运行的 pass 任务 / 总任务（剔除 skipped）
-  const trend = (() => {
+  // v14 (2026-12): 改为 useMemo 且仅在「近日」视图计算 —— 旧实现在每次渲染（含切到「近十五次」、
+  // 项目筛选、刷新数据）都对最多 500 条运行做 14 天 dayjs 比较，而「近十五次」视图根本用不到它。
+  const trend = useMemo(() => {
+    if (trendView !== 'daily') return [];
     const days = Array.from({ length: TREND_DAYS }, (_, i) =>
       dayjs().startOf('day').subtract(TREND_DAYS - 1 - i, 'day'),
     );
@@ -298,7 +301,7 @@ export default function DashboardPage() {
         detail,
       };
     });
-  })();
+  }, [runs, selectedProject, trendView]);
 
   // 最近 N 次运行（按时间正序，左→右为从早到晚），纵坐标为单次运行的任务成功率，
   // 每点附带运行状态/时间，供 tooltip 展示“跑的情况”

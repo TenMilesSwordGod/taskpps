@@ -406,6 +406,16 @@
   border-color: oklch(1 0 0 / 0.10);
 }
 
+/*
+ * v12 (2026-12-22): 运行详情任务树的 ScrollArea 宽度修复
+ * 为什么需要：Radix ScrollArea 会隐式包一层 display: table; min-width: 100% 的 content 容器，
+ * 任务树（多级 flex 行 + 可截断任务名）会被按 max-content 撑到 269px，随后被 overflow-x: hidden 裁掉耗时/文本。
+ * 只对任务树把该包装器改回 block，让行按视口宽收缩，文本 truncate 与右侧元数据才能正常生效。
+ */
+.task-tree-scroll [data-radix-scroll-area-viewport] > div {
+  display: block !important;
+}
+
 /* React Flow 画布与控件：使用语义 token，跟随主题 */
 .react-flow {
   width: 100%;

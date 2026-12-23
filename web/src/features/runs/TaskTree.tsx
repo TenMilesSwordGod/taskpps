@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { KeyboardEvent, MouseEventHandler, ReactNode } from 'react';
 import {
   AlertCircle,
-  Layers,
   ChevronRight,
   FileCheck2,
   History,
@@ -10,7 +9,6 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import {
@@ -26,7 +24,6 @@ import { cn } from '@/lib/utils';
 import { useRunConsole } from '@/api/runs';
 // v2 (2026-09): phase 解析与 RunDetailPage 共用同一套 console.log 解析器，避免两处逻辑漂移
 import { tokenizeConsoleLog } from './consoleLog';
-import { taskColor } from './taskColors';
 import type { PipelineDetail, TaskStatus, SubPipeline, TaskYAML } from '@/types';
 
 interface TaskRunInfo {
@@ -79,6 +76,20 @@ function inferTaskType(task: TaskYAML): 'command' | 'invoke' | 'steps' | 'git' |
 const TYPE_LABEL: Record<string, string> = {
   command: 'CMD', invoke: 'INV', steps: 'STP', git: 'GIT', nexus: 'NEX',
 };
+
+/**
+ * v12 (2026-12-22): 状态点的可读名称。
+ * 为什么新增：v12 收敛掉 command 行常驻的 CMD 类型字后，状态点成为任务行唯一的即时状态标记；
+ * 只靠颜色对屏幕阅读器不友好，因此给状态点补 role=img + aria-label（颜色之外的第二通道）。
+ */
+const TASK_STATUS_LABEL: Record<string, string> = {
+  running: '运行中',
+  success: '成功',
+  failed: '失败',
+  skipped: '已跳过',
+  cancelled: '已取消',
+  pending: '等待中',
+} as const;
 
 /**
  * v2 (2026-12): 迁移到 shadcn/Tailwind v4 后移除所有内联 hex。
@@ -185,6 +196,8 @@ interface TreeRow {
   key: string;
   content: ReactNode;
   children?: TreeRow[];
+  /** v12 (2026-12-22): 节点类型只影响渲染行高/分组间距，不改变数据与键盘模型 */
+  kind: 'group' | 'task' | 'phase' | 'log' | 'result';
   /** 可选中行（任务/结果页）才设置 aria-selected；sub/phase 仅负责展开折叠 */
   selectable?: boolean;
   selected?: boolean;
@@ -202,6 +215,13 @@ interface ContextMenuState {
   canRetry: boolean;
   retryCount: number;
 }
+
+/**
+ * v12 (2026-12-22): 任务树按层级的静态缩进类。
+ * 为什么用数组而非拼接：Tailwind 只能扫描到完整静态类名，动态 `pl-${n}` 会被裁剪；
+ * 四级分别对应「阶段/根节点 → 任务 → phase → 日志行」，更深层级复用最后一级兜底。
+ */
+const TREE_INDENT_CLASS = ['pl-2', 'pl-5', 'pl-8', 'pl-11'] as const;
 
 export default function TaskTree({ pipeline, taskRuns, selectedTaskId, onSelect, debugVisible, runId, isLive, taskStatusMap, onRetry, onShowVersions, retryCounts, onSelectResult, resultSelected, onCollapse }: TaskTreeProps) {
   // SSE 状态更新：合并到 taskRuns 中
@@ -267,12 +287,14 @@ export default function TaskTree({ pipeline, taskRuns, selectedTaskId, onSelect,
         const level = detectLevel(line);
         return {
           key: `__phase__${group.scope}__${group.name}__${group.phase}__${i}`,
+          kind: 'log',
           content: (
             <>
               <span className={cn('w-7 shrink-0 font-mono text-[11px] font-semibold', LEVEL_TEXT_CLASS[level])}>
                 {LEVEL_SHORT[level]}
               </span>
-              <span className="min-w-0 truncate font-mono text-[11px] text-muted-foreground">{line}</span>
+              {/* v12: 日志行可能很长，title 让截断后的内容在悬停时仍可读 */}
+              <span title={line} className="min-w-0 truncate font-mono text-[11px] text-muted-foreground">{line}</span>
             </>
           ),
         };
@@ -283,6 +305,7 @@ export default function TaskTree({ pipeline, taskRuns, selectedTaskId, onSelect,
       const scopeLabel = group.scope === 'pipeline' ? 'pipeline' : group.name;
       return {
         key: `__phase__${group.scope}__${group.name}__${group.phase}`,
+        kind: 'phase',
         content: (
           <>
             {/* v10: 系统 SETUP/TEAR 阶段不再用彩色描边 Badge，只是等宽小字 + muted 标签 */}
@@ -369,6 +392,7 @@ export default function TaskTree({ pipeline, taskRuns, selectedTaskId, onSelect,
 
         return {
           key: taskId,
+          kind: 'task',
           selectable: true,
           selected: isSelected,
           dataTaskId: taskId,
@@ -381,29 +405,22 @@ export default function TaskTree({ pipeline, taskRuns, selectedTaskId, onSelect,
             <>
               {/* v3 (2026-12): 与终端任务名同色的细条，帮助在树里快速对应日志任务 */}
               {/* v10: 任务调色细条保留用于与日志任务名对齐，但缩到 2px 宽并降低存在感 */}
+              {/* v12 (2026-12-22): 细条高度收到 10px / 70% 不透明度，避免与 6px 状态点在 248px 面板里形成两个并列的抢眼标记 */}
+              {/* v12b (2026-12-22): 实测截图里「彩色细条 + 状态点」仍是两个并列标记、颜色语义互相干扰；
+                  树内任务身份已由任务名承担，移除调色细条（日志任务名仍保留 taskColor 映射），
+                  只在状态点用语义色 + aria-label 表达状态，减少 248px 面板的视觉噪声 */}
+              {/* v12: 状态点改用 role=img + aria-label 提供颜色之外的状态通道；title 继续保留原类型/Exit 说明 */}
               <span
-                aria-hidden="true"
-                className="h-3 w-0.5 shrink-0 rounded-full opacity-80"
-                style={{ backgroundColor: taskColor(taskId) }}
-              />
-              <span
-                aria-hidden="true"
+                role="img"
+                aria-label={TASK_STATUS_LABEL[status] ?? TASK_STATUS_LABEL.pending}
                 title={typeTooltip}
                 className={cn('size-1.5 shrink-0 rounded-full', statusDotClass)}
               />
               {/* v10 (2026-12-18): 任务类型从灰底描边小胶囊改成安静等宽文本，保留 Tooltip 说明 */}
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <span
-                    tabIndex={0}
-                    className="w-7 shrink-0 rounded font-mono text-[11px] tracking-[0.04em] text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
-                  >
-                    {TYPE_LABEL[type]}
-                  </span>
-                </TooltipTrigger>
-                <TooltipContent>{typeTooltip}</TooltipContent>
-              </Tooltip>
+              {/* v12 (2026-12-22): command 行不再常驻 CMD —— 类型是配置属性，90% 行都相同，
+                  删去后「状态点 + 任务名」成为主读；非 command 类型移到右侧元信息区保留可见标识 */}
               <span
+                title={task.name}
                 className={cn(
                   'min-w-0 truncate text-[13px]',
                   isRunning
@@ -419,20 +436,6 @@ export default function TaskTree({ pipeline, taskRuns, selectedTaskId, onSelect,
               >
                 {task.name}
               </span>
-              {retryCount > 0 && (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <span
-                      tabIndex={0}
-                      aria-label={`${retryCount} 个重试版本`}
-                      className="shrink-0 rounded font-mono text-[11px] tabular-nums text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
-                    >
-                      {retryCount}
-                    </span>
-                  </TooltipTrigger>
-                  <TooltipContent>{`${retryCount} 个重试版本`}</TooltipContent>
-                </Tooltip>
-              )}
               {run?.error && (
                 <Tooltip>
                   <TooltipTrigger asChild>
@@ -450,6 +453,34 @@ export default function TaskTree({ pipeline, taskRuns, selectedTaskId, onSelect,
                 </Tooltip>
               )}
               <span aria-hidden="true" className="min-w-1 flex-1" />
+              {/* v12: 重试版本数与类型/耗时一起收进右侧元信息，任务名左侧只留状态与错误提示 */}
+              {retryCount > 0 && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <span
+                      tabIndex={0}
+                      aria-label={`${retryCount} 个重试版本`}
+                      className="shrink-0 rounded font-mono text-[11px] tabular-nums text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+                    >
+                      {retryCount}
+                    </span>
+                  </TooltipTrigger>
+                  <TooltipContent>{`${retryCount} 个重试版本`}</TooltipContent>
+                </Tooltip>
+              )}
+              {type !== 'command' && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <span
+                      tabIndex={0}
+                      className="shrink-0 rounded font-mono text-[11px] tracking-[0.04em] text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+                    >
+                      {TYPE_LABEL[type]}
+                    </span>
+                  </TooltipTrigger>
+                  <TooltipContent>{typeTooltip}</TooltipContent>
+                </Tooltip>
+              )}
               {durStr && (
                 <Tooltip>
                   <TooltipTrigger asChild>
@@ -482,11 +513,15 @@ export default function TaskTree({ pipeline, taskRuns, selectedTaskId, onSelect,
 
       return {
         key: subKey,
+        kind: 'group',
         content: (
           <>
             {/* v10: 阶段行是安静的分组标题——单色 16px Layers 图标 + 13px muted 名称 + 等宽任务数（无胶囊） */}
-            <Layers aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-            <span className="min-w-0 truncate text-[13px] font-medium text-muted-foreground">{sub.name}</span>
+            {/* v12 (2026-12-22): 去掉 Layers 装饰图标，阶段行只保留 chevron 作为展开提示；
+                名称降为 12px 分组标签、hover 提亮，避免与 13px 任务名抢主读层级 */}
+            <span className="min-w-0 truncate text-[12px] font-medium text-muted-foreground transition-colors group-hover/row:text-foreground">
+              {sub.name}
+            </span>
             <span aria-hidden="true" className="min-w-1 flex-1" />
             <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
               {sub.tasks.length}
@@ -504,11 +539,12 @@ export default function TaskTree({ pipeline, taskRuns, selectedTaskId, onSelect,
     // Issue #154: 结果页节点（与 SubPipeline 同级）
     const resultRow: TreeRow = {
       key: RESULT_PAGE_KEY,
+      kind: 'result',
       selectable: true,
       selected: Boolean(resultSelected),
       content: (
         <>
-          <FileCheck2 aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+          <FileCheck2 aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
           <span
             className={cn(
               'truncate text-[13px]',
@@ -615,9 +651,15 @@ export default function TaskTree({ pipeline, taskRuns, selectedTaskId, onSelect,
    * 说明：用普通渲染函数而非内部组件，避免每次重渲染生成新的组件类型导致整棵子树卸载重挂。
    */
   const renderRows = (list: TreeRow[], level: number): ReactNode =>
-    list.map((node) => {
+    list.map((node, index) => {
       const hasChildren = Boolean(node.children?.length);
       const isExpanded = expandedKeys.includes(node.key);
+      // v12 (2026-12-22): 行高按节点类型收敛（阶段/任务/结果 32、phase 28、日志 24），
+      // 缩进按层级用静态类；去掉 v10 的竖向 rail 线，层级关系改由缩进 + 分组间距表达。
+      const rowHeightClass =
+        node.kind === 'phase' ? 'min-h-7' : node.kind === 'log' ? 'min-h-6' : 'min-h-8';
+      const indentClass =
+        TREE_INDENT_CLASS[Math.min(level - 1, TREE_INDENT_CLASS.length - 1)];
       return (
         <li
           key={node.key}
@@ -628,9 +670,14 @@ export default function TaskTree({ pipeline, taskRuns, selectedTaskId, onSelect,
           data-key={node.key}
           data-task-id={node.dataTaskId}
           data-status={node.dataStatus}
+          data-tree-kind={node.kind}
           tabIndex={0}
           className={cn(
             'rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset',
+            // v12: 阶段分组之间留 8px（根 gap 2 + mt-1.5 6），但不再用边框/竖线；
+            // 结果页与任务分组留出更大间距，避免看起来像第 N 个阶段。
+            node.kind === 'group' && index > 0 && 'mt-1.5',
+            node.kind === 'result' && index > 0 && 'mt-2',
           )}
         >
           <div
@@ -647,9 +694,13 @@ export default function TaskTree({ pipeline, taskRuns, selectedTaskId, onSelect,
               // hover 用官方 accent，和表格/菜单的 hover 语义一致。
               // v10 (2026-12-18，Apple 列表选中态 + Linear 侧栏): 选中只是中性淡底 + 左侧 2px Apple 蓝（ring），
               // 不再整行染成钴蓝；hover 继续用 accent，避免任务树抢走右侧日志的注意力。
-              'relative flex min-h-9 items-center gap-1.5 rounded-lg px-2 py-1.5 transition-colors hover:bg-accent/70',
+              // v12 (2026-12-22): 行高从 36 收到 32、横向只保留右内边距（左内边距由层级缩进类控制），
+              // 选中蓝条改为 inset-y-1，和 32px 行高保持视觉居中。
+              'group/row relative flex items-center gap-1.5 rounded-lg pr-2 py-1 transition-colors hover:bg-accent/70',
+              rowHeightClass,
+              indentClass,
               node.selected &&
-                'bg-accent text-accent-foreground before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:rounded-full before:bg-ring',
+                'bg-accent text-accent-foreground before:absolute before:inset-y-1 before:left-0 before:w-0.5 before:rounded-full before:bg-ring',
             )}
           >
             {hasChildren ? (
@@ -661,7 +712,9 @@ export default function TaskTree({ pipeline, taskRuns, selectedTaskId, onSelect,
                   e.stopPropagation();
                   toggleExpand(node.key);
                 }}
-                className="-ml-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+                // v12: 去掉 -ml-0.5/size-5，chevron 槽固定 16px，和叶子行占位槽对齐，
+                // 阶段名称因此比 v10 左移约 18px，把宽度让给任务名/耗时。
+                className="inline-flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
               >
                 <ChevronRight
                   aria-hidden="true"
@@ -675,7 +728,9 @@ export default function TaskTree({ pipeline, taskRuns, selectedTaskId, onSelect,
             <div className="flex min-w-0 flex-1 items-center gap-1.5">{node.content}</div>
           </div>
           {hasChildren && isExpanded && (
-            <ul role="group" className="mt-0.5 ml-[11px] border-l border-border/70 pl-1.5">
+            // v12: 去掉 v10 的竖向 rail 线（border-l + ml/pl）；子层级缩进由每行静态类完成，
+            // 视觉上更接近 Linear/Vercel 的安静分组，也让长行不再贴着竖线显得拥挤。
+            <ul role="group" className="flex flex-col gap-0.5">
               {renderRows(node.children!, level + 1)}
             </ul>
           )}
@@ -691,17 +746,24 @@ export default function TaskTree({ pipeline, taskRuns, selectedTaskId, onSelect,
   );
 
   return (
-    // v8 (2026-12): 任务树改为官方 Card 组织（CardHeader 标题 + Separator + CardContent 内的 ScrollArea），
-    // 外框阴影/圆角/描边全部交给 Card，和右侧终端 Card 形成统一的双面板工作区。
-    <Card className="flex h-full min-h-0 flex-col gap-0 overflow-hidden py-0">
-      {/* v10 (2026-12-18，Apple × Vercel/Linear): 面板头只留「流水线名 + 收起按钮」与 12px 阶段统计，
-          去掉 v9 的装饰性 Workflow 图标和分隔线，让结构靠留白与字重被感知（Structure felt not seen）。 */}
-      <CardHeader className="flex shrink-0 flex-col gap-1 px-4 py-3.5">
+    // v13 (2026-12-23): 用户反馈任务树“不像正儿八经的侧边栏”。移除官方 Card 的圆角/阴影外框，
+    // 改为贴靠工作区左缘的全高停靠侧边栏：sidebar 表面 + 工作区 hairline 右边线（由 ResizableHandle 提供），
+    // 头部固定 52px 并与全局 Sidebar 头部同高，树内容独立滚动，避免在页面里再浮一张卡片。
+    <aside
+      aria-label="任务树侧栏"
+      data-testid="task-tree-sidebar"
+      className="flex h-full min-h-0 flex-col bg-sidebar/60"
+    >
+      {/* v13: 头部按全局侧栏语法收敛为「标题 + 收起按钮」主行与一行统计；
+          标题 13px/600 与导航项同级，52px 固定高度与收起态头部对齐，避免切换时按钮跳动。 */}
+      <header
+        data-slot="task-tree-header"
+        className="flex h-[52px] shrink-0 flex-col justify-center gap-0.5 border-b border-sidebar-border/60 px-3.5"
+      >
         <div className="flex items-center gap-2">
-          <span className="truncate text-[14px] font-semibold tracking-[-0.01em] text-foreground">
+          <span className="min-w-0 flex-1 truncate text-[13px] font-semibold tracking-[-0.01em] text-foreground">
             {pipeline.name}
           </span>
-          <span aria-hidden="true" className="flex-1" />
           {/* v3 (2026-09): 收起按钮放在树面板头部右侧，紧邻被收起的对象 */}
           {onCollapse && (
             <Tooltip>
@@ -712,7 +774,7 @@ export default function TaskTree({ pipeline, taskRuns, selectedTaskId, onSelect,
                   size="icon-sm"
                   aria-label="隐藏任务树"
                   onClick={onCollapse}
-                  className="rounded-full text-muted-foreground hover:bg-accent hover:text-foreground"
+                  className="shrink-0 rounded-full text-muted-foreground hover:bg-accent hover:text-foreground"
                 >
                   <PanelLeftClose aria-hidden="true" strokeWidth={1.75} />
                 </Button>
@@ -722,27 +784,26 @@ export default function TaskTree({ pipeline, taskRuns, selectedTaskId, onSelect,
           )}
         </div>
         {/* 阶段/任务汇总全部由当前 pipeline 的真实结构计算（不取自运行状态，避免把进度与规模混淆） */}
-        <div className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
+        <div className="flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
           <span>{stageCount} 个阶段</span>
           <span aria-hidden="true">·</span>
           <span>{taskCount} 个任务</span>
         </div>
-      </CardHeader>
-      <CardContent className="min-h-0 flex-1 overflow-hidden p-0">
-        <ScrollArea className="h-full">
-          <div className="px-2 py-2">
-            <ul
-              role="tree"
-              aria-label="任务树"
-              data-testid="task-tree"
-              onKeyDown={handleTreeKeyDown}
-              className="flex flex-col gap-0.5"
-            >
-              {renderRows(rows, 1)}
-            </ul>
-          </div>
-        </ScrollArea>
-      </CardContent>
+      </header>
+      {/* v12: task-tree-scroll 覆盖 Radix ScrollArea 隐式 content 的 display: table，修复横向裁切（详见 index.css） */}
+      <ScrollArea className="task-tree-scroll min-h-0 flex-1">
+        <div className="px-2 py-2">
+          <ul
+            role="tree"
+            aria-label="任务树"
+            data-testid="task-tree"
+            onKeyDown={handleTreeKeyDown}
+            className="flex flex-col gap-0.5"
+          >
+            {renderRows(rows, 1)}
+          </ul>
+        </div>
+      </ScrollArea>
 
       {/* Issue #72 / v2 (2026-12): 右键菜单改用 shadcn DropdownMenu（Radix）并受控打开，
           以固定坐标隐形锚点定位，保留菜单语义 role=menu 与键盘可达性 */}
@@ -800,6 +861,6 @@ export default function TaskTree({ pipeline, taskRuns, selectedTaskId, onSelect,
           </DropdownMenuContent>
         </DropdownMenu>
       )}
-    </Card>
+    </aside>
   );
 }

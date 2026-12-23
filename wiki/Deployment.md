@@ -239,8 +239,9 @@ systemctl disable taskpps
 Systemd 服务配置包含以下安全措施：
 
 - **NoNewPrivileges** - 禁止获取新权限
-- **ProtectSystem** - 只读挂载系统目录
-- **ProtectHome** - 禁止访问用户家目录
+- **ProtectSystem=full** - `/usr`、`/boot`、`/etc` 等系统目录只读；`/opt`、`/var`、`/home` 等按目录权限可写
+- **ProtectHome=false** - 不屏蔽家目录：项目目录可以注册在 `/home/...` 下，服务用户需对该项目目录有写权限
+  - v2 (2026-12): 原先为 `strict` + `read-only`，只能预列部署时已知的 ReadWritePaths；网页端注册的任意项目目录保存 agents/credentials/pipelines 会 500（只读文件系统），故放宽为 `full` + `false`
 - **PrivateTmp** - 私有临时目录
 - **MemoryDenyWriteExecute** - 禁止 W+X 内存映射
 - **RestrictNamespaces** - 限制命名空间
@@ -292,6 +293,7 @@ Server 启动时会自动把默认项目目录注册为项目，网页端流水�
 - 注册是幂等的；目录下缺少 `pipelines/` 时会自动创建
 - 在网页端注销默认项目后，**服务重启时会自动恢复**
 - 其他项目仍通过 `ppsctl init --register-current-folder` 或网页「新建 → 注册项目目录」注册
+- v2 (2026-12): 网页端会写项目的 `agents/credentials/pipelines` YAML，因此已注册项目目录必须对运行服务的 `taskpps` 用户可写（项目 owner 为其他用户时，可用 `chgrp -R taskpps <workdir>` + 目录 `g+rwX,g+s`）；否则保存接口会返回"项目配置目录不可写"的 500
 
 ### 项目配置 (`<workdir>/.taskpps/taskpps.yaml`)
 

@@ -91,6 +91,30 @@ def _compute_duration_ms(
     return max(0, int((end - start).total_seconds() * 1000))
 
 
+def _summarize_failed_tasks(task_runs: list[TaskRun]) -> str | None:
+    """按子流水线汇总当前仍失败的任务，用于重试版本切换后重算 run.error。
+
+    为什么不在切换版本后保留旧 run.error：
+    - run.error 是流水线结束时写入的一次性快照；重试通过并自动/手动选中新版本后，
+      任务状态已变成成功，但旧失败原因仍会留在 run.error 中，前端状态徽章的
+      悬浮提示会继续显示已解决的失败。
+    - 仍处于 partial/failed 时也不能保留旧摘要：旧摘要可能包含已经重试通过的
+      任务名，必须按当前任务状态重新聚合，保证失败原因与任务树一致。
+    """
+    failed_by_subpipeline: dict[str, list[str]] = {}
+    for task in task_runs:
+        if task.status != TaskStatus.FAILED:
+            continue
+        sub_name = task.subpipeline_name or "pipeline"
+        failed_by_subpipeline.setdefault(sub_name, []).append(task.task_name)
+    if not failed_by_subpipeline:
+        return None
+    return "; ".join(
+        f"SubPipeline '{sub_name}' failed: {', '.join(task_names)}"
+        for sub_name, task_names in failed_by_subpipeline.items()
+    )
+
+
 async def _resolve_project_name(project_id: str | None) -> str | None:
     """根据 project_id 查找项目名称，名称为空时用 workdir 最后一段路径作为回退。"""
     if project_id is None:
@@ -1018,8 +1042,21 @@ class PipelineService:
                     new_status = RunStatus.CANCELLED
                 else:
                     new_status = RunStatus.FAILED
-                if run.status != new_status:
-                    await run_repo.update_run_status(run_id, new_status)
+                # v2 (2026-12-23): 失败原因必须与重算后的任务状态同步更新。
+                # 全部成功时清空旧错误；partial/failed 时按当前失败任务重新聚合，
+                # 避免已重试通过的任务仍出现在状态徽章提示与失败原因横幅中。
+                # 取消状态保持原错误（可能有取消前遗留信息，非本次重试切换的核心场景）。
+                if new_status == RunStatus.SUCCESS:
+                    new_error: str | None = None
+                elif new_status in (RunStatus.FAILED, RunStatus.PARTIAL):
+                    new_error = _summarize_failed_tasks(list(all_tr)) or run.error
+                else:
+                    new_error = run.error
+                if run.status != new_status or run.error != new_error:
+                    run.status = new_status
+                    run.error = new_error
+                    session.add(run)
+                    await session.commit()
 
         ver_label = selected.retry_version if selected_retry_id and selected else 0
         logger.info(t("Selected retry report for '{task}': version {ver}", task=task_name, ver=ver_label))

@@ -70,6 +70,8 @@ import { cn } from '@/lib/utils'
  *   5) 保留 skip link / `<main>`、所有导航名称与 aria-current、退出登录与权限逻辑。
  * v14 (2026-12-21): 用户反馈桌面端侧栏收起按钮位置不对；折叠按钮移入侧栏顶部品牌行右侧，
  *   收起态在品牌行原位置显示展开按钮；顶栏只在移动端保留入口（移动端侧栏是默认关闭的 Sheet）。
+ * v15 (2026-12-23): 品牌字标随 icon 定稿改为 B1 Step（阶梯路径）；28px 瓦片内字标 15→20px
+ *   （占比约 52%，修复 v10 留白偏大）；侧栏结构与折叠逻辑不变。
  */
 const NAV_ITEMS = [
   { path: '/dashboard', name: '仪表盘', icon: LayoutDashboard },
@@ -81,6 +83,16 @@ const NAV_ITEMS = [
 
 /** 路径匹配：详情子路由（如 /pipelines/demo）仍高亮所属一级导航 */
 function isNavActive(pathname: string, path: string) {
+  // v14 (2026-12，路由丰富化): /projects/... 是「流水线」模块的规范地址，
+  // 侧栏入口仍指向 /pipelines（项目列表），这里把两个前缀都归到同一导航项。
+  if (path === '/pipelines') {
+    return (
+      pathname === '/pipelines' ||
+      pathname.startsWith('/pipelines/') ||
+      pathname === '/projects' ||
+      pathname.startsWith('/projects/')
+    )
+  }
   return pathname === path || pathname.startsWith(`${path}/`)
 }
 
@@ -92,7 +104,24 @@ function isNavActive(pathname: string, path: string) {
 function resolvePageTitle(pathname: string): string {
   if (pathname === '/dashboard' || pathname.startsWith('/dashboard/')) return '仪表盘'
   if (pathname === '/pipelines' || pathname === '/pipelines/') return '流水线列表'
-  if (pathname.startsWith('/pipelines/')) return '流水线详情'
+  // v14 (2026-12，路由丰富化): 规范地址 /projects/:projectId/...；
+  // 第二段之后有 pipelines/files 才是流水线详情，其余（项目根/folders）是目录页。
+  if (pathname === '/projects' || pathname.startsWith('/projects/')) {
+    const segments = pathname.split('/').filter(Boolean)
+    // segments: ['projects', projectId, ...rest]
+    if (segments.length <= 1) return '流水线列表'
+    if (segments.length === 2 || segments[2] === 'folders') return '流水线目录'
+    return '流水线详情'
+  }
+  // v13 (2026-12，多级路由): /pipelines/:projectId 与 /folder/* 是目录页，不能再统一标成详情；
+  // 只有剩余路径才是详情（_file_/* 文件模式或 definition_id）。
+  if (pathname.startsWith('/pipelines/')) {
+    const segments = pathname.split('/').filter(Boolean)
+    // segments: ['pipelines', projectId, ...rest]
+    if (segments.length <= 2) return '流水线目录'
+    if (segments[2] === 'folder' || segments[2] === 'folders') return '流水线目录'
+    return '流水线详情'
+  }
   if (pathname === '/runs' || pathname === '/runs/') return '运行历史'
   if (pathname.startsWith('/runs/')) return '运行详情'
   if (pathname.startsWith('/servers')) return '服务器'
@@ -142,6 +171,7 @@ function SidebarToggle({ className }: { className?: string }) {
  * 侧栏品牌区（v10：反相单色 T 瓦片 + 单行字标；点击回 dashboard，aria「Taskpps 首页」）
  * v14 (2026-12-21): 桌面端展开态把折叠按钮放在品牌行右侧；收起态隐藏品牌链接、
  *   在同一位置渲染展开按钮，保持侧栏开关始终贴近被控对象。
+ * v15 (2026-12-23): 字标换 B1 Step；TaskPpsLogo 15→20px（28px 瓦片内更饱满），瓦片圆角 8 不变。
  */
 function SidebarBrand() {
   const { state, isMobile } = useSidebar()
@@ -166,7 +196,7 @@ function SidebarBrand() {
                   aria-hidden="true"
                   className="flex size-7 shrink-0 items-center justify-center rounded-[8px] bg-primary text-primary-foreground"
                 >
-                  <TaskPpsLogo size={15} className="size-[15px]!" />
+                  <TaskPpsLogo size={20} className="size-[20px]!" />
                 </span>
                 <span className="truncate text-[14px] font-semibold tracking-[-0.02em]">
                   Taskpps

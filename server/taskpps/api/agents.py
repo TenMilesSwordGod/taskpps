@@ -858,6 +858,16 @@ async def create_agent_config(body: AgentConfigCreateRequest):
         raise HTTPException(status_code=409, detail=f"服务器已存在: {body.id}") from None
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
+    # v2 (2026-12): 项目配置目录可能被部署层的只读挂载/权限挡住（如 systemd
+    # ProtectHome=read-only 且项目目录不在 ReadWritePaths）。此前统一返回
+    # "Internal Server Error"，网页端只显示"操作未完成"，无法定位是权限问题；
+    # 单独识别 OSError 并返回可操作提示，同时完整记录 traceback 供运维排查。
+    except OSError:
+        logger.error("创建 agent 配置失败（配置目录不可写）: project=%s id=%s", body.project_id, body.id, exc_info=True)
+        raise HTTPException(
+            status_code=500,
+            detail=f"创建服务器配置失败：项目配置目录不可写（{workdir}/agents），请检查任务服务用户对该目录的写权限",
+        ) from None
     except Exception:
         logger.error("创建 agent 配置失败: project=%s id=%s", body.project_id, body.id, exc_info=True)
         raise HTTPException(status_code=500, detail="Internal Server Error") from None
@@ -886,6 +896,14 @@ async def update_agent_config(
         result = agent_config_service.update_agent(workdir, project_id, agent_id, updates)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
+    # v2 (2026-12): 同创建接口：把只读文件系统/权限不足从通用 500 中拆出来，
+    # 让网页端直接显示"项目配置目录不可写"而不是无信息量的 Internal Server Error。
+    except OSError:
+        logger.error("更新 agent 配置失败（配置目录不可写）: project=%s id=%s", project_id, agent_id, exc_info=True)
+        raise HTTPException(
+            status_code=500,
+            detail=f"保存服务器配置失败：项目配置目录不可写（{workdir}/agents），请检查任务服务用户对该目录的写权限",
+        ) from None
     except Exception:
         logger.error("更新 agent 配置失败: project=%s id=%s", project_id, agent_id, exc_info=True)
         raise HTTPException(status_code=500, detail="Internal Server Error") from None
@@ -904,7 +922,17 @@ async def delete_agent_config(project_id: str, agent_id: str):
             status_code=409,
             detail=f"服务器仍被流水线引用，无法删除: {', '.join(references)}",
         )
-    if not agent_config_service.delete_agent(workdir, agent_id):
+    # v2 (2026-12): 删除也要写盘（列表文件重写或 unlink），只读目录同样会抛 OSError；
+    # 与创建/更新保持一致的错误提示，避免前端只看到通用 500。
+    try:
+        deleted = agent_config_service.delete_agent(workdir, agent_id)
+    except OSError:
+        logger.error("删除 agent 配置失败（配置目录不可写）: project=%s id=%s", project_id, agent_id, exc_info=True)
+        raise HTTPException(
+            status_code=500,
+            detail=f"删除服务器失败：项目配置目录不可写（{workdir}/agents），请检查任务服务用户对该目录的写权限",
+        ) from None
+    if not deleted:
         raise HTTPException(status_code=404, detail=f"服务器不存在: {agent_id}")
     invalidate_agents_cache()
     return {"message": "服务器已删除"}

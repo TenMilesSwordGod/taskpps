@@ -19,6 +19,7 @@ import {
   type NodeTypes,
   type NodeMouseHandler,
   type ReactFlowInstance,
+  applyNodeChanges,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import './workflow.css';
@@ -50,8 +51,10 @@ import { exportAsPng } from '@/utils/exportImage';
 import { validateDrop, findDropParentContext, getAbsolutePosition, type DropContext } from './validateDrop';
 import { WORKFLOW_LAYOUT, WORKFLOW_NODE_SIZES, WORKFLOW_EDGE, taskNodeHeight, workflowArrow } from './nodeMetrics';
 import { pickReadOnlyNodeChanges } from './workflowNodeChanges';
+import { fitSubPipelineContainers } from './containerAutoFit';
 import { WorkflowActionsCtx, type WorkflowActions } from './WorkflowActionsContext';
 import AddNextNodeDialog from './AddNextNodeDialog';
+import { createTaskDefaults } from './taskDefaults';
 
 /**
  * 可编辑工作流画布组件
@@ -86,6 +89,14 @@ export interface WorkflowEditorRef {
   deleteNode: (nodeId: string) => void;
   /** 更新单个节点（属性面板编辑后同步到画布，避免受控数据与画布脱节） */
   updateNode: (node: Node<EditorNodeData>) => void;
+  /**
+   * 2026-12-23：属性弹窗内编辑上下游依赖后会同时产生节点（depends_on）与连线变化，
+   * 必须一次性写回画布内部状态并回传父组件，否则画布/YAML 与弹窗保存结果不一致。
+   */
+  updateGraph: (
+    updatedNodes: Node<EditorNodeData>[],
+    updatedEdges: Edge<EditorEdgeData>[],
+  ) => void;
   /** 保存成功后清除 dirty 状态（由父组件在保存成功回调中调用） */
   markClean: () => void;
   /** 画布是否有未保存修改（供父组件做 beforeunload/模式切换守卫） */
@@ -307,7 +318,27 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
         if (passive.length > 0) onNodesChangeRaw(passive);
         return;
       }
-      onNodesChangeRaw(changes);
+      // v25 (2026-12-23，用户反馈拖动 task 时 SubPipeline 边框应跟着变动大小):
+      // 不能把位置变化直接交给 onNodesChangeRaw —— React Flow 只移动子节点、不会撑开父容器。
+      // 这里在同一批 setNodes 里先应用本次变化，再按子节点包围盒重算相关 SubPipeline 的
+      // position/style；必须同步完成，否则拖拽下一帧的 relative 坐标会基于旧容器尺寸抖动。
+      const refitIds = changes.flatMap((c) => {
+        if (c.type === 'position' && c.position) return [c.id];
+        // 子 task 被 NodeResizer 缩放时 measured 尺寸变化，同样需要撑开/收回分组边框
+        if (c.type === 'dimensions' && c.resizing === true && c.dimensions) return [c.id];
+        return [];
+      });
+      if (refitIds.length > 0) {
+        setNodes((nds) => {
+          const applied = applyNodeChanges<Node<EditorNodeData>>(
+            changes as Parameters<typeof applyNodeChanges<Node<EditorNodeData>>>[0],
+            nds,
+          );
+          return fitSubPipelineContainers(applied, refitIds);
+        });
+      } else {
+        onNodesChangeRaw(changes);
+      }
       // v6 (2026-07): 仅内容变化（拖拽/增删）算 dirty；React Flow 初始化的尺寸测量
       // （dimensions）与选中（select）不应把"未编辑"画布标记为已修改，
       // 否则"未编辑 → 保存按钮 disabled"契约无法成立
@@ -316,7 +347,7 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
       );
       if (hasContentChange) setDirty(true);
     },
-    [readOnly, onNodesChangeRaw, setDirty],
+    [readOnly, onNodesChangeRaw, setNodes, setDirty],
   );
 
   // 边变化处理 — 标记 dirty
@@ -438,7 +469,7 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
           parentId: nodeParentId,
           style: { width: WORKFLOW_NODE_SIZES.task.width, height: taskNodeHeight(false) },
           data: {
-            task: { name: label || '新 Task', env: {}, retry: 0, depends_on: [] },
+            task: createTaskDefaults('command', label || '新 Task'),
             taskType: 'command',
             subpipelineName: '',
           },
@@ -466,7 +497,7 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
           parentId: nodeParentId,
           style: { ...WORKFLOW_NODE_SIZES.postChild },
           data: {
-            task: { name: label || '新 Post Task', env: {}, retry: 0, depends_on: [] },
+            task: createTaskDefaults('command', label || '新 Post Task'),
             taskType: 'command',
             postVariant,
           },
@@ -488,7 +519,7 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
           task_atomic_invoke: 'invoke',
         };
         const taskType = typeMap[nodeTypeName] || 'command';
-        const taskData = { name: label || '新任务', env: {}, retry: 0, depends_on: [] };
+        const taskData = createTaskDefaults(taskType, label || '新任务');
         // bug #50 (2026-07): 原子行为拖入 Post 容器时，创建 editorPostChild 节点而非 editorTask
         if (parentContext === 'post_parent') {
           newNode = {
@@ -701,7 +732,7 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
           id: nodeId, type: 'editorTask', position,
           parentId: containerParentId,
           style: { width: WORKFLOW_NODE_SIZES.task.width, height: taskNodeHeight(false) },
-          data: { task: { name: '新 Task', env: {}, retry: 0, depends_on: [] }, taskType: 'command', subpipelineName: '' },
+          data: { task: createTaskDefaults('command', '新 Task'), taskType: 'command', subpipelineName: '' },
         };
       } else if (nodeTypeName === 'post_parent') {
         newNode = {
@@ -747,7 +778,7 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
           parentId: containerParentId,
           style: { ...WORKFLOW_NODE_SIZES.postChild },
           data: {
-            task: { name: '新 Post Task', env: {}, retry: 0, depends_on: [] },
+            task: createTaskDefaults('command', '新 Post Task'),
             taskType: 'command',
             postVariant,
           },
@@ -884,6 +915,18 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
     setDirty(true);
   }, [nodes, edges, setNodes, onGraphChange, setDirty]);
 
+  // 2026-12-23：属性弹窗的整图保存入口（节点属性 + 上下游依赖边一起落回画布）。
+  // 为什么不能用 updateNode：只改节点会丢掉新增/移除的依赖边，父组件 YAML 与画布不同步。
+  const handleUpdateGraph = useCallback(
+    (updatedNodes: Node<EditorNodeData>[], updatedEdges: Edge<EditorEdgeData>[]) => {
+      setNodes(updatedNodes);
+      setEdges(updatedEdges);
+      onGraphChange?.(updatedNodes, updatedEdges);
+      setDirty(true);
+    },
+    [setNodes, setEdges, onGraphChange, setDirty],
+  );
+
   // 保存成功后由父组件调用，清除 dirty 状态（保存按钮回到 disabled）
   const markClean = useCallback(() => setDirty(false), [setDirty]);
 
@@ -892,9 +935,10 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
   useImperativeHandle(ref, () => ({
     deleteNode: (nodeId: string) => handleDeleteNode(nodeId),
     updateNode: (node) => handleUpdateNode(node),
+    updateGraph: (updatedNodes, updatedEdges) => handleUpdateGraph(updatedNodes, updatedEdges),
     markClean: () => markClean(),
     get isDirty() { return isDirtyRef.current; },
-  }), [handleDeleteNode, handleUpdateNode, markClean]);
+  }), [handleDeleteNode, handleUpdateNode, handleUpdateGraph, markClean]);
 
   /**
    * v13 (2026-12-21): 在当前子流水线内、指定任务之后添加一个任务（n8n Add next 语义）
@@ -940,7 +984,7 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
         position: { x: 0, y: 0 },
         style: { width: WORKFLOW_NODE_SIZES.task.width, height: taskNodeHeight(false) },
         data: {
-          task: { name: newName, env: {}, retry: 0, depends_on: [] },
+          task: createTaskDefaults(taskType, newName),
           taskType,
           subpipelineName: subName,
         },

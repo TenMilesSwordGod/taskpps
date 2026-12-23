@@ -52,3 +52,21 @@ def test_uv_lock_uses_official_pypi():
     assert "tsinghua" not in lock_content.lower()
     registries = set(re.findall(r'registry = "([^"]+)"', lock_content))
     assert registries == {"https://pypi.org/simple"}
+
+
+def test_systemd_unit_allows_registered_project_directories():
+    """systemd 沙箱必须允许任意已注册项目目录写入。
+
+    回归背景：网页端支持把项目注册到任意路径（含 /home 下），但旧模板用
+    ProtectSystem=strict + ProtectHome=read-only，导致项目目录只读，
+    保存 agents/credentials/pipelines 全部 500。
+    """
+    lib = (SCRIPTS_DIR / "_lib_build.sh").read_text(encoding="utf-8")
+    # 只检查模板实际生效的行，排除解释性注释（注释里会提到旧值）
+    effective = "\n".join(
+        line for line in lib.splitlines() if not line.lstrip().startswith("#")
+    )
+    assert "ProtectSystem=full" in effective
+    assert "ProtectHome=false" in effective
+    assert "ProtectSystem=strict" not in effective
+    assert "ProtectHome=read-only" not in effective

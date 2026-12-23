@@ -48,10 +48,19 @@ describe('AppLayout shell', () => {
     expect(screen.getByText('流水线列表')).toHaveAttribute('aria-current', 'page')
   })
 
-  it('详情子路由仍高亮所属导航（/pipelines/demo）', async () => {
-    await renderLayout('/pipelines/demo')
+  it('项目目录子路由仍高亮所属导航，顶栏标题为流水线目录（/projects/demo）', async () => {
+    await renderLayout('/projects/demo')
     expect(screen.getByRole('link', { name: '流水线' })).toHaveAttribute('aria-current', 'page')
-    // v8 (2026-12): 详情子路由的面包屑显示更具体的「流水线详情」
+    // v14 (2026-12): /projects/:projectId 是项目目录，侧栏仍高亮「流水线」
+    expect(screen.getByText('流水线目录')).toHaveAttribute('aria-current', 'page')
+  })
+
+  it('文件夹子路由顶栏标题为流水线目录，详情路由才显示流水线详情', async () => {
+    const folderView = await renderLayout('/projects/demo/folders/ci/deep')
+    expect(screen.getByText('流水线目录')).toHaveAttribute('aria-current', 'page')
+    folderView.unmount()
+
+    await renderLayout('/projects/demo/pipelines/def-1')
     expect(screen.getByText('流水线详情')).toHaveAttribute('aria-current', 'page')
   })
 

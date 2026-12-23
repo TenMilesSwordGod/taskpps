@@ -32,6 +32,14 @@ describe('StatusBadge', () => {
     await user.hover(trigger)
     expect(await screen.findByText('构建命令退出码 1')).toBeInTheDocument()
   })
+
+  it('成功状态即使带有历史 error 也不展示失败原因提示', () => {
+    renderWithProviders(<StatusBadge status="success" error="SubPipeline 'x' failed: x.t1" />)
+    expect(screen.getByText('成功')).toBeInTheDocument()
+    // 成功状态不应渲染可聚焦的失败原因触发器
+    expect(screen.queryByRole('button', { name: '成功' })).not.toBeInTheDocument()
+    expect(screen.queryByText("SubPipeline 'x' failed: x.t1")).not.toBeInTheDocument()
+  })
 })
 
 describe('EmptyState', () => {

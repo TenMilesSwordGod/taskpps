@@ -32,6 +32,8 @@ interface RetryModalProps {
   taskCommand?: string;
   taskCwd?: string;
   onClose: () => void;
+  /** v2 (2026-12-23): 重试请求已成功入队后回调，供页面安排后台完成后的刷新 */
+  onRetryStarted?: () => void;
 }
 
 /**
@@ -47,7 +49,16 @@ interface RetryModalProps {
  * - 命令/工作目录用 Field + 原生 label 关联（保持 getByLabelText 语义），
  *   执行策略是 2 选 1 → 使用 ToggleGroup（forms 规则：2–7 选项用 ToggleGroup）。
  */
-export default function RetryModal({ open, runId, taskName, taskStatus, taskCommand, taskCwd, onClose }: RetryModalProps) {
+export default function RetryModal({
+  open,
+  runId,
+  taskName,
+  taskStatus,
+  taskCommand,
+  taskCwd,
+  onClose,
+  onRetryStarted,
+}: RetryModalProps) {
   const [includeUpstream, setIncludeUpstream] = useState(false);
   const [executionStrategy, setExecutionStrategy] = useState<RetryExecutionStrategy>('parallel');
   // 命令/cwd 预填原始值，用户可修改；与原值不同才作为 override 提交，未修改则保持后端默认解析
@@ -96,6 +107,7 @@ export default function RetryModal({ open, runId, taskName, taskStatus, taskComm
         retry_execution_strategy: executionStrategy,
       });
       toast.success(`已触发重试（${tasksToRerun.length} 个任务）`);
+      onRetryStarted?.();
       onClose();
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : '重试触发失败';

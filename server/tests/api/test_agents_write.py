@@ -787,3 +787,78 @@ class TestAgentConfigRbac:
                 json={"project_id": pid, "id": "nope", "host": "1.1.1.1"},
             )
             assert resp.status_code == 401
+
+
+class TestAgentConfigWriteErrors:
+    """项目配置目录不可写时的错误映射。
+
+    回归背景：线上项目目录位于 /home 下，而 systemd 单元把 /home 只读挂载，
+    创建/更新/删除服务器配置全部抛 OSError 并被兜底成 "Internal Server Error"，
+    网页端只显示"操作未完成"，无法定位是权限/只读文件系统问题。
+    """
+
+    async def test_update_unwritable_project_returns_actionable_500(self, app, project_dir, monkeypatch):
+        """保存服务器设置遇到 OSError 时应返回可定位的"不可写"提示而非通用 500。"""
+        (project_dir / "agents" / "ro.yaml").write_text("host: 1.1.1.1\n")
+        from taskpps.services import agent_config_service as svc
+
+        def _deny(*_args, **_kwargs):
+            raise PermissionError(13, "Permission denied", str(project_dir / "agents" / "ro.yaml"))
+
+        monkeypatch.setattr(svc, "replace_entry", _deny)
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            headers = await _admin_headers(client)
+            pid = await _project_id(project_dir)
+            resp = await client.put(
+                f"/api/agents/{pid}/ro",
+                headers=headers,
+                json={"shell": "/bin/bash"},
+            )
+        assert resp.status_code == 500
+        detail = resp.json()["detail"]
+        assert "不可写" in detail
+        assert "agents" in detail
+        # 源文件内容不能被半截写入破坏
+        assert (project_dir / "agents" / "ro.yaml").read_text() == "host: 1.1.1.1\n"
+
+    async def test_create_unwritable_project_returns_actionable_500(self, app, project_dir, monkeypatch):
+        """创建配置写入失败时同样给出可定位提示。"""
+        from taskpps.services import agent_config_service as svc
+
+        def _deny(*_args, **_kwargs):
+            raise OSError(30, "Read-only file system")
+
+        monkeypatch.setattr(svc, "create_single_entry", _deny)
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            headers = await _admin_headers(client)
+            pid = await _project_id(project_dir)
+            resp = await client.post(
+                "/api/agents/",
+                headers=headers,
+                json={"project_id": pid, "id": "ro-new", "host": "1.1.1.1"},
+            )
+        assert resp.status_code == 500
+        detail = resp.json()["detail"]
+        assert "不可写" in detail
+        assert "agents" in detail
+
+    async def test_delete_unwritable_project_returns_actionable_500(self, app, project_dir, monkeypatch):
+        """删除配置写入失败时同样给出可定位提示。"""
+        (project_dir / "agents" / "ro-del.yaml").write_text("host: 1.1.1.1\n")
+        from taskpps.services import agent_config_service as svc
+
+        def _deny(*_args, **_kwargs):
+            raise PermissionError(13, "Permission denied")
+
+        monkeypatch.setattr(svc, "delete_entry", _deny)
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            headers = await _admin_headers(client)
+            pid = await _project_id(project_dir)
+            resp = await client.delete(f"/api/agents/{pid}/ro-del", headers=headers)
+        assert resp.status_code == 500
+        detail = resp.json()["detail"]
+        assert "不可写" in detail
+        assert (project_dir / "agents" / "ro-del.yaml").exists()

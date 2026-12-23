@@ -55,6 +55,10 @@ import { useLogin, useRegister, type LoginRequest, type RegisterRequest } from '
  *   全部既有 label/role/按钮可访问名与测试选择器；右上角保留唯一的主题切换以便预览深浅色。
  * v9 (2026-12): 随品牌 mark 重画，顶部品牌 lockup 统一为 36px 圆角瓦片 + 22px 新 TaskPpsLogo + 20px 字标，
  * 与壳层侧栏品牌区（36px 瓦片 / 22px mark）保持一致的比例与圆角。
+ * v11 (2026-12-23): 随品牌定稿（B1 Step + S1）更新：
+ * - 顶部 40px 瓦片内 TaskPpsLogo 18→30px（字标占比约 55%，修复 v10 留白偏大）；
+ * - 页脚品牌 slogan 从“轻量级、可扩展的任务编排系统”改为“编排，不必大费周章。”并附英文
+ *   “Orchestration without ceremony.”；页面布局、表单行为、label/role 与测试契约保持不变。
  */
 
 /** 用户名正则：字母/数字/下划线/连字符，3-32 位（与后端/旧实现保持一致） */
@@ -166,7 +170,8 @@ export default function LoginPage() {
       </div>
 
       <main className="flex w-full max-w-[420px] flex-col gap-6">
-        {/* 品牌 lockup：反相黑白圆角 T 瓦片 + 17px/600 字标；登录前也可点击回公开的仪表盘 */}
+        {/* 品牌 lockup：反相黑白圆角 Step 瓦片 + 17px/600 字标；登录前也可点击回公开的仪表盘
+            v11 (2026-12-23): TaskPpsLogo 18→30（瓦片仍 40），保持 lockup 与侧栏比例一致 */}
         <Link
           to="/dashboard"
           aria-label="Taskpps 首页"
@@ -176,7 +181,7 @@ export default function LoginPage() {
             aria-hidden="true"
             className="flex size-10 items-center justify-center rounded-[13px] bg-primary text-primary-foreground"
           >
-            <TaskPpsLogo size={18} />
+            <TaskPpsLogo size={30} />
           </span>
           <span className="text-[17px] font-semibold tracking-[-0.025em]">Taskpps</span>
         </Link>
@@ -215,9 +220,11 @@ export default function LoginPage() {
           </CardContent>
         </Card>
 
-        {/* README 原文产品描述，作为页面唯一的说明句（不编造能力/卖点） */}
+        {/* README 原文产品描述，作为页面唯一的说明句（不编造能力/卖点）
+            v11 (2026-12-23): 改为品牌主 slogan S1（中英双语，仍只用 PRODUCT.md 已确认的“轻量/自托管”定位） */}
         <p className="text-center text-[12.5px] leading-relaxed text-muted-foreground">
-          轻量级、可扩展的任务编排系统
+          编排，不必大费周章。
+          <span className="block text-[11px] leading-relaxed">Orchestration without ceremony.</span>
         </p>
       </main>
     </div>
