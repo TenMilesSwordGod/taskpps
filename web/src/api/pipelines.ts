@@ -31,6 +31,10 @@ export function usePipelineById(definitionId: string | undefined, projectId?: st
       return res.data;
     },
     enabled: !!definitionId,
+    // v2 (2026-12-23，swarm F10 修复): 详情数据不缓存 30s —— 另一个标签页保存后
+    // SPA 返回旧流水线会看到过期 YAML，甚至用旧稿覆盖新保存内容；mount/聚焦都重新拉取。
+    staleTime: 0,
+    refetchOnWindowFocus: true,
   });
 }
 
@@ -48,6 +52,8 @@ export function usePipelineByFile(projectId: string | undefined, file: string | 
     },
     enabled: !!projectId && !!file,
     retry: 1,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
   });
 }
 

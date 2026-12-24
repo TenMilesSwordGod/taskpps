@@ -60,11 +60,11 @@ pipelines:
     expect(result.pipeline?.name).toBe('unnamed');
   });
 
-  it('name 字段为数字类型时转为字符串', () => {
+  it('name 字段为数字类型时校验失败（与后端 pydantic 对齐，避免保存才 400）', () => {
     const yaml = `name: 12345\npipelines:\n  - name: a\n    tasks:\n      - name: t\n        command: echo`;
     const result = parseYamlToPipeline(yaml);
-    expect(result.success).toBe(true);
-    expect(result.pipeline?.name).toBe('12345');
+    expect(result.success).toBe(false);
+    expect(result.error?.path).toBe('name');
   });
 
   it('超深嵌套结构（5 层以上）正常解析', () => {

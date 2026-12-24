@@ -114,6 +114,69 @@ export function yamlToNodes(pipeline: PipelineDetail): YamlToNodesResult {
   const nodes: Node<EditorNodeData>[] = [];
   const edges: Edge<EditorEdgeData>[] = [];
 
+  /**
+   * v2 (2026-12-23，swarm B8 修复): 顶层 pipeline.post 与子流水线 post 现在共用同一套
+   * Post 父容器/子节点渲染。旧实现只给 sub.post 建画布节点，顶层 post 只能靠
+   * pipelineNode.data.post 暗存，画布上看不到也编不了；拖入的 Post 容器刷新即消失。
+   * 抽成 helper 保证两处节点 ID/边语义完全一致。
+   */
+  const appendPostNodes = (sourceId: string, sourceLabel: string, post: PostConfig | null | undefined) => {
+    if (!post) return;
+    const postParentId = `__post__${sourceId}_parent`;
+
+    nodes.push({
+      id: postParentId,
+      type: 'editorPostParent',
+      parentId: '__pipeline__',
+      position: { x: 0, y: 0 },
+      style: { ...WORKFLOW_NODE_SIZES.postParent },
+      data: { label: `${sourceLabel} Post`, parentTaskId: sourceId },
+    });
+
+    // Post 连接边: source_container → post_parent
+    edges.push({
+      id: `__edge__post_${sourceId}_to_${postParentId}`,
+      source: sourceId,
+      sourceHandle: 'post',
+      target: postParentId,
+      type: 'default',
+      // v9 (2026-12): Post 路由边也收敛为中性墨线（独立 critique W4：画布静态结构色 ≤2），
+      // 用点划虚线区分于隐式依赖的短虚线，语义由目标 Post 容器承载
+      // v22 (2026-12-22，用户反馈连线也不好看): 对齐 n8n，Post 也是主流程连接 → 改回实线，
+      // 语义继续由目标 Post 容器与箭头表达，整图不再混用两种虚线节奏。
+      markerEnd: workflowArrow('var(--edge)'),
+      style: { stroke: 'var(--edge)', strokeWidth: WORKFLOW_EDGE.strokeWidth },
+      data: { edgeType: 'post_routing', explicit: true, implicit: false },
+    });
+
+    let childIdx = 0;
+    for (const hookType of ['on_fail', 'on_success', 'always'] as const) {
+      const hookTasks = post[hookType];
+      if (!hookTasks || hookTasks.length === 0) continue;
+
+      for (const pt of hookTasks) {
+        const childId = `__postchild__${postParentId}_${hookType}_${childIdx}`;
+        childIdx++;
+
+        nodes.push({
+          id: childId,
+          type: 'editorPostChild',
+          parentId: postParentId,
+          position: { x: 0, y: 0 },
+          // v2 (2026-07): 与 layoutGraph 默认估算一致，避免内容撑宽导致越界
+          // v9 (2026-12): 尺寸来自 nodeMetrics
+          style: { ...WORKFLOW_NODE_SIZES.postChild },
+          data: {
+            task: pt,
+            taskType: inferType(pt),
+            postVariant: hookType,
+            parentTaskId: postParentId,
+          },
+        });
+      }
+    }
+  };
+
   // v7 (2026-08): 与后端 PipelineYAML.get_effective_config 对齐 —— config 优先于 options。
   // 旧实现 options 优先，config+options 并存时画布展示的策略与实际执行不一致。
   const topOptions = pipeline.config ?? pipeline.options ?? null;
@@ -326,61 +389,7 @@ export function yamlToNodes(pipeline: PipelineDetail): YamlToNodesResult {
       }
 
       // === Post 处理 ===
-      if (sub.post && (sub.post.on_fail?.length || sub.post.on_success?.length || sub.post.always?.length)) {
-        const postParentId = `__post__${subId}_parent`;
-
-        nodes.push({
-          id: postParentId,
-          type: 'editorPostParent',
-          parentId: pipelineId,
-          position: { x: 0, y: 0 },
-          style: { ...WORKFLOW_NODE_SIZES.postParent },
-          data: { label: `${sub.name} Post`, parentTaskId: subId },
-        });
-
-        // Post 连接边: sub_container → post_parent
-        edges.push({
-          id: `__edge__post_${subId}_to_${postParentId}`,
-          source: subId,
-          sourceHandle: 'post',
-          target: postParentId,
-          type: 'default',
-          // v9 (2026-12): Post 路由边也收敛为中性墨线（独立 critique W4：画布静态结构色 ≤2），
-          // 用点划虚线区分于隐式依赖的短虚线，语义由目标 Post 容器承载
-          // v22 (2026-12-22，用户反馈连线也不好看): 对齐 n8n，Post 也是主流程连接 → 改回实线，
-          // 语义继续由目标 Post 容器与箭头表达，整图不再混用两种虚线节奏。
-          markerEnd: workflowArrow('var(--edge)'),
-          style: { stroke: 'var(--edge)', strokeWidth: WORKFLOW_EDGE.strokeWidth },
-          data: { edgeType: 'post_routing', explicit: true, implicit: false },
-        });
-
-        let childIdx = 0;
-        for (const hookType of ['on_fail', 'on_success', 'always'] as const) {
-          const hookTasks = sub.post[hookType];
-          if (!hookTasks || hookTasks.length === 0) continue;
-
-          for (const pt of hookTasks) {
-            const childId = `__postchild__${postParentId}_${hookType}_${childIdx}`;
-            childIdx++;
-
-            nodes.push({
-              id: childId,
-              type: 'editorPostChild',
-              parentId: postParentId,
-              position: { x: 0, y: 0 },
-              // v2 (2026-07): 与 layoutGraph 默认估算一致，避免内容撑宽导致越界
-              // v9 (2026-12): 尺寸来自 nodeMetrics
-              style: { ...WORKFLOW_NODE_SIZES.postChild },
-              data: {
-                task: pt,
-                taskType: inferType(pt),
-                postVariant: hookType,
-                parentTaskId: postParentId,
-              },
-            });
-          }
-        }
-      }
+      appendPostNodes(subId, sub.name, sub.post);
     }
 
     // 跨 SubPipeline depends_on 边
@@ -413,6 +422,9 @@ export function yamlToNodes(pipeline: PipelineDetail): YamlToNodesResult {
       }
     }
   }
+
+  // v2 (2026-12-23): 顶层 pipeline.post 也渲染为 Post 容器，支持可视化查看/编辑/拖入
+  appendPostNodes(pipelineId, pipeline.name, pipeline.post);
 
   /*
    * v14 (2026-12-21，用户反馈连线/箭头): START/END 不再一律连到不可见的 Pipeline 根容器。

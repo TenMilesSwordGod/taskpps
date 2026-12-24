@@ -82,10 +82,19 @@ export function nodesToYaml(
 
   // === Task 分组：按归属 sub，无归属的进入根级任务 ===
   const subMap = new Map<string, { subNode: Node<EditorNodeData>; taskNodes: Node<EditorNodeData>[] }>();
+  // v2 (2026-12-23，swarm B9 修复): 同名 SubPipeline 若直接用 Map 覆盖，前一个分组及其任务会
+  // 在序列化时被静默合并，保存成功后用户数据丢失。必须先显式报错并拒绝写出。
+  const subNameCounts = new Map<string, number>();
   for (const subNode of subPipelineNodes) {
     const name = subNode.data?.label as string;
     if (!name) continue;
+    subNameCounts.set(name, (subNameCounts.get(name) ?? 0) + 1);
     subMap.set(name, { subNode, taskNodes: [] });
+  }
+  for (const [name, count] of subNameCounts) {
+    if (count > 1) {
+      errors.push(`子流水线名称重复: "${name}"（同一流水线内 subpipeline name 必须唯一）`);
+    }
   }
 
   const rootTaskNodes: Node<EditorNodeData>[] = [];
@@ -98,6 +107,24 @@ export function nodesToYaml(
       rootTaskNodes.push(tn);
     }
   }
+
+  // v2 (2026-12-23，swarm B9 修复): 同一容器内任务重名会被后端拒绝（且画布编辑前
+  // 顶部仍显示校验通过）。在序列化阶段就收集重名并返回错误，避免写出「看似合法」的 YAML。
+  const collectDuplicateTaskNames = (list: Node<EditorNodeData>[], scope: string) => {
+    const seen = new Set<string>();
+    for (const tn of list) {
+      const name = tn.data?.task?.name;
+      if (typeof name !== 'string' || !name.trim()) continue;
+      if (seen.has(name)) {
+        errors.push(`任务名称重复: "${name}"（子流水线 "${scope}"）`);
+      }
+      seen.add(name);
+    }
+  };
+  for (const [, group] of subMap) {
+    collectDuplicateTaskNames(group.taskNodes, group.subNode.data?.label as string);
+  }
+  collectDuplicateTaskNames(rootTaskNodes, pipelineName);
 
   // === 边语义解析 ===
   const taskDependsMap = new Map<string, Set<string>>(); // targetTaskId → dep task names
@@ -182,6 +209,21 @@ export function nodesToYaml(
     );
   }
 
+  // v2 (2026-12-23，swarm B8 修复): 画布根层拖入的 Post 父容器可能还没连线；
+  // 旧实现因没有 postParentSourceMap 而不落 YAML，切换 YAML 面板重挂后节点消失。
+  // 默认把它接到顶层 pipeline 的 post（用户后续仍可连线到指定子流水线）。
+  for (const pn of postParentNodes) {
+    if (!postParentSourceMap.has(pn.id)) {
+      postParentSourceMap.set(pn.id, '__pipeline__');
+    }
+  }
+  const rootPostParents = postParentNodes.filter(
+    (pn) => postParentSourceMap.get(pn.id) === '__pipeline__',
+  );
+  if (rootPostParents.length > 1) {
+    errors.push('顶层 Post 容器只能有一个（请删除多余的 Post 容器）');
+  }
+
   // === 收集 Post 数据 ===
   // postParentId → { hookType → TaskYAML[] }
   const postDataMap = new Map<string, Map<string, TaskYAML[]>>();
@@ -219,12 +261,15 @@ export function nodesToYaml(
     );
     return sorted.map((tn) => {
       const originalTask = tn.data?.task as TaskYAML;
-      return {
+      const serialized = {
         ...originalTask,
         depends_on: [...(taskDependsMap.get(tn.id) ?? [])],
-        env: originalTask.env || {},
-        retry: originalTask.retry ?? 0,
       } as TaskYAML;
+      // v2 (2026-12-23，swarm B3 修复): 旧实现无条件补 env:{} 与 retry:0，导致任何画布
+      // 改动都给所有任务注入 retry:0；这里只在原任务确实有该字段时保留，避免噪声写回。
+      if (originalTask.env === undefined) delete (serialized as Partial<TaskYAML>).env;
+      if (originalTask.retry === undefined) delete (serialized as Partial<TaskYAML>).retry;
+      return serialized;
     });
   };
 
@@ -247,16 +292,36 @@ export function nodesToYaml(
     // 填充 config
     // v7 (2026-08): 以 yamlToNodes 暂存的原始 config 为基底做 merge ——
     // 旧实现从零重建，会把 env 变量/timeout/retry/on_failure 等非画布字段清空
+    // v2 (2026-12-23，swarm B3 修复): 旧实现即使没有 config 也凭空创建
+    // {retry:0,on_failure:'stop',execution_strategy:'sequential'}，还会把后端默认的
+    // on_failure:'fail' 改写成 'stop'。现在以原始 config 为基底，只在确实需要写入
+    // execution_strategy（原值存在或用户改为 parallel）或并发数时才创建/更新 config。
     const baseSubConfig = (subNode.data?.config as PipelineConfig | null | undefined) ?? null;
-    if (subNode.data?.executionStrategy) {
-      subPipeline.config = {
-        ...(baseSubConfig ?? {}),
-        env: baseSubConfig?.env ?? {},
-        retry: baseSubConfig?.retry ?? 0,
-        on_failure: baseSubConfig?.on_failure ?? 'stop',
-        execution_strategy: subNode.data.executionStrategy as string,
-        ...(subNode.data?.maxConcurrentTasks != null ? { max_concurrent_tasks: subNode.data.maxConcurrentTasks as number } : {}),
-      };
+    const subStrategy =
+      typeof subNode.data?.executionStrategy === 'string'
+        ? (subNode.data.executionStrategy as string)
+        : undefined;
+    const subMaxConcurrent =
+      subNode.data?.maxConcurrentTasks != null
+        ? (subNode.data.maxConcurrentTasks as number)
+        : undefined;
+    const shouldWriteSubConfig =
+      baseSubConfig !== null ||
+      subMaxConcurrent !== undefined ||
+      (subStrategy !== undefined &&
+        (baseSubConfig?.execution_strategy !== undefined || subStrategy === 'parallel'));
+    if (shouldWriteSubConfig) {
+      const nextConfig = { ...(baseSubConfig ?? {}) } as PipelineConfig;
+      if (
+        subStrategy !== undefined &&
+        (baseSubConfig?.execution_strategy !== undefined || subStrategy === 'parallel')
+      ) {
+        nextConfig.execution_strategy = subStrategy;
+      }
+      if (subMaxConcurrent !== undefined) {
+        nextConfig.max_concurrent_tasks = subMaxConcurrent;
+      }
+      subPipeline.config = nextConfig;
     }
 
     // 查找该 SubPipeline 的 Post 数据
@@ -296,17 +361,30 @@ export function nodesToYaml(
 
   // === Pipeline 顶层 options ===
   // v7 (2026-08): 以暂存的原始 config 为基底 merge，避免清空 env/timeout 等字段
+  // v2 (2026-12-23): 同子流水线 config，顶层也不再注入 retry/on_failure 默认值与空 env
   const baseTopConfig = (pipelineNode?.data?.config as PipelineConfig | null | undefined) ?? null;
-  const topOptions = pipelineNode?.data?.executionStrategy
+  const topStrategy =
+    typeof pipelineNode?.data?.executionStrategy === 'string'
+      ? (pipelineNode.data.executionStrategy as string)
+      : undefined;
+  const topMaxConcurrent =
+    pipelineNode?.data?.maxConcurrentTasks != null
+      ? (pipelineNode.data.maxConcurrentTasks as number)
+      : undefined;
+  const shouldWriteTopConfig =
+    pipelineNode?.data?.executionStrategy !== undefined &&
+    (baseTopConfig !== null ||
+      topMaxConcurrent !== undefined ||
+      (topStrategy !== undefined &&
+        (baseTopConfig?.execution_strategy !== undefined || topStrategy === 'parallel')));
+  const topOptions = shouldWriteTopConfig
     ? {
         ...(baseTopConfig ?? {}),
-        env: baseTopConfig?.env ?? {},
-        retry: baseTopConfig?.retry ?? 0,
-        on_failure: baseTopConfig?.on_failure ?? 'stop',
-        execution_strategy: pipelineNode.data.executionStrategy as string,
-        ...(pipelineNode.data?.maxConcurrentTasks != null
-          ? { max_concurrent_tasks: pipelineNode.data.maxConcurrentTasks as number }
+        ...(topStrategy !== undefined &&
+        (baseTopConfig?.execution_strategy !== undefined || topStrategy === 'parallel')
+          ? { execution_strategy: topStrategy }
           : {}),
+        ...(topMaxConcurrent !== undefined ? { max_concurrent_tasks: topMaxConcurrent } : {}),
       }
     : undefined;
 
@@ -328,10 +406,20 @@ export function nodesToYaml(
     pipelines: subpipelines,
   };
 
-  // v7 (2026-08): 回填顶层 post / artifacts（画布不可编辑，yamlToNodes 暂存）
-  const topPost = pipelineNode?.data?.post as PostConfig | null | undefined;
-  if (topPost) {
-    pipeline.post = topPost;
+  // v2 (2026-12-23): 顶层 post 与 sub pipeline 一样从 Post 节点重建；删除 Post 容器后
+  // 不再回退到旧的 data.post（否则删除会被静默还原）。artifacts 仍按原逻辑回填。
+  const rootPostParent = rootPostParents[0];
+  if (rootPostParent) {
+    const hookMap = postDataMap.get(rootPostParent.id);
+    const rootPost: PostConfig = {};
+    if (hookMap) {
+      for (const [hookType, hookTasks] of hookMap) {
+        if (hookType === 'on_fail') rootPost.on_fail = hookTasks;
+        else if (hookType === 'on_success') rootPost.on_success = hookTasks;
+        else if (hookType === 'always') rootPost.always = hookTasks;
+      }
+    }
+    pipeline.post = rootPost;
   }
   const topArtifacts = pipelineNode?.data?.artifacts as ArtifactDeclaration[] | undefined;
   if (topArtifacts?.length) {

@@ -98,7 +98,11 @@ describe('resolveVariableInfo — env 作用域就近解析', () => {
   })
 
   it('subpipeline 未定义时回退 options.env / 顶层 env', () => {
-    expect(resolveVariableInfo('${env.SUB_ONLY}', index).value).toBe('sub-value')
+    // v2 (2026-12-24): 没有光标上下文时不再跨 subpipeline 泄漏；位于 build 任务内则可解析
+    expect(resolveVariableInfo('${env.SUB_ONLY}', index).value).toBeUndefined()
+    expect(
+      resolveVariableInfo('${env.SUB_ONLY}', index, { lineNumber: lineOf('name: package') }).value,
+    ).toBe('sub-value')
     expect(resolveVariableInfo('${env.ROOT_ONLY}', index).value).toBe('root-value')
   })
 
@@ -133,7 +137,7 @@ describe('resolveVariableInfo — params', () => {
 
 describe('resolveVariableInfo — agent / credential（项目配置注入）', () => {
   const agents = new Map<string, AgentVariableSource>([
-    ['builder', { agent_id: 'builder', host: '10.98.1.100', port: 22 }],
+    ['builder', { agent_id: 'builder', host: '10.98.1.100', port: 22, name: '构建节点' }],
   ])
   const credentials = new Map<string, CredentialVariableSource>([
     ['docker-registry', { id: 'c1', name: 'docker-registry', type: 'username_password' }],
@@ -167,6 +171,23 @@ describe('resolveVariableInfo — agent / credential（项目配置注入）', (
     })
     expect(info.description).toContain('管理员')
   })
+
+  it('v2: credential 带字段引用不再误报未找到', () => {
+    const credentials = new Map<string, CredentialVariableSource>([
+      ['ssh-local-demo', { id: 'ssh-local-demo', name: '本地 SSH', type: 'ssh' }],
+    ])
+    const info = resolveVariableInfo('${credential:ssh-local-demo.username}', index, { credentials })
+    expect(info.kind).toBe('凭证')
+    expect(info.description).toContain('已配置')
+    expect(info.description).toContain('username')
+  })
+
+  it('v2: agent.name 解析；仅写 Agent ID 不伪造 host:port', () => {
+    expect(resolveVariableInfo('${agent:builder.name}', index, { agents }).value).toBe('构建节点')
+    const bare = resolveVariableInfo('${agent:builder}', index, { agents })
+    expect(bare.value).toBeUndefined()
+    expect(bare.description).toContain('字段')
+  })
 })
 
 describe('resolveVariableInfo — 运行时变量与通用路径', () => {
@@ -180,6 +201,14 @@ describe('resolveVariableInfo — 运行时变量与通用路径', () => {
   it('上游任务输出 / 制品引用标注运行时', () => {
     expect(resolveVariableInfo('${task.compile.output}', index).kind).toBe('上游任务输出')
     expect(resolveVariableInfo('${artifact:dist/app.tar.gz}', index).kind).toBe('制品引用')
+  })
+
+  it('v2: 旧式裸 ${KEY} 按环境变量解析而不是直接判定未定义', () => {
+    const info = resolveVariableInfo('${APP_ENV}', index, {
+      lineNumber: lineOf('echo ${env.APP_ENV} ${env.SUB_ONLY}'),
+    })
+    expect(info.kind).toBe('环境变量')
+    expect(info.value).toBe('task-staging')
   })
 
   it('通用 dot-path 未定义时明确说明', () => {

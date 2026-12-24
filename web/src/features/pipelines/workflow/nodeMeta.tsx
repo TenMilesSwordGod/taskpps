@@ -98,7 +98,7 @@ export function taskSummary(task: TaskYAML | undefined, taskType?: string): stri
     case 'invoke':
       return `invoke ${task.invoke?.task ?? ''}`.trim();
     case 'steps':
-      return `${task.steps?.length ?? 0} 个步骤`;
+      return `${Array.isArray(task.steps) ? task.steps.length : 0} 个步骤`;
     case 'plugin':
       return task.plugin ? `plugin ${task.plugin}` : 'plugin';
     case 'git':
@@ -108,7 +108,12 @@ export function taskSummary(task: TaskYAML | undefined, taskType?: string): stri
     case 'ssh':
       return task.host ? `ssh ${task.host}` : 'ssh';
     default:
-      return task.command?.trim() || task.commands?.join(' && ') || '未配置命令';
+      // v2 (2026-12-23): 与 nodeHover 同步做类型防御，避免 command 为数字时调用 .trim 抛错。
+      return (
+        (typeof task.command === 'string' ? task.command.trim() : '') ||
+        (Array.isArray(task.commands) ? task.commands.join(' && ') : '') ||
+        '未配置命令'
+      );
   }
 }
 

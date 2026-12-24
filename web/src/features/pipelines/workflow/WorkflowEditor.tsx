@@ -20,6 +20,7 @@ import {
   type NodeMouseHandler,
   type ReactFlowInstance,
   applyNodeChanges,
+  applyEdgeChanges,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import './workflow.css';
@@ -46,7 +47,7 @@ import { yamlToNodes } from './yamlToNodes';
 import { layoutGraph } from './layoutGraph';
 import { applyCollapse } from './collapse';
 import type { EditorNodeData, EditorEdgeData } from './yamlToNodes';
-import type { PipelineDetail } from '@/types';
+import type { PipelineDetail, TaskYAML } from '@/types';
 import { exportAsPng } from '@/utils/exportImage';
 import { validateDrop, findDropParentContext, getAbsolutePosition, type DropContext } from './validateDrop';
 import { WORKFLOW_LAYOUT, WORKFLOW_NODE_SIZES, WORKFLOW_EDGE, taskNodeHeight, workflowArrow } from './nodeMetrics';
@@ -57,6 +58,55 @@ import AddNextNodeDialog from './AddNextNodeDialog';
 import { createTaskDefaults } from './taskDefaults';
 import { RunStatusCtx, type NodeRunState } from './RunStatusContext';
 import { NodeHoverCardSuppressCtx } from './nodes/NodeHoverCardContext';
+
+/**
+ * v2 (2026-12-23，swarm B8/B9 修复): 从节点面板/右键菜单连续新增同名节点时，
+ * 旧实现直接使用模板标签，产生同名任务/子流水线，保存时被后端 400 或子流水线被静默合并。
+ * 这里为新节点生成唯一的显示名/任务名（后缀 2、3…），从源头避免非法 YAML。
+ */
+function makeUniqueName(base: string, existing: Set<string>): string {
+  if (!existing.has(base)) return base;
+  let suffix = 2;
+  while (existing.has(`${base} ${suffix}`)) suffix += 1;
+  return `${base} ${suffix}`;
+}
+
+/** 为新增的 Task/SubPipeline/Post 子节点生成不冲突的名称（同容器内唯一，与后端校验一致） */
+function ensureUniqueNodeName(
+  newNode: Node<EditorNodeData>,
+  nodes: Node<EditorNodeData>[],
+): Node<EditorNodeData> {
+  if (!newNode.data) return newNode;
+  if (newNode.type === 'editorSubPipeline') {
+    const names = new Set(
+      nodes
+        .filter((n) => n.type === 'editorSubPipeline')
+        .map((n) => (n.data as EditorNodeData | undefined)?.label)
+        .filter((v): v is string => typeof v === 'string'),
+    );
+    const label = typeof newNode.data.label === 'string' ? newNode.data.label : '新 SubPipeline';
+    newNode.data = { ...newNode.data, label: makeUniqueName(label, names) };
+  } else if (newNode.type === 'editorTask' || newNode.type === 'editorPostChild') {
+    const task = newNode.data.task as TaskYAML | undefined;
+    if (task && typeof task.name === 'string') {
+      const names = new Set(
+        nodes
+          .filter(
+            (n) =>
+              n.parentId === newNode.parentId &&
+              (n.type === 'editorTask' || n.type === 'editorPostChild'),
+          )
+          .map((n) => (n.data as EditorNodeData | undefined)?.task?.name)
+          .filter((v): v is string => typeof v === 'string'),
+      );
+      const unique = makeUniqueName(task.name, names);
+      if (unique !== task.name) {
+        newNode.data = { ...newNode.data, task: { ...task, name: unique } };
+      }
+    }
+  }
+  return newNode;
+}
 
 /**
  * 可编辑工作流画布组件
@@ -362,8 +412,11 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
       // v6 (2026-07): 仅内容变化（拖拽/增删）算 dirty；React Flow 初始化的尺寸测量
       // （dimensions）与选中（select）不应把"未编辑"画布标记为已修改，
       // 否则"未编辑 → 保存按钮 disabled"契约无法成立
+      // v2 (2026-12-23，swarm B1/B2 修复): 节点坐标不写入 YAML，拖拽（position）与
+      // 容器自适应尺寸（dimensions）都不应标脏，否则用户只是挪了下节点就出现「未保存」，
+      // 但点保存写回的 YAML 与之前完全相同。
       const hasContentChange = changes.some(
-        (c) => c.type !== 'select' && c.type !== 'dimensions',
+        (c) => c.type !== 'select' && c.type !== 'dimensions' && c.type !== 'position',
       );
       if (hasContentChange) setDirty(true);
     },
@@ -374,12 +427,22 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
   const handleEdgesChange = useCallback(
     (changes: Parameters<OnEdgesChange>[0]) => {
       if (interactionsLocked) return;
-      onEdgesChangeRaw(changes as never);
+      // v2 (2026-12-23，swarm B5 修复): 旧实现只把边变化交给 React Flow 内部状态，
+      // 删除连线时从未 onGraphChange，导致画布已删的依赖仍留在 YAML 并被保存成"幽灵依赖"。
+      // 删除类变化必须基于当前 edges 计算新边集合并回写父组件（与节点删除同一契约）。
+      const hasRemoval = changes.some((c) => c.type === 'remove');
+      if (hasRemoval) {
+        const nextEdges = applyEdgeChanges(changes as never, edges) as Edge<EditorEdgeData>[];
+        setEdges(nextEdges);
+        onGraphChange?.(nodes, nextEdges);
+      } else {
+        onEdgesChangeRaw(changes as never);
+      }
       // v6 (2026-07): 仅选中变化不算内容修改
       const hasContentChange = changes.some((c) => c.type !== 'select');
       if (hasContentChange) setDirty(true);
     },
-    [interactionsLocked, onEdgesChangeRaw, setDirty],
+    [interactionsLocked, onEdgesChangeRaw, edges, nodes, setEdges, onGraphChange, setDirty],
   );
 
   // 节点点击 → 选中
@@ -572,6 +635,8 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
       }
 
       if (newNode) {
+        // v2 (2026-12-23): 连续从面板拖入同名节点时自动去重，避免产生后端拒绝的重复任务名
+        ensureUniqueNodeName(newNode, nodes);
         const newNodes = [...nodes, newNode];
         setNodes(newNodes);
         onGraphChange?.(newNodes, edges);
@@ -629,8 +694,22 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
       // 原实现只更新内部 state 而未调用 onGraphChange，导致父组件的 editNodes
       // 未同步删除，PropertyPanel 删除节点后保存时该节点"复活"。
       // 这里用闭包里的 nodes/edges 显式计算新数组，避免 setState 回调异步导致回传旧值。
-      const newNodes = nodes.filter((n) => n.id !== nodeId);
-      const newEdges = edges.filter((e) => e.source !== nodeId && e.target !== nodeId);
+      // v2 (2026-12-23): 删除容器节点必须级联删除所有后代（子任务、Post 子节点），
+      // 否则它们会成为无父容器的孤儿，nodesToYaml 会把它们重挂成隐式子流水线并写回，
+      // 造成分组消失但任务"复活"的静默数据错乱。
+      const toDelete = new Set<string>([nodeId]);
+      let expanded = true;
+      while (expanded) {
+        expanded = false;
+        for (const n of nodes) {
+          if (n.parentId && toDelete.has(n.parentId) && !toDelete.has(n.id)) {
+            toDelete.add(n.id);
+            expanded = true;
+          }
+        }
+      }
+      const newNodes = nodes.filter((n) => !toDelete.has(n.id));
+      const newEdges = edges.filter((e) => !toDelete.has(e.source) && !toDelete.has(e.target));
       setNodes(newNodes);
       setEdges(newEdges);
       onGraphChange?.(newNodes, newEdges);
@@ -807,6 +886,8 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
       }
 
       if (newNode) {
+        // v2 (2026-12-23): 右键连续添加同名节点同样去重
+        ensureUniqueNodeName(newNode, nodes);
         const newNodes = [...nodes, newNode];
         setNodes(newNodes);
         onGraphChange?.(newNodes, edges);
@@ -829,12 +910,13 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
       const layouted = layoutGraph(nodes, edges);
       setNodes(layouted);
       onGraphChange?.(layouted, edges);
-      setDirty(true);
+      // v2 (2026-12-23，swarm B1 修复): 自动布局只改坐标，不写 YAML；是否脏由父组件
+      // 依据序列化结果判断，不再无条件标脏（否则未改任何内容也会出现「未保存」）。
       toast.success('自动布局完成');
     } catch {
       toast.error('自动布局失败');
     }
-  }, [nodes, edges, setNodes, onGraphChange, setDirty]);
+  }, [nodes, edges, setNodes, onGraphChange]);
 
   const handleFitView = useCallback(() => {
     // v9 (2026-12): 与初始 fitView 同一套可读缩放参数（旧 padding 0.3 会把 DAG 缩成小图）

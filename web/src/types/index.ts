@@ -240,6 +240,8 @@ export interface ArtifactDeclaration {
 /** 任务 YAML 定义 */
 export interface TaskYAML {
   name: string;
+  /** v2 (2026-12-24): 任务说明（属性面板「描述」字段，持久化到 YAML/DB） */
+  description?: string | null;
   command?: string | null;
   commands?: string[] | null;
   invoke?: InvokeSpec | null;

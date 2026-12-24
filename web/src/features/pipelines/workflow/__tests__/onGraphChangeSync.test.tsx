@@ -12,6 +12,41 @@ import WorkflowEditor, { type WorkflowEditorRef } from '../WorkflowEditor';
  */
 
 describe('WorkflowEditor onGraphChange 同步 (bug #35)', () => {
+  it('v2 删除 SubPipeline 时级联删除子任务，不留下孤儿节点', async () => {
+    const onGraphChange = vi.fn();
+    const ref = createRef<WorkflowEditorRef>();
+    const pipeline = {
+      name: 'cascade-delete',
+      pipelines: [{
+        name: 'build',
+        depends_on: [],
+        tasks: [{ name: 'compile', command: 'echo compile', env: {}, retry: 0, depends_on: [] }],
+      }],
+    };
+
+    const { container, unmount } = renderWithProviders(
+      <WorkflowEditor
+        ref={ref}
+        pipeline={pipeline}
+        selectedNodeId={null}
+        onNodeSelect={() => {}}
+        onGraphChange={onGraphChange}
+      />,
+    );
+    await waitFor(() => {
+      expect(container.querySelector('.react-flow')).toBeInTheDocument();
+    });
+    expect(container.querySelector('[data-id="__task__build.compile"]')).toBeInTheDocument();
+
+    ref.current?.deleteNode('__pipeline__build');
+
+    const lastCall = onGraphChange.mock.calls[onGraphChange.mock.calls.length - 1];
+    const newNodes = lastCall[0] as { id: string }[];
+    expect(newNodes.find((n) => n.id === '__pipeline__build')).toBeUndefined();
+    expect(newNodes.find((n) => n.id === '__task__build.compile')).toBeUndefined();
+    unmount();
+  });
+
   it('删除节点后 onGraphChange 收到的新 nodes 不含被删节点', async () => {
     const onGraphChange = vi.fn();
     const ref = createRef<WorkflowEditorRef>();

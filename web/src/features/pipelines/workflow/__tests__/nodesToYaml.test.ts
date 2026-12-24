@@ -11,6 +11,48 @@ import type { EditorNodeData, EditorEdgeData } from '../yamlToNodes';
  */
 
 describe('Nodes to YAML serialization', () => {
+  describe('v2 重名校验（swarm B9 回归）', () => {
+    it('同名 SubPipeline 必须报错并拒绝序列化，不能静默合并丢分组', () => {
+      const original: PipelineDetail = {
+        name: 'dup-sub',
+        pipelines: [
+          { name: 'build', depends_on: [], tasks: [{ name: 'a', command: 'echo a', env: {}, retry: 0, depends_on: [] }] },
+          { name: 'deploy', depends_on: [], tasks: [{ name: 'b', command: 'echo b', env: {}, retry: 0, depends_on: [] }] },
+        ],
+      };
+      const { nodes, edges } = yamlToNodes(original);
+      const deployNode = nodes.find((n) => n.id === '__pipeline__deploy');
+      expect(deployNode).toBeDefined();
+      deployNode!.data = { ...deployNode!.data, label: 'build' };
+
+      const result = nodesToYaml(nodes, edges);
+      expect(result.pipeline).toBeNull();
+      expect(result.errors.join('\n')).toContain('子流水线名称重复: "build"');
+    });
+
+    it('同容器任务重名必须报错并拒绝序列化', () => {
+      const original: PipelineDetail = {
+        name: 'dup-task',
+        pipelines: [{
+          name: 'build',
+          depends_on: [],
+          tasks: [
+            { name: 'a', command: 'echo a', env: {}, retry: 0, depends_on: [] },
+            { name: 'b', command: 'echo b', env: {}, retry: 0, depends_on: [] },
+          ],
+        }],
+      };
+      const { nodes, edges } = yamlToNodes(original);
+      const taskB = nodes.find((n) => n.id === '__task__build.b');
+      expect(taskB).toBeDefined();
+      taskB!.data = { ...taskB!.data, task: { ...taskB!.data.task, name: 'a' } };
+
+      const result = nodesToYaml(nodes, edges);
+      expect(result.pipeline).toBeNull();
+      expect(result.errors.join('\n')).toContain('任务名称重复: "a"');
+    });
+  });
+
   describe('round-trip', () => {
     it('简单 pipeline YAML → nodes → YAML 无损', () => {
       const original: PipelineDetail = {

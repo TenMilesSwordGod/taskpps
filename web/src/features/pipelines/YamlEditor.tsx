@@ -1,6 +1,6 @@
 import { useRef, useEffect, useCallback, forwardRef, useImperativeHandle } from 'react';
-import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, drawSelection, hoverTooltip } from '@codemirror/view';
-import { EditorState, Compartment } from '@codemirror/state';
+import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, drawSelection, hoverTooltip, Decoration, type DecorationSet } from '@codemirror/view';
+import { EditorState, Compartment, StateEffect, StateField } from '@codemirror/state';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { yaml } from '@codemirror/lang-yaml';
 import {
@@ -11,12 +11,13 @@ import {
   HighlightStyle,
   syntaxHighlighting,
 } from '@codemirror/language';
-import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
+import { autocompletion, closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
 import { searchKeymap, highlightSelectionMatches } from '@codemirror/search';
-import { lintGutter } from '@codemirror/lint';
+import { linter, lintGutter } from '@codemirror/lint';
 import { tags as t } from '@lezer/highlight';
 import { Save, TriangleAlert } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { SubmitButton } from '@/components/app/submit-button';
 import type { ValidationError } from '@/types';
@@ -28,6 +29,12 @@ import {
   type CredentialVariableSource,
   type YamlVariableIndex,
 } from '@/utils/yamlVariables';
+import {
+  buildSchemaFieldTooltipDom,
+  findSchemaFieldAt,
+  yamlSchemaCompletion,
+} from '@/utils/yamlSchema';
+import { parseYamlToPipeline } from '@/utils/yamlParser';
 
 /**
  * v5 (2026-08): 浅色主题 —— 与 DAG 画布的 n8n 风格统一。
@@ -145,6 +152,82 @@ function createYamlEditorTheme(dark: boolean) {
 
 const yamlEditorLightTheme = createYamlEditorTheme(false);
 const yamlEditorDarkTheme = createYamlEditorTheme(true);
+
+/**
+ * v2 (2026-12-23，swarm D8 修复): 真正接入 linter，让 lintGutter 显示行内诊断。
+ * 旧实现只注册了 lintGutter() 而没有 linter()，DOM 里永远没有 marker。
+ * 这里复用与画布相同的 parseYamlToPipeline 校验，带行/列的错误会画红色波浪线；
+ * 结构错误（无行号）仍由 Alert 呈现，不伪造位置。
+ */
+function yamlLintSource(view: EditorView) {
+  const text = view.state.doc.toString();
+  if (!text.trim()) return [];
+  const parsed = parseYamlToPipeline(text);
+  if (parsed.success || !parsed.error || parsed.error.line == null) return [];
+  const { error } = parsed;
+  const lineNumber = Math.min(Math.max(error.line, 1), view.state.doc.lines);
+  const line = view.state.doc.line(lineNumber);
+  if (line.length === 0) return [];
+  const column = Math.max(0, Math.min((error.column ?? 1) - 1, line.length));
+  const from = line.from + column;
+  const to = Math.min(line.to, from + 1);
+  return [
+    {
+      from,
+      to,
+      severity: 'error' as const,
+      message: `${error.path ? `${error.path}: ` : ''}${error.message}`,
+    },
+  ];
+}
+
+/**
+ * v3 (2026-12-23): 用 CodeMirror Decoration 高亮错误行，替代旧的 DOM classList 写法。
+ * 为什么改：dispatch 选择/滚动会触发 CodeMirror 重绘并替换 .cm-line 元素，旧 DOM class
+ * 瞬间丢失，用户看不到高亮；StateField 标记会随视图重绘稳定保留。
+ */
+const setErrorLineEffect = StateEffect.define<{ from: number; to: number } | null>();
+const errorLineField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(decorations, tr) {
+    for (const effect of tr.effects) {
+      if (!effect.is(setErrorLineEffect)) continue;
+      if (!effect.value) return Decoration.none;
+      return Decoration.set([
+        Decoration.mark({ class: 'cm-highlight-line' }).range(effect.value.from, effect.value.to),
+      ]);
+    }
+    return decorations;
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
+
+/** 滚动并临时高亮某行（供 ref.scrollToLine 与错误 Alert 的「定位」按钮共用） */
+function revealEditorLine(view: EditorView, lineNumber: number) {
+  const lineObj = view.state.doc.line(Math.min(Math.max(lineNumber, 1), view.state.doc.lines));
+  const range =
+    lineObj.to > lineObj.from ? { from: lineObj.from, to: lineObj.to } : null;
+  view.dispatch({
+    selection: { anchor: lineObj.from },
+    effects: [
+      EditorView.scrollIntoView(lineObj.from, { y: 'center' }),
+      setErrorLineEffect.of(range),
+    ],
+  });
+  if (range) {
+    setTimeout(() => {
+      // 编辑器可能在 2s 内被销毁（关闭面板/切换流水线），dispatch 前确认视图仍存活
+      if (viewRefAlive(view)) {
+        view.dispatch({ effects: setErrorLineEffect.of(null) });
+      }
+    }, 2000);
+  }
+}
+
+/** 判断 EditorView 是否仍挂载（避免延时回调对被销毁的 view dispatch） */
+function viewRefAlive(view: EditorView): boolean {
+  return view.dom.isConnected;
+}
 
 /** 当前全局主题是否为暗色（next-themes 在 <html> 上维护 .dark 类） */
 function isDarkDocumentTheme(): boolean {
@@ -265,18 +348,7 @@ const YamlEditor = forwardRef<YamlEditorRef, YamlEditorProps>(function YamlEdito
     scrollToLine(line: number) {
       const view = viewRef.current;
       if (!view) return;
-      const lineObj = view.state.doc.line(Math.min(Math.max(line, 1), view.state.doc.lines));
-      view.dispatch({
-        selection: { anchor: lineObj.from },
-        effects: EditorView.scrollIntoView(lineObj.from, { y: 'center' }),
-      });
-      // 临时高亮目标行 2s — 通过 DOM 操作
-      const lineEls = view.dom.querySelectorAll('.cm-line');
-      const targetEl = lineEls[lineObj.number - 1];
-      if (targetEl) {
-        targetEl.classList.add('cm-highlight-line');
-        setTimeout(() => targetEl.classList.remove('cm-highlight-line'), 2000);
-      }
+      revealEditorLine(view, line);
     },
     flushValue,
   }), [flushValue]);
@@ -350,8 +422,13 @@ const YamlEditor = forwardRef<YamlEditorRef, YamlEditorProps>(function YamlEdito
         indentOnInput(),
         bracketMatching(),
         closeBrackets(),
+        errorLineField,
+        // v2 (2026-12-23，swarm D7): 字段名/枚举值 schema 补全（Ctrl+Space 或输入前缀触发）
+        autocompletion({ override: [yamlSchemaCompletion] }),
         highlightSelectionMatches(),
         lintGutter(),
+        // v2 (2026-12-23，swarm D8): 接入真实 linter，让 lintGutter 显示诊断 marker
+        linter(yamlLintSource, { delay: 500 }),
         yaml(),
         // v8 (2026-12): 主题与语法着色改用语义 CSS 变量，随 light/dark 自动切换
         themeCompartment.of(
@@ -360,23 +437,35 @@ const YamlEditor = forwardRef<YamlEditorRef, YamlEditorProps>(function YamlEdito
         syntaxHighlighting(yamlHighlightStyle),
         // v3 (2026-09): ${...} 悬浮展示解析值；数据通过 ref 读取，
         // 扩展本身只创建一次，避免编辑器频繁重建
+        // v2 (2026-12-23): 非变量位置悬浮 schema 字段名时展示字段说明（与补全共用文档表）
         hoverTooltip((view, pos) => {
-          const data = variableHoverRef.current;
-          if (!data) return null;
           const line = view.state.doc.lineAt(pos);
-          const found = findVariableAt(line.text, pos - line.from);
-          if (!found) return null;
-          const info = resolveVariableInfo(found.expression, data.index, {
-            lineNumber: line.number,
-            agents: data.agents,
-            credentials: data.credentials,
-            credentialsUnavailable: data.credentialsUnavailable,
-          });
-          return {
-            pos: line.from + found.from,
-            end: line.from + found.to,
-            create: () => ({ dom: buildVariableTooltipDom(info) }),
-          };
+          const data = variableHoverRef.current;
+          if (data) {
+            const found = findVariableAt(line.text, pos - line.from);
+            if (found) {
+              const info = resolveVariableInfo(found.expression, data.index, {
+                lineNumber: line.number,
+                agents: data.agents,
+                credentials: data.credentials,
+                credentialsUnavailable: data.credentialsUnavailable,
+              });
+              return {
+                pos: line.from + found.from,
+                end: line.from + found.to,
+                create: () => ({ dom: buildVariableTooltipDom(info) }),
+              };
+            }
+          }
+          const field = findSchemaFieldAt(line.text, pos - line.from);
+          if (field) {
+            return {
+              pos: line.from + field.from,
+              end: line.from + field.to,
+              create: () => ({ dom: buildSchemaFieldTooltipDom(field.key, field.doc) }),
+            };
+          }
+          return null;
         }),
         keymap.of([
           ...defaultKeymap,
@@ -526,6 +615,20 @@ const YamlEditor = forwardRef<YamlEditorRef, YamlEditorProps>(function YamlEdito
             )}
             {error.path ? `${error.path}: ` : ''}
             {error.message}
+            {error.line != null && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="ml-2"
+                onClick={() => {
+                  const view = viewRef.current;
+                  if (view && error.line != null) revealEditorLine(view, error.line);
+                }}
+              >
+                定位到第 {error.line} 行
+              </Button>
+            )}
           </AlertDescription>
         </Alert>
       )}

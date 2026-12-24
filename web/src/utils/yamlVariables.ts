@@ -17,6 +17,8 @@ export interface AgentVariableSource {
   agent_id: string;
   host: string;
   port: number;
+  /** v2 (2026-12-24): 运行时支持 ${agent:<id>.name}，悬浮提示需要展示名称 */
+  name?: string;
 }
 
 export interface CredentialVariableSource {
@@ -40,9 +42,9 @@ export interface VariableInfo {
 export interface VariableResolveOptions {
   /** 光标所在行（1-indexed），用于选择最近的 env 作用域 */
   lineNumber?: number;
-  /** Agent 配置（key 支持 agent_id / 名称） */
+  /** Agent 配置（v2: 与运行时对齐，按 agent_id 匹配；不再按显示名称） */
   agents?: Map<string, AgentVariableSource>;
-  /** 凭据元数据（key 支持 id / 名称；密码类字段后端不回传） */
+  /** 凭据元数据（v2: 与运行时对齐，按 id 匹配；密码类字段后端不回传） */
   credentials?: Map<string, CredentialVariableSource>;
   /** 凭据列表不可用（非管理员），用于区分"未找到"与"无权查看" */
   credentialsUnavailable?: boolean;
@@ -221,6 +223,12 @@ export function resolveVariableInfo(
     return { expression, kind: '内置变量', description: BUILTIN_VARIABLES[inner] };
   }
 
+  // v2 (2026-12-24): 旧式 ${KEY} 实际按环境变量解析；旧实现只查 YAML 路径，
+  // 导致运行时能解析的值在悬浮里显示"运行时变量或未定义"（swarm D3 假阴性）。
+  if (!inner.includes('.')) {
+    return resolveEnv(expression, inner, index, options);
+  }
+
   const value = lookupPath(index.doc, inner);
   if (value !== undefined) {
     return { expression, kind: '变量', value: formatValue(value), source: 'YAML' };
@@ -257,9 +265,11 @@ function resolveEnv(
   }
 
   // 3) 全局作用域（config → options → 顶层 env，按生效优先级从高到低）
+  // v2 (2026-12-24): 跳过属于其它 subpipeline 的作用域，避免在 deploy 任务里悬浮
+  // ${env.SUB_ONLY} 却展示 build 子流水线的值（swarm D3 跨容器泄漏）。
   for (let i = index.envScopes.length - 1; i >= 0; i--) {
     const scope = index.envScopes[i];
-    if (scope.taskName || !(name in scope.env)) continue;
+    if (scope.taskName || scope.subName || !(name in scope.env)) continue;
     return { expression, kind: '环境变量', value: scope.env[name], source: scope.source };
   }
 
@@ -297,22 +307,36 @@ function resolveAgent(
 ): VariableInfo {
   const dot = ref.lastIndexOf('.');
   const suffix = dot > 0 ? ref.slice(dot + 1) : '';
-  const attr = suffix === 'host' || suffix === 'port' ? suffix : undefined;
+  // v2 (2026-12-24): 与运行时对齐，支持 .host/.port/.name；不带字段的
+  // ${agent:<id>} 运行时不会替换，不能再误显示 host:port。
+  const attr = ['host', 'port', 'name', 'id'].includes(suffix) ? suffix : undefined;
   const name = attr ? ref.slice(0, dot) : ref;
 
   const agent = options.agents?.get(name);
   if (agent) {
+    if (!attr) {
+      return {
+        expression,
+        kind: 'Agent 属性',
+        description: '需要指定字段（.host / .port / .name），仅写 Agent ID 不会在运行时替换',
+      };
+    }
     if (attr === 'port') {
       return { expression, kind: 'Agent 属性', value: String(agent.port), source: `agent:${name}` };
     }
     if (attr === 'host') {
       return { expression, kind: 'Agent 属性', value: agent.host, source: `agent:${name}` };
     }
+    if (attr === 'id') {
+      return { expression, kind: 'Agent 属性', value: agent.agent_id, source: `agent:${name}` };
+    }
+    if (agent.name) {
+      return { expression, kind: 'Agent 属性', value: agent.name, source: `agent:${name}` };
+    }
     return {
       expression,
       kind: 'Agent 属性',
-      value: agent.host ? `${agent.host}:${agent.port}` : undefined,
-      source: `agent:${name}`,
+      description: `Agent "${name}" 的 name 未加载`,
     };
   }
 
@@ -327,19 +351,25 @@ function resolveCredential(
   name: string,
   options: VariableResolveOptions,
 ): VariableInfo {
-  const credential = options.credentials?.get(name);
+  // v2 (2026-12-24): 运行时支持 ${credential:<id>.<field>}（如 .username）；
+  // 旧实现把 "id.field" 整个当 id 查，导致有字段的引用误报"未找到"（swarm D1 假阴性）。
+  const direct = options.credentials?.get(name);
+  const dot = name.lastIndexOf('.');
+  const idPart = dot > 0 ? name.slice(0, dot) : name;
+  const fieldPart = dot > 0 ? name.slice(dot + 1) : '';
+  const credential = direct ?? (dot > 0 ? options.credentials?.get(idPart) : undefined);
   if (credential) {
     return {
       expression,
       kind: '凭证',
-      description: `凭据 "${credential.name}" 已配置，密码/口令不回传`,
+      description: `凭据 "${credential.name}" 已配置${fieldPart ? `（字段 ${fieldPart}，值由运行时解析）` : ''}，密码/口令不回传`,
     };
   }
   if (options.credentialsUnavailable) {
     return { expression, kind: '凭证', description: '凭据详情需管理员权限查看' };
   }
   if (options.credentials) {
-    return { expression, kind: '凭证', description: `未找到凭据 "${name}"` };
+    return { expression, kind: '凭证', description: `未找到凭据 "${dot > 0 ? idPart : name}"` };
   }
   return { expression, kind: '凭证', description: '凭据引用（运行时解析）' };
 }
@@ -460,32 +490,35 @@ function toName(value: unknown): string | null {
 export function buildVariableTooltipDom(info: VariableInfo): HTMLElement {
   const dom = document.createElement('div');
   dom.setAttribute('data-testid', 'yaml-variable-tooltip');
+  // v2 (2026-12-23，swarm F4 修复): 旧实现把悬浮卡写成固定深色 hex，浅色主题下与
+  // 周围编辑器割裂；改用项目语义 CSS 变量，跟随 light/dark 自动切换。
   dom.style.cssText =
     'font:12px/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;max-width:420px;' +
-    'padding:6px 10px;background:#1f2430;color:#d7dae0;border:1px solid #3a4152;' +
-    'border-radius:6px;box-shadow:0 4px 16px rgba(0,0,0,.4);';
+    'padding:6px 10px;background:var(--popover);color:var(--popover-foreground);' +
+    'border:1px solid var(--border);border-radius:calc(var(--radius) * 0.8);' +
+    'box-shadow:var(--shadow-float);';
 
   const expression = document.createElement('div');
   expression.textContent = info.expression;
-  expression.style.cssText = 'font-weight:600;color:#c792ea;word-break:break-all;';
+  expression.style.cssText = 'font-weight:600;color:var(--link);word-break:break-all;';
   dom.appendChild(expression);
 
   const meta = document.createElement('div');
   meta.textContent = info.source
     ? `类型：${info.kind} · 来源：${info.source}`
     : `类型：${info.kind}`;
-  meta.style.cssText = 'color:#9aa4b2;';
+  meta.style.cssText = 'color:var(--muted-foreground);';
   dom.appendChild(meta);
 
   if (info.value !== undefined) {
     const value = document.createElement('div');
     value.textContent = `值：${info.value}`;
-    value.style.cssText = 'color:#7ee787;word-break:break-all;';
+    value.style.cssText = 'color:var(--success);word-break:break-all;';
     dom.appendChild(value);
   } else if (info.description) {
     const description = document.createElement('div');
     description.textContent = info.description;
-    description.style.cssText = 'color:#e5c07b;';
+    description.style.cssText = 'color:var(--warning);';
     dom.appendChild(description);
   }
   return dom;

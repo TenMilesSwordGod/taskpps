@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState, useRef, useEffect, useCallback, useMemo } from 'react';
-import { useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import {
   Boxes,
   ChevronDown,
@@ -89,7 +89,9 @@ import ExecutionLogDialog from '@/features/runs/ExecutionLogDialog';
  */
 // v17 (2026-12-21，用户反馈「N8N 不需要专门的编辑模式」): 页面直接进入编辑态，不再有退出编辑确认，
 // PendingConfirm 只保留文件模式关闭脏编辑器确认与「有未保存修改仍触发运行」确认。
-type PendingConfirm = 'discard-yaml' | 'trigger-with-dirty';
+// v2 (2026-12-23): 新增 leave-with-dirty —— SPA 点击链接离开时未保存草稿的确认，
+// 与 beforeunload 守卫行为一致（旧实现只在整页刷新时拦截，点面包屑/侧栏直接丢稿）。
+type PendingConfirm = 'discard-yaml' | 'trigger-with-dirty' | 'leave-with-dirty';
 
 /**
  * v15 (2026-12-21，用户反馈「编辑模式和 YAML 编辑器应该合起来」)：
@@ -117,7 +119,70 @@ const CONFIRM_COPY: Record<
     confirmLabel: '仍要运行',
     cancelLabel: '返回保存',
   },
+  'leave-with-dirty': {
+    title: '离开此页面将丢失未保存修改',
+    description: '画布与 YAML 中尚未保存的修改会被丢弃，确定要离开吗？',
+    confirmLabel: '放弃并离开',
+    cancelLabel: '继续编辑',
+  },
 };
+
+/**
+ * v2 (2026-12-23，swarm A7 修复): 判断画布内容是否真的变化时，不能再直接比较
+ * pipelineToYaml 字符串 —— 后端模型字段顺序与用户 YAML 原文顺序不同（如 retry 在
+ * depends_on 前/后），首次只加注释就会误判为结构变化并重挂画布、重置 fitView。
+ * 用按键排序的稳定序列化做语义比较，真正写回 YAML 时仍使用 pipelineToYaml。
+ */
+function stableSerialize(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableSerialize).join(',')}]`;
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    return `{${Object.keys(record)
+      .sort()
+      .filter((key) => record[key] !== undefined)
+      .map((key) => `${JSON.stringify(key)}:${stableSerialize(record[key])}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+/** 判断空对象（用于忽略默认值/空 config 造成的无意义差异） */
+function isEmptyRecord(value: unknown): boolean {
+  return !!value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0;
+}
+
+/**
+ * v2 (2026-12-23，swarm A7 根治): 在比较「画布内容是否变化」前归一化默认值。
+ * 为什么需要：后端模型总是带默认值（retry:0 / env:{} / on_failure:fail /
+ * execution_strategy:sequential / config 默认块），而用户 YAML 原文通常省略它们；
+ * 首次只改注释时两者语义完全一致，却会被误判为变化并重挂画布、重置 fitView。
+ * 这里只用于比较，真正写回 YAML 时仍保留用户/画布的真实字段。
+ */
+function normalizeForCompare(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => normalizeForCompare(item));
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [key, raw] of Object.entries(value as Record<string, unknown>)) {
+      if (raw === undefined || raw === null) continue;
+      if (key === 'retry' && raw === 0) continue;
+      if (key === 'env' && isEmptyRecord(raw)) continue;
+      if (key === 'depends_on' && Array.isArray(raw) && raw.length === 0) continue;
+      if (key === 'artifacts' && Array.isArray(raw) && raw.length === 0) continue;
+      if (key === 'on_failure' && raw === 'fail') continue;
+      if (key === 'execution_strategy' && raw === 'sequential') continue;
+      if ((key === 'config' || key === 'options' || key === 'post') && isEmptyRecord(raw)) continue;
+      if (key === 'params' && isEmptyRecord(raw)) continue;
+      const normalized = normalizeForCompare(raw);
+      if ((key === 'config' || key === 'options') && isEmptyRecord(normalized)) continue;
+      if (Array.isArray(normalized) && normalized.length === 0 && !['steps', 'tasks', 'pipelines'].includes(key)) {
+        continue;
+      }
+      out[key] = normalized;
+    }
+    return out;
+  }
+  return value;
+}
 
 /** 流水线详情页 */
 export default function PipelineDetailPage() {
@@ -133,7 +198,9 @@ export default function PipelineDetailPage() {
   // 判断是否为文件路径模式：当 URL 匹配 /pipelines/:projectId/_file_/* 时
   // 额外检测：如果 definitionId 看起来是文件路径（含 .yaml/.yml）且 route 无 splat 时，也用文件模式
   const isFileMode = !!(splat || (definitionId && !definitionId.match(/^[0-9a-fA-F]{8,}$/) && (definitionId.endsWith('.yaml') || definitionId.endsWith('.yml'))));
-  const actualFilePath = splat ? decodeURIComponent(splat) : (isFileMode && definitionId ? definitionId : undefined);
+  // v2 (2026-12-23，swarm E10 修复): React Router 的 splat 参数已经解码过一次，
+  // 旧实现再次 decodeURIComponent 会让文件名含 `%`（如 100%.yaml）时抛 URIError 白屏。
+  const actualFilePath = splat ?? (isFileMode && definitionId ? definitionId : undefined);
 
   // 正常模式：通过 definition_id 加载
   const { data: pipeline, isLoading: pipelineLoading } = usePipelineById(
@@ -180,6 +247,12 @@ export default function PipelineDetailPage() {
   const [editorDirty, setEditorDirty] = useState(false);
   const [yamlText, setYamlText] = useState('');
   const [yamlError, setYamlError] = useState<ValidationError | null>(null);
+  // v2 (2026-12-23): 后端保存失败（pydantic/网络）在页面内持续展示，不再只依赖 3s toast；
+  // 这样长错误文本不会盖住并消失，用户能看清字段路径。
+  const [saveError, setSaveError] = useState<string | null>(null);
+  // 离开确认的目标地址：SAVE/guard 确认后由 navigate 跳转
+  const leaveHrefRef = useRef<string | null>(null);
+  const navigate = useNavigate();
   const [editedPipeline, setEditedPipeline] = useState<PipelineDetail | null>(null);
   const yamlEditorRef = useRef<YamlEditorRef>(null);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
@@ -305,6 +378,14 @@ export default function PipelineDetailPage() {
       toast.error('YAML 内容为空，无法保存');
       return;
     }
+    const parsed = parseYamlToPipeline(content);
+    // v2 (2026-12-23，swarm C6 修复): 正常模式内容仍非法时直接拦截，不再发注定 400 的 PUT；
+    // 文件模式保留「先保存半成品/非法草稿」的既有能力（by-file 允许结构非法写盘，语法错误由后端拒绝）。
+    if (!isFileMode && !parsed.success) {
+      setYamlError(parsed.error ?? { message: 'YAML 内容非法' });
+      toast.error(`YAML 仍存在错误，无法保存: ${parsed.error?.path ?? parsed.error?.message ?? ''}`);
+      return;
+    }
     // v5 (2026-09, issue #216): 保存成功后清除未保存标记
     const onSuccess = () => {
       toast.success('已保存');
@@ -312,21 +393,28 @@ export default function PipelineDetailPage() {
       setYamlDirty(false);
       setEditorDirty(false);
       setYamlText(content);
-      setYamlError(null);
+      // v2 (2026-12-23，swarm E8.10 修复): 文件模式允许保存结构非法内容（200 写入磁盘），
+      // 保存成功后不能无条件清掉解析错误，否则页面会误显示「校验通过」；按内容重新解析。
+      setYamlError(isFileMode && !parsed.success ? parsed.error! : null);
+      setSaveError(null);
       yamlSourceRef.current = yamlSourceKey;
-      const parsed = parseYamlToPipeline(content);
       if (parsed.success) setEditedPipeline(parsed.pipeline!);
       workflowEditorRef.current?.markClean();
+    };
+    const onError = (err: Error) => {
+      // v2: 保存失败错误同时保留在页面内，避免 toast 消失后无从查看
+      setSaveError(`保存失败: ${err.message}`);
+      toast.error(`保存失败: ${err.message}`);
     };
     if (isFileMode && actualFilePath) {
       saveByFileMutation.mutate({ file: actualFilePath, content }, {
         onSuccess,
-        onError: (err: Error) => toast.error(`保存失败: ${err.message}`),
+        onError,
       });
     } else if (definitionId) {
       saveByIdMutation.mutate(content, {
         onSuccess,
-        onError: (err: Error) => toast.error(`保存失败: ${err.message}`),
+        onError,
       });
     }
   }, [isRunLocked, saving, isFileMode, editorDirty, yamlPanelOpen, yamlText, yamlSourceKey, actualFilePath, definitionId, saveByFileMutation, saveByIdMutation]);
@@ -345,7 +433,10 @@ export default function PipelineDetailPage() {
       setEditEdges(graph.edges);
       const serialized = nodesToYaml(graph.nodes, graph.edges);
       canvasErrorsRef.current = serialized.errors;
-      const canonical = serialized.pipeline ? pipelineToYaml(serialized.pipeline) : null;
+      // v2 (2026-12-23): 用稳定序列化比较，避免仅字段顺序差异导致首次编辑重挂画布
+      const canonical = serialized.pipeline
+        ? stableSerialize(normalizeForCompare(serialized.pipeline))
+        : null;
       if (!options?.force && canonical !== null && canonical === canvasCanonicalRef.current) {
         return;
       }
@@ -429,6 +520,46 @@ export default function PipelineDetailPage() {
     return () => window.removeEventListener('beforeunload', handler);
   }, []);
 
+  /**
+   * v2 (2026-12-23，swarm C11/E5/F10 修复): SPA 内点击链接离开时也要拦截未保存草稿。
+   * 为什么不用 useBlocker：应用使用 BrowserRouter（非 data router），useBlocker/
+   * usePrompt 在 react-router v7 会直接抛错；这里用 document 捕获阶段的点击拦截所有
+   * 内部 <a> 跳转，确认后再 navigate，覆盖面包屑、侧栏、列表等真实入口。
+   * 限制：浏览器前进/后退按钮不经过点击事件，仍由 beforeunload 只在刷新/关闭时兜底。
+   */
+  useEffect(() => {
+    const onClick = (event: MouseEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.button !== 0 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey
+      ) {
+        return;
+      }
+      if (!(workflowEditorRef.current?.isDirty || yamlDirtyRef.current || editorDirtyRef.current)) {
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      const anchor = target?.closest?.('a[href]') as HTMLAnchorElement | null;
+      if (!anchor) return;
+      if (anchor.target === '_blank' || anchor.hasAttribute('download')) return;
+      const href = anchor.getAttribute('href');
+      if (!href || href.startsWith('#')) return;
+      const url = new URL(anchor.href, window.location.href);
+      if (url.origin !== window.location.origin) return;
+      if (url.pathname === window.location.pathname && url.search === window.location.search) return;
+      event.preventDefault();
+      event.stopPropagation();
+      leaveHrefRef.current = `${url.pathname}${url.search}${url.hash}`;
+      setPendingConfirm('leave-with-dirty');
+    };
+    document.addEventListener('click', onClick, true);
+    return () => document.removeEventListener('click', onClick, true);
+  }, []);
+
   // v5 (2026-09, issue #216): 补齐「保存 (Ctrl+S)」提示承诺的快捷键（旧实现仅画布支持 Delete/Backspace）
   // v15 (2026-12-21): 统一编辑模式后 Ctrl+S 覆盖画布与 YAML 两个工作区；
   // 编辑器聚焦时由 CodeMirror 自身 keymap 处理（onSave 已传 handleSave），这里跳过避免双发请求。
@@ -437,7 +568,9 @@ export default function PipelineDetailPage() {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         // v16: 并排后不再有 editTab；焦点在 CodeMirror 内时由其 keymap 调 onSave，避免双发请求
-        if ((e.target as HTMLElement | null)?.closest?.('.cm-editor')) return;
+        // v2 (2026-12-23，swarm F9 修复): 只有焦点在正文 .cm-content 时才交给 CodeMirror keymap；
+        // 旧判断覆盖整个 .cm-editor，导致焦点在搜索框/面板输入时 Ctrl+S 无人处理。
+        if ((e.target as HTMLElement | null)?.closest?.('.cm-content')) return;
         e.preventDefault();
         handleSave();
       }
@@ -511,17 +644,25 @@ export default function PipelineDetailPage() {
     if (isFileMode) return;
     const { pipeline: nextPipeline, errors } = nodesToYaml(nodes, edges);
     if (!nextPipeline) {
+      // v2 (2026-12-23): 重名/无法映射连线等序列化错误要即时提示，并且不能写回坏 YAML。
+      // 旧实现只让保存按钮可点、点保存时才弹错，用户可能误以为改动已同步。
+      const message = errors.join('; ');
+      if (canvasErrorsRef.current.join('; ') !== message) {
+        toast.error(message);
+      }
       canvasErrorsRef.current = errors;
       return;
     }
     canvasErrorsRef.current = [];
-    const canonical = pipelineToYaml(nextPipeline);
+    // v2: 语义比较（忽略字段顺序），避免注释/格式化编辑触发无效重挂或误标脏
+    const canonical = stableSerialize(normalizeForCompare(nextPipeline));
     const prevCanonical = canvasCanonicalRef.current;
     canvasCanonicalRef.current = canonical;
     if (prevCanonical === canonical) return;
-    setYamlText(canonical);
+    setYamlText(pipelineToYaml(nextPipeline));
     setEditedPipeline(nextPipeline);
     setYamlError(null);
+    setSaveError(null);
     setYamlDirty(true);
   }, [isFileMode]);
 
@@ -540,17 +681,18 @@ export default function PipelineDetailPage() {
   // 避免编辑模式内 editedPipeline 因画布自身同步而变化时误覆盖用户正在编辑的画布状态。
 
   // v2 (2026-07): 文件模式下，数据加载后自动填充编辑器
+  // v2 (2026-12-23，swarm E8 修复): 旧实现用 `!yamlText` 判断是否首次加载 ——
+  // 用户在文件模式清空编辑器后，300ms 后被误认为"未初始化"并自动回填磁盘原文，
+  // 且未保存标记仍残留。改为用 yamlSourceRef 记录是否已为该数据源播种，只播种一次。
   useEffect(() => {
-    if (isFileMode && fileData && !yamlText) {
+    if (isFileMode && fileData && yamlSourceRef.current !== yamlSourceKey) {
       setYamlText(fileData.raw_content);
       yamlSourceRef.current = yamlSourceKey;
       // 对原始 YAML 做一次解析，生成 yamlError（但不阻止编辑器显示）
       const result = parseYamlToPipeline(fileData.raw_content);
-      if (!result.success) {
-        setYamlError(result.error!);
-      }
+      setYamlError(result.success ? null : result.error!);
     }
-  }, [isFileMode, fileData, yamlText, yamlSourceKey]);
+  }, [isFileMode, fileData, yamlSourceKey]);
 
   // v8 (2026-12): YAML 错误内容变化时恢复错误横幅（旧 Alert 关闭态随 key/内容失效）
   useEffect(() => {
@@ -595,6 +737,11 @@ export default function PipelineDetailPage() {
   const handleConfirmAction = useCallback(() => {
     if (pendingConfirm === 'trigger-with-dirty') {
       setTriggerOpen(true);
+    } else if (pendingConfirm === 'leave-with-dirty') {
+      // v2 (2026-12-23): 用户确认放弃草稿后执行被拦截的 SPA 跳转
+      const href = leaveHrefRef.current;
+      leaveHrefRef.current = null;
+      if (href) navigate(href);
     } else if (pendingConfirm === 'discard-yaml') {
       // v6 (2026-08): e2e 实测发现仅关面板不清草稿，「放弃」名不副实。
       // 放弃 = 回到最后一次已保存状态：重新生成 YAML、清除草稿标记
@@ -616,13 +763,15 @@ export default function PipelineDetailPage() {
       setYamlDirty(false);
       setYamlEditorOpen(false);
     }
-  }, [pendingConfirm, pipeline, pipelineEditorText, yamlSourceKey, isFileMode, fileData]);
+  }, [pendingConfirm, pipeline, pipelineEditorText, yamlSourceKey, isFileMode, fileData, navigate]);
 
   // YAML 内容变化时解析并更新流程图
   // v16 (2026-12-21): 编辑模式下合法 YAML 改动实时应用到画布（applyPipelineToCanvas），
   // 画布保持上一次有效渲染并重置画布 dirty；非法 YAML 只记录 yamlError（画布进入只读保护）。
   const handleYamlChange = useCallback((text: string) => {
     setYamlText(text);
+    // 用户再次编辑即清除上一次保存失败提示（当前内容已变化）
+    setSaveError(null);
     // v6 (2026-08): 用户输入即产生未保存草稿
     // v5 (2026-09, issue #216): 任何编辑都标记未保存，供工具栏与 beforeunload 使用
     setYamlDirty(true);
@@ -700,7 +849,9 @@ export default function PipelineDetailPage() {
           subPipelines.reduce((sum, sub) => sum + (sub.tasks?.length ?? 0), 0)
         : undefined,
       // v4 (2026-12): 校验态来自真实解析结果/列表摘要，不再用装饰性对勾方块
-      validationFailed: isFileMode || !!yamlError || metaRow?.valid === false,
+      // v2 (2026-12-23，swarm E 修复): 文件模式并不等于校验失败（合法文件也可能从
+      // files 路由打开；修复保存成功后仍显示失败是误导）。这里只按真实解析错误判断。
+      validationFailed: !!yamlError || metaRow?.valid === false,
     };
   }, [displayPipeline, metaRow, isFileMode, yamlError, actualFilePath, projectId, isDefaultProject]);
 
@@ -742,13 +893,13 @@ export default function PipelineDetailPage() {
     if (!yamlText) return undefined;
     const agentMap = new Map<string, AgentVariableSource>();
     for (const agent of agentsWithConfig ?? []) {
+      // v2 (2026-12-24): 运行时只按 agent_id / credential id 解析；
+      // 旧实现同时按显示名称建索引，会让 hover 显示运行时其实不生效的值（swarm D1）。
       agentMap.set(agent.agent_id, agent);
-      if (agent.name) agentMap.set(agent.name, agent);
     }
     const credentialMap = new Map<string, CredentialVariableSource>();
     for (const credential of credentials ?? []) {
       credentialMap.set(credential.id, credential);
-      credentialMap.set(credential.name, credential);
     }
     return {
       index: buildVariableIndex(yamlText),
@@ -880,6 +1031,17 @@ export default function PipelineDetailPage() {
         {yamlError.line != null ? `行 ${yamlError.line}` : ''}
         {yamlError.column != null ? `:${yamlError.column} ` : ' '}
         — {yamlError.message}
+        {yamlPanelOpen && yamlError.line != null && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="ml-2"
+            onClick={() => yamlEditorRef.current?.scrollToLine(yamlError.line!)}
+          >
+            定位到第 {yamlError.line} 行
+          </Button>
+        )}
       </AlertDescription>
       {/* v8 (2026-12): 旧 Alert closable 的关闭能力用 AlertAction 保留 */}
       <AlertAction>
@@ -1217,6 +1379,28 @@ export default function PipelineDetailPage() {
           </div>
       </header>
 
+      {/* v2 (2026-12-23): 后端保存失败在页面内持续显示，manifest 长文本不因 toast 自动消失而丢失 */}
+      {saveError && (
+        <Alert variant="destructive" className="shrink-0">
+          <TriangleAlert aria-hidden="true" />
+          <AlertTitle>保存失败</AlertTitle>
+          <AlertDescription className="break-words font-mono text-xs">
+            {saveError}
+          </AlertDescription>
+          <AlertAction>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-label="关闭保存失败提示"
+              onClick={() => setSaveError(null)}
+            >
+              <X aria-hidden="true" />
+            </Button>
+          </AlertAction>
+        </Alert>
+      )}
+
       {/* v8 (2026-12): 主区用官方 Card 承载 YAML 编辑器 / 画布 / 帮助面板：
           rounded-xl + ring-1 ring-foreground/10 + bg-card，替代旧自创 rounded-lg border 平直卡片；
           画布 Card 自带 bg-canvas 且不加内边距，让 WorkflowEditor 的 fitView 用满可用面积
@@ -1231,10 +1415,13 @@ export default function PipelineDetailPage() {
             aria-label="YAML 编辑器面板"
             className="min-h-0 min-w-0 flex-1 gap-0 overflow-hidden py-0"
           >
-            <Alert className="shrink-0 rounded-none border-0 border-b border-warning/25 bg-warning/[0.06] px-5 py-2.5 text-warning">
-              <TriangleAlert aria-hidden="true" />
-              <AlertTitle>YAML 校验失败 — 画布无法渲染，请直接在编辑器中修改</AlertTitle>
-            </Alert>
+            {/* v2 (2026-12-23): 只有真实解析错误才显示警告；合法文件 / 修复保存后不再误报 */}
+            {yamlError && (
+              <Alert className="shrink-0 rounded-none border-0 border-b border-warning/25 bg-warning/[0.06] px-5 py-2.5 text-warning">
+                <TriangleAlert aria-hidden="true" />
+                <AlertTitle>YAML 校验失败 — 画布无法渲染，请直接在编辑器中修改</AlertTitle>
+              </Alert>
+            )}
             {yamlEditorOpen ? (
               <div className="min-h-0 flex-1 overflow-hidden">
                 <Suspense fallback={<YamlEditorFallback />}>

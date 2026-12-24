@@ -333,6 +333,9 @@ describe('YAML 编辑→保存后端（全链路）', () => {
     await flushDebounce()
 
     fireEvent.click(screen.getByText('switch-to-b'))
+    // v2 (2026-12-23): 未保存草稿的 SPA 链接跳转现在会先弹确认（swarm C11 修复）
+    expect(await screen.findByRole('alertdialog')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '放弃并离开' }))
     await waitFor(() =>
       expect(mockGet).toHaveBeenCalledWith('/api/pipelines/by-id/def-B', expect.anything()),
     )

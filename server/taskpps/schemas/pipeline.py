@@ -23,6 +23,9 @@ class ArtifactDeclaration(BaseModel):
 
 class TaskYAML(BaseModel):
     name: str
+    # v2 (2026-12-24，swarm B4 修复): 属性面板已有「描述」字段但后端模型未声明，
+    # pydantic 默认忽略未知字段导致保存后描述丢失；这里显式声明为可选说明文本。
+    description: str | None = None
     command: str | None = None
     commands: list[str] | None = None
     invoke: InvokeSpec | None = None

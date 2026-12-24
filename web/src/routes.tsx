@@ -4,6 +4,7 @@ import type { RouteObject } from 'react-router-dom';
 import { Navigate, Outlet, useLocation, useParams } from 'react-router-dom';
 import AppLayout from '@/layouts/AppLayout';
 import { PageLoader } from '@/components/app/page-loader';
+import { EmptyState } from '@/components/app/empty-state';
 import { getToken } from '@/api/client';
 import {
   fileDetailUrl,
@@ -34,6 +35,16 @@ function RouteFallback() {
 }
 
 const wrap = (el: ReactNode) => <Suspense fallback={<RouteFallback />}>{el}</Suspense>;
+
+/** 未匹配路由的兜底页（避免旧/错误地址整页空白，swarm E10 发现） */
+const notFoundElement = wrap(
+  <div className="flex h-full items-center justify-center p-8">
+    <EmptyState
+      title="页面不存在"
+      description="请检查链接是否正确，或从侧边栏重新进入流水线列表。"
+    />
+  </div>,
+);
 
 /**
  * 路由守卫（issue #204）。
@@ -143,6 +154,7 @@ const routes: RouteObject[] = [
           { path: '/runs/:id', element: wrap(<RunDetailPage />) },
           { path: '/servers', element: wrap(<ServersPage />) },
           { path: '/plugins', element: wrap(<PluginListPage />) },
+          { path: '*', element: notFoundElement },
         ],
       },
     ],

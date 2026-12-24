@@ -137,11 +137,11 @@ export function buildFormValues(node: Node<EditorNodeData>): PropertyFormValues 
   const task = node.data?.task as TaskYAML | undefined;
   const configType = resolveTaskConfigType(node);
   const description = (task as unknown as Record<string, string> | undefined)?.description || '';
-  const commands = task?.commands ?? [];
+  const commands = Array.isArray(task?.commands) ? task.commands : [];
   const commandMode: PropertyFormValues['commandMode'] =
     Array.isArray(task?.commands) && task.commands.length > 0 ? 'list' : 'single';
   const steps =
-    task?.steps && task.steps.length > 0
+    Array.isArray(task?.steps) && task.steps.length > 0
       ? task.steps.map((step) => ({
           run: step.run ?? '',
           cd: step.cd ?? '',

@@ -9,6 +9,144 @@ export interface YamlParseResult {
 }
 
 /**
+ * v2 (2026-12-23，swarm 测试 P0 修复):
+ * 为什么前端要补齐字段类型校验：
+ * - 旧实现只校验 name/tasks/pipelines 的最外层类型，`steps: "x"`、`command: 123`
+ *   会被放行进入画布，画布渲染时对字符串调用 `.map()`/`.trim()` 直接抛错，整页白屏
+ *   并丢掉未保存草稿；
+ * - 后端 pydantic 会拒绝这些值，前端提前按同一份 schema 拒绝，既避免崩溃，也把
+ *   错误定位到具体 path，避免"前端显示校验通过、点保存才 400"的割裂体验；
+ * - 只校验类型与必填，不做业务层归一化（如默认值/空数组），保持与 pydantic
+ *   `TaskYAML`/`PipelineConfig`/`PostConfig` 的宽松边界一致。
+ */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** 校验字符串字段（可空）；返回首个错误，合法返回 null */
+function validateStringField(
+  value: unknown,
+  path: string,
+  { allowNull = true }: { allowNull?: boolean } = {},
+): ValidationError | null {
+  if (value === undefined || (allowNull && value === null)) return null;
+  if (typeof value !== 'string') {
+    return { message: `${path} 应为字符串`, path };
+  }
+  return null;
+}
+
+/** 校验整数（后端 pydantic int 不接受小数/字符串/布尔） */
+function validateIntField(
+  value: unknown,
+  path: string,
+  { allowNull = true }: { allowNull?: boolean } = {},
+): ValidationError | null {
+  if (value === undefined || (allowNull && value === null)) return null;
+  if (typeof value !== 'number' || !Number.isInteger(value)) {
+    return { message: `${path} 应为整数`, path };
+  }
+  return null;
+}
+
+/** 校验 dict[str, str]（env 值必须是字符串，数字/布尔会被后端拒绝） */
+function validateStringMap(value: unknown, path: string): ValidationError | null {
+  if (value === undefined) return null;
+  if (value === null || !isRecord(value)) {
+    return { message: `${path} 应为对象`, path };
+  }
+  for (const [key, item] of Object.entries(value)) {
+    if (typeof item !== 'string') {
+      return { message: `${path}.${key} 应为字符串`, path: `${path}.${key}` };
+    }
+  }
+  return null;
+}
+
+/** 校验字符串数组（可空列表；元素必须是字符串） */
+function validateStringList(
+  value: unknown,
+  path: string,
+  { allowNull = false }: { allowNull?: boolean } = {},
+): ValidationError | null {
+  if (value === undefined || (allowNull && value === null)) return null;
+  if (!Array.isArray(value)) {
+    return { message: `${path} 应为数组`, path };
+  }
+  for (let i = 0; i < value.length; i++) {
+    if (typeof value[i] !== 'string') {
+      return { message: `${path}[${i}] 应为字符串`, path: `${path}[${i}]` };
+    }
+  }
+  return null;
+}
+
+/** 校验 PipelineConfig / OptionsYAML 字段 */
+function validateConfigStructure(config: unknown, path: string): ValidationError | null {
+  if (config === undefined || config === null) return null;
+  if (!isRecord(config)) {
+    return { message: `${path} 应为对象`, path };
+  }
+  for (const field of ['host', 'credential', 'cwd']) {
+    const err = validateStringField(config[field], `${path}.${field}`);
+    if (err) return err;
+  }
+  for (const field of ['on_failure', 'execution_strategy']) {
+    const err = validateStringField(config[field], `${path}.${field}`, { allowNull: false });
+    if (err) return err;
+  }
+  for (const field of ['timeout', 'retry', 'max_concurrent_runs', 'max_concurrent_tasks', 'max_parallel']) {
+    const err = validateIntField(config[field], `${path}.${field}`, {
+      allowNull: field !== 'retry',
+    });
+    if (err) return err;
+  }
+  return validateStringMap(config.env, `${path}.env`);
+}
+
+/** 校验 artifacts 数组元素（后端 ArtifactDeclaration.path 为必填字符串） */
+function validateArtifacts(value: unknown, path: string): ValidationError | null {
+  if (value === undefined) return null;
+  if (!Array.isArray(value)) {
+    return { message: `${path} 应为数组`, path };
+  }
+  for (let i = 0; i < value.length; i++) {
+    const item = value[i];
+    if (!isRecord(item)) {
+      return { message: `${path}[${i}] 应为对象`, path: `${path}[${i}]` };
+    }
+    const pathErr = validateStringField(item.path, `${path}[${i}].path`, { allowNull: false });
+    if (pathErr || item.path === undefined) {
+      return pathErr ?? { message: `${path}[${i}] 缺少必填字段 path`, path: `${path}[${i}].path` };
+    }
+  }
+  return null;
+}
+
+/** 校验 PostConfig（on_fail/on_success/always 均为 TaskYAML 数组） */
+function validatePostStructure(post: unknown, path: string): ValidationError | null {
+  if (post === undefined || post === null) return null;
+  if (!isRecord(post)) {
+    return { message: `${path} 应为对象`, path };
+  }
+  for (const key of ['on_fail', 'on_success', 'always']) {
+    const list = post[key];
+    if (list === undefined) continue;
+    if (!Array.isArray(list)) {
+      return { message: `${path}.${key} 应为数组`, path: `${path}.${key}` };
+    }
+    for (let i = 0; i < list.length; i++) {
+      const err = validateTaskStructure(
+        list[i] as Record<string, unknown> | null,
+        `${path}.${key}[${i}]`,
+      );
+      if (err) return err;
+    }
+  }
+  return null;
+}
+
+/**
  * 对齐后端 pydantic 模型的校验规则，将结构非法也识别为 validate error
  * 返回 null 表示通过，返回 ValidationError 表示非法
  */
@@ -19,6 +157,11 @@ function validatePipelineStructure(doc: Record<string, unknown>): ValidationErro
   const name = doc.name;
   if (name === undefined || name === null) {
     return { message: '缺少必填字段 name', path: 'name' };
+  }
+  // v2 (2026-12-23): pydantic v2 不会把数字/布尔静默转成 str；旧实现只判空，
+  // 导致 `name: 12345` 前端放行、保存才 400。这里与后端对齐为必须字符串。
+  if (typeof name !== 'string') {
+    return { message: 'name 应为字符串', path: 'name' };
   }
 
   // tasks 若存在则必须为数组
@@ -31,23 +174,17 @@ function validatePipelineStructure(doc: Record<string, unknown>): ValidationErro
     return { message: 'pipelines 应为数组', path: 'pipelines' };
   }
 
-  // options 若存在则必须为对象
-  if (doc.options !== undefined && doc.options !== null && (typeof doc.options !== 'object' || Array.isArray(doc.options))) {
-    return { message: 'options 应为对象', path: 'options' };
-  }
-
-  // config 若存在则必须为对象
-  if (doc.config !== undefined && doc.config !== null && (typeof doc.config !== 'object' || Array.isArray(doc.config))) {
-    return { message: 'config 应为对象', path: 'config' };
-  }
+  // options / config 若存在则必须为对象，且字段类型对齐 PipelineConfig
+  const optionsErr = validateConfigStructure(doc.options, 'options');
+  if (optionsErr) return optionsErr;
+  const configErr = validateConfigStructure(doc.config, 'config');
+  if (configErr) return configErr;
 
   // v7 (2026-08): post / artifacts 与后端 ArtifactDeclaration/PostConfig 对齐
-  if (doc.post !== undefined && doc.post !== null && (typeof doc.post !== 'object' || Array.isArray(doc.post))) {
-    return { message: 'post 应为对象', path: 'post' };
-  }
-  if (doc.artifacts !== undefined && doc.artifacts !== null && !Array.isArray(doc.artifacts)) {
-    return { message: 'artifacts 应为数组', path: 'artifacts' };
-  }
+  const postErr = validatePostStructure(doc.post, 'post');
+  if (postErr) return postErr;
+  const artifactsErr = validateArtifacts(doc.artifacts, 'artifacts');
+  if (artifactsErr) return artifactsErr;
 
   // 校验 subpipelines 结构
   if (Array.isArray(doc.pipelines)) {
@@ -68,10 +205,16 @@ function validatePipelineStructure(doc: Record<string, unknown>): ValidationErro
       if (!Array.isArray(sub.tasks)) {
         return { message: `pipelines[${i}].tasks 应为数组`, path: `pipelines[${i}].tasks` };
       }
-      // depends_on 若存在则必须为数组
-      if (sub.depends_on !== undefined && sub.depends_on !== null && !Array.isArray(sub.depends_on)) {
-        return { message: `pipelines[${i}].depends_on 应为数组`, path: `pipelines[${i}].depends_on` };
-      }
+      // v2 (2026-12-23): 子流水线 config / 依赖 / artifacts / post 也要与后端对齐，
+      // 否则 config.env 写数字、post.on_fail 写成字符串都会拖到保存后才报 400。
+      const subConfigErr = validateConfigStructure(sub.config, `pipelines[${i}].config`);
+      if (subConfigErr) return subConfigErr;
+      const subDependsErr = validateStringList(sub.depends_on, `pipelines[${i}].depends_on`);
+      if (subDependsErr) return subDependsErr;
+      const subArtifactsErr = validateArtifacts(sub.artifacts, `pipelines[${i}].artifacts`);
+      if (subArtifactsErr) return subArtifactsErr;
+      const subPostErr = validatePostStructure(sub.post, `pipelines[${i}].post`);
+      if (subPostErr) return subPostErr;
       // 校验每个 task
       for (let j = 0; j < (sub.tasks as unknown[]).length; j++) {
         const task = (sub.tasks as unknown[])[j] as Record<string, unknown> | null;
@@ -121,27 +264,79 @@ function validatePipelineStructure(doc: Record<string, unknown>): ValidationErro
 
 /** 校验单个 task 的结构 */
 function validateTaskStructure(task: Record<string, unknown> | null, path: string): ValidationError | null {
-  if (!task || typeof task !== 'object') {
+  if (!task || typeof task !== 'object' || Array.isArray(task)) {
     return { message: `${path} 应为对象`, path };
   }
   if (typeof task.name !== 'string' || !task.name.trim()) {
     return { message: `${path} 缺少必填字段 name`, path: `${path}.name` };
   }
-  if (task.depends_on !== undefined && task.depends_on !== null && !Array.isArray(task.depends_on)) {
-    return { message: `${path}.depends_on 应为数组`, path: `${path}.depends_on` };
+  // v2 (2026-12-23，P0 白屏修复): 逐字段照 TaskYAML 类型校验。
+  // 旧实现只查 depends_on/retry/env/artifacts/post，steps 写成字符串、command 写成数字
+  // 会被画布渲染函数直接调用 .map/.trim 而抛错；这里必须在进入画布前拦截并给出 path。
+  const stringFields: Array<[string, boolean]> = [
+    ['description', true],
+    ['command', true],
+    ['plugin', true],
+    ['cwd', true],
+    ['host', true],
+    ['credential', true],
+    ['on_failure', true],
+    ['when', true],
+  ];
+  for (const [field, allowNull] of stringFields) {
+    const err = validateStringField(task[field], `${path}.${field}`, { allowNull });
+    if (err) return err;
   }
-  if (task.retry !== undefined && task.retry !== null && typeof task.retry !== 'number') {
-    return { message: `${path}.retry 应为数字`, path: `${path}.retry` };
+  const commandsErr = validateStringList(task.commands, `${path}.commands`, { allowNull: true });
+  if (commandsErr) return commandsErr;
+  const dependsErr = validateStringList(task.depends_on, `${path}.depends_on`, { allowNull: false });
+  if (dependsErr) return dependsErr;
+  const retryErr = validateIntField(task.retry, `${path}.retry`, { allowNull: false });
+  if (retryErr) return retryErr;
+  const timeoutErr = validateIntField(task.timeout, `${path}.timeout`, { allowNull: true });
+  if (timeoutErr) return timeoutErr;
+  const envErr = validateStringMap(task.env, `${path}.env`);
+  if (envErr) return envErr;
+
+  if (task.invoke !== undefined && task.invoke !== null) {
+    if (!isRecord(task.invoke)) {
+      return { message: `${path}.invoke 应为对象`, path: `${path}.invoke` };
+    }
+    if (typeof task.invoke.task !== 'string') {
+      return { message: `${path}.invoke.task 缺少必填字段`, path: `${path}.invoke.task` };
+    }
+    if (task.invoke.args !== undefined && !Array.isArray(task.invoke.args)) {
+      return { message: `${path}.invoke.args 应为数组`, path: `${path}.invoke.args` };
+    }
+    if (task.invoke.kwargs !== undefined && !isRecord(task.invoke.kwargs)) {
+      return { message: `${path}.invoke.kwargs 应为对象`, path: `${path}.invoke.kwargs` };
+    }
   }
-  if (task.env !== undefined && task.env !== null && (typeof task.env !== 'object' || Array.isArray(task.env))) {
-    return { message: `${path}.env 应为对象`, path: `${path}.env` };
+  if (task.steps !== undefined && task.steps !== null) {
+    if (!Array.isArray(task.steps)) {
+      return { message: `${path}.steps 应为数组`, path: `${path}.steps` };
+    }
+    for (let i = 0; i < task.steps.length; i++) {
+      const step = task.steps[i];
+      if (!isRecord(step)) {
+        return { message: `${path}.steps[${i}] 应为对象`, path: `${path}.steps[${i}]` };
+      }
+      if (typeof step.run !== 'string') {
+        return { message: `${path}.steps[${i}].run 缺少必填字段`, path: `${path}.steps[${i}].run` };
+      }
+      const stepCdErr = validateStringField(step.cd, `${path}.steps[${i}].cd`, { allowNull: true });
+      if (stepCdErr) return stepCdErr;
+      const stepEnvErr = validateStringMap(step.env, `${path}.steps[${i}].env`);
+      if (stepEnvErr) return stepEnvErr;
+    }
   }
-  if (task.artifacts !== undefined && task.artifacts !== null && !Array.isArray(task.artifacts)) {
-    return { message: `${path}.artifacts 应为数组`, path: `${path}.artifacts` };
+  if (task.params !== undefined && task.params !== null && !isRecord(task.params)) {
+    return { message: `${path}.params 应为对象`, path: `${path}.params` };
   }
-  if (task.post !== undefined && task.post !== null && (typeof task.post !== 'object' || Array.isArray(task.post))) {
-    return { message: `${path}.post 应为对象`, path: `${path}.post` };
-  }
+  const artifactsErr = validateArtifacts(task.artifacts, `${path}.artifacts`);
+  if (artifactsErr) return artifactsErr;
+  const postErr = validatePostStructure(task.post, `${path}.post`);
+  if (postErr) return postErr;
   return null;
 }
 
@@ -272,6 +467,11 @@ export function pipelineToYaml(pipeline: PipelineDetail): string {
       ...sub,
       tasks: Array.isArray(sub.tasks) ? sub.tasks : [],
     }));
+  }
+  // v2 (2026-12-24): 顶层 post 为空对象时 stripDefaults 会整个删掉，导致画布上刚拖入、
+  // 还没加子任务的 Post 容器重载即消失；显式保留空 post（后端 PostConfig 接受空对象）。
+  if (cleaned && obj.post !== undefined && cleaned.post === undefined) {
+    cleaned.post = {};
   }
   return dump(cleaned as object, { indent: 2, lineWidth: 120, noRefs: true });
 }

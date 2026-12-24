@@ -58,6 +58,33 @@ describe('可视化编辑器保真：不可编辑字段', () => {
     expect(out?.pipelines?.[0].artifacts).toBeUndefined()
   })
 
+  it('v2 画布根层新增的未连线 Post 容器保存为空 post 且 round-trip 不消失', () => {
+    const pipeline: PipelineDetail = {
+      name: 'post-draft',
+      pipelines: [
+        {
+          name: 'build',
+          depends_on: [],
+          tasks: [{ name: 't1', command: 'echo ok', env: {}, retry: 0, depends_on: [] }],
+        },
+      ],
+    }
+    const { nodes, edges } = yamlToNodes(pipeline)
+    nodes.push({
+      id: '__new_post_parent__',
+      type: 'editorPostParent',
+      position: { x: 0, y: 0 },
+      data: { label: 'Post' },
+    } as (typeof nodes)[number])
+
+    const { pipeline: out, errors } = nodesToYaml(nodes, edges)
+    expect(errors).toEqual([])
+    expect(out?.post).toEqual({})
+
+    const again = yamlToNodes(out!)
+    expect(again.nodes.some((n) => n.type === 'editorPostParent')).toBe(true)
+  })
+
   it('[P1] 顶层 options 的 env/timeout 等非画布字段经画布保存不丢', () => {
     const pipeline: PipelineDetail = {
       name: 'cfg-top',

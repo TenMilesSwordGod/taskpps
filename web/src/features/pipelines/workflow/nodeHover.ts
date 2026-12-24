@@ -46,17 +46,26 @@ interface BuildTaskHoverInfoOptions {
  * 展示出来，不能只显示一行与类型无关的摘要。
  */
 function taskExecutionContent(task: TaskYAML, taskType: TaskType): { label: string; code: string } {
+  // v2 (2026-12-23，P0 白屏修复): 即使 YAML 解析器已拦截类型错误，画布仍可能收到
+  // 历史/外部注入的非标准数据；这里对 command/steps 等做类型收窄，避免 .trim/.map 抛错
+  // 让整个工作台进入错误边界。
   if (taskType === 'command') {
     return {
       label: '执行命令',
-      code: task.command?.trim() || task.commands?.join('\n') || '未配置命令',
+      code:
+        (typeof task.command === 'string' ? task.command.trim() : '') ||
+        (Array.isArray(task.commands) ? task.commands.join('\n') : '') ||
+        '未配置命令',
     };
   }
   if (taskType === 'steps') {
-    const lines = (task.steps ?? []).map((step, index) => {
-      const cdPrefix = step.cd ? `[cd ${step.cd}] ` : '';
-      let line = `${index + 1}. ${cdPrefix}${step.run}`;
-      const envEntries = Object.entries(step.env ?? {});
+    const steps = Array.isArray(task.steps) ? task.steps : [];
+    const lines = steps.map((step, index) => {
+      const safeStep = step && typeof step === 'object' ? step : ({ run: '' } as typeof step);
+      const cdPrefix = typeof safeStep.cd === 'string' && safeStep.cd ? `[cd ${safeStep.cd}] ` : '';
+      let line = `${index + 1}. ${cdPrefix}${typeof safeStep.run === 'string' ? safeStep.run : ''}`;
+      const envEntries =
+        safeStep.env && typeof safeStep.env === 'object' ? Object.entries(safeStep.env) : [];
       if (envEntries.length > 0) {
         const envText = envEntries.map(([key, value]) => `${key}=${value}`).join(', ');
         line += `\n   env: ${envText}`;
@@ -66,7 +75,7 @@ function taskExecutionContent(task: TaskYAML, taskType: TaskType): { label: stri
     return { label: '执行步骤', code: lines.join('\n') || '未配置步骤' };
   }
   if (taskType === 'plugin') {
-    const params = task.params ?? {};
+    const params = task.params && typeof task.params === 'object' ? task.params : {};
     const lines = [`plugin: ${task.plugin ?? ''}`];
     if (Object.keys(params).length > 0) {
       lines.push(`params:\n${JSON.stringify(params, null, 2)}`);
@@ -76,10 +85,10 @@ function taskExecutionContent(task: TaskYAML, taskType: TaskType): { label: stri
   if (taskType === 'invoke') {
     const invoke = task.invoke;
     const lines = [`task: ${invoke?.task ?? ''}`];
-    if ((invoke?.args?.length ?? 0) > 0) {
+    if (Array.isArray(invoke?.args) && invoke.args.length > 0) {
       lines.push(`args:\n${JSON.stringify(invoke?.args ?? [], null, 2)}`);
     }
-    const kwargs = invoke?.kwargs ?? {};
+    const kwargs = invoke?.kwargs && typeof invoke.kwargs === 'object' ? invoke.kwargs : {};
     if (Object.keys(kwargs).length > 0) {
       lines.push(`kwargs:\n${JSON.stringify(kwargs, null, 2)}`);
     }
@@ -104,7 +113,7 @@ function taskExecutionContent(task: TaskYAML, taskType: TaskType): { label: stri
     if (nexus?.group_id) lines.push(`group_id: ${nexus.group_id}`);
     if (nexus?.artifact_id) lines.push(`artifact_id: ${nexus.artifact_id}`);
     if (nexus?.version) lines.push(`version: ${nexus.version}`);
-    if (nexus?.files?.length) lines.push(`files: ${nexus.files.join(', ')}`);
+    if (Array.isArray(nexus?.files) && nexus.files.length) lines.push(`files: ${nexus.files.join(', ')}`);
     if (nexus?.dest) lines.push(`dest: ${nexus.dest}`);
     return { label: 'Nexus 配置', code: lines.join('\n') || '未配置 Nexus 参数' };
   }
@@ -125,13 +134,22 @@ export function buildTaskHoverInfo(
 ): NodeHoverInfo {
   const meta = taskTypeMeta(taskType);
   const rows: NodeHoverRow[] = [];
-  if (task.when) rows.push({ label: '条件', value: task.when });
-  if (task.retry > 0) rows.push({ label: '重试', value: `${task.retry} 次` });
-  if (task.timeout) rows.push({ label: '超时', value: `${task.timeout} 秒` });
-  const envCount = Object.keys(task.env ?? {}).length;
+  if (typeof task.when === 'string' && task.when) rows.push({ label: '条件', value: task.when });
+  if (typeof task.retry === 'number' && task.retry > 0) rows.push({ label: '重试', value: `${task.retry} 次` });
+  if (typeof task.timeout === 'number' && task.timeout) rows.push({ label: '超时', value: `${task.timeout} 秒` });
+  // v2 (2026-12-23): A 组发现任务级 on_failure 在悬浮卡完全不可见；补一行让属性可读。
+  if (typeof task.on_failure === 'string' && task.on_failure) {
+    rows.push({ label: '失败处理', value: task.on_failure });
+  }
+  const envCount =
+    task.env && typeof task.env === 'object' && !Array.isArray(task.env)
+      ? Object.keys(task.env).length
+      : 0;
   if (envCount > 0) rows.push({ label: '环境变量', value: `${envCount} 项` });
-  if (task.cwd) rows.push({ label: '工作目录', value: task.cwd });
-  if (task.depends_on?.length) rows.push({ label: '依赖', value: `${task.depends_on.length} 个` });
+  if (typeof task.cwd === 'string' && task.cwd) rows.push({ label: '工作目录', value: task.cwd });
+  if (Array.isArray(task.depends_on) && task.depends_on.length) {
+    rows.push({ label: '依赖', value: `${task.depends_on.length} 个` });
+  }
   const content = taskExecutionContent(task, taskType);
   return {
     title: task.name,

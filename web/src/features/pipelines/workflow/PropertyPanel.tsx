@@ -3,6 +3,7 @@ import { FormProvider, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Trash2Icon, XIcon } from 'lucide-react';
 import type { Edge, Node } from '@xyflow/react';
+import { toast } from 'sonner';
 import type { TaskYAML } from '@/types';
 import { Form } from '@/components/form/form';
 import { FormField } from '@/components/form/form-field';
@@ -300,6 +301,33 @@ export default function PropertyPanel({
     // 依赖编辑可能已更新选中节点的 depends_on，这里以草稿节点为基底，
     // 避免被 selectedNode props（旧值）覆盖后再保存导致依赖丢失。
     const baseNode = draftNodes.find((node) => node.id === selectedNode.id) ?? selectedNode;
+    // v2 (2026-12-23，swarm B9 修复): 重命名必须阻止同容器重名，否则序列化会把子流水线
+    // 静默合并（数据丢失）或写出重复任务（保存才 400）。这里在提交前给出明确 toast。
+    if (baseNode.type === 'editorTask' || baseNode.type === 'editorPostChild') {
+      const duplicated = draftNodes.some(
+        (node) =>
+          node.id !== baseNode.id &&
+          (node.type === 'editorTask' || node.type === 'editorPostChild') &&
+          node.parentId === baseNode.parentId &&
+          (node.data?.task as TaskYAML | undefined)?.name === values.name,
+      );
+      if (duplicated) {
+        toast.error(`任务名称已存在: "${values.name}"`);
+        return;
+      }
+    }
+    if (baseNode.type === 'editorSubPipeline') {
+      const duplicated = draftNodes.some(
+        (node) =>
+          node.id !== baseNode.id &&
+          node.type === 'editorSubPipeline' &&
+          node.data?.label === values.name,
+      );
+      if (duplicated) {
+        toast.error(`子流水线名称已存在: "${values.name}"`);
+        return;
+      }
+    }
     const updatedNode: Node<EditorNodeData> = { ...baseNode, data: { ...baseNode.data } };
     const task = baseNode.data?.task as TaskYAML | undefined;
 
@@ -313,6 +341,13 @@ export default function PropertyPanel({
         when: values.when || undefined,
         on_failure: values.on_failure === 'inherit' ? undefined : values.on_failure,
       };
+      // v2 (2026-12-24，swarm B4 修复): 描述字段此前只存在于表单，确认时被丢弃；
+      // 空字符串表示清除描述（删除旧字段），非空则写入并随 nodesToYaml 保留到 YAML。
+      if (values.description.trim()) {
+        nextTask.description = values.description.trim();
+      } else {
+        delete nextTask.description;
+      }
       // 2026-12-23：按任务形态只写对应字段，非 command 类型不再出现被运行期忽略的 command。
       switch (values.configType) {
         case 'command':
