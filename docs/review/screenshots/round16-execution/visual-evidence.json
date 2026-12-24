@@ -1,0 +1,292 @@
+{
+  "schemaVersion": "uizze.visual-evidence.v1",
+  "scope": "流水线详情页最新执行节点状态、运行中只读锁、节点日志与运行日志居中弹窗（Web 1440×900 / 1280×800，light/dark）",
+  "platform": "web",
+  "sources": [
+    {
+      "path": "../../../../web/src/features/pipelines/PipelineDetailPage.tsx",
+      "sha256": "ea2cd97d9363076fe7180f345f4816d32ba88193015aae13da09f55fd98a5cc3"
+    },
+    {
+      "path": "../../../../web/src/features/pipelines/usePipelineExecution.ts",
+      "sha256": "dcab94808fb15761a86dbbd0afc94feecb2bba3f2a1550be603aa5085593e2ed"
+    },
+    {
+      "path": "../../../../web/src/features/pipelines/executionRunStates.ts",
+      "sha256": "10bf68902118dc9efbdd61e7930b4246c88a2609205e2ae8f96dedbd125d7aa4"
+    },
+    {
+      "path": "../../../../web/src/features/pipelines/workflow/WorkflowEditor.tsx",
+      "sha256": "6112aeab78c20c37354bff52dc7a131e03e2ec00e88d6d2cc396ad03fcb6b398"
+    },
+    {
+      "path": "../../../../web/src/features/pipelines/workflow/RunStatusContext.ts",
+      "sha256": "fdb13fe366359d8eed6207c4fdef2bf3d61fbd8c3a4a92cee833dc5b925eedd4"
+    },
+    {
+      "path": "../../../../web/src/features/pipelines/workflow/WorkflowActionsContext.ts",
+      "sha256": "285afb56221227c9bddb67b3b4eeec38d85c2cec6a3ffb542f9dc2b25dc40451"
+    },
+    {
+      "path": "../../../../web/src/features/pipelines/workflow/workflow.css",
+      "sha256": "617b2d8b47ae343da96df8b8b5a30d7d5aee2eeac754ffe152d69d80f2c5a176"
+    },
+    {
+      "path": "../../../../web/src/features/pipelines/workflow/nodes/NodeRunBadge.tsx",
+      "sha256": "2c782dd2ecaacb6b819942ac5995a73ad0e564461265b630fa185a5fe8a48aff"
+    },
+    {
+      "path": "../../../../web/src/features/pipelines/workflow/nodes/runDuration.ts",
+      "sha256": "430539f8a07a7acceb6f0cef6ef954e50838ca90b7645cd848a16a48b473b3d3"
+    },
+    {
+      "path": "../../../../web/src/features/pipelines/workflow/nodes/NodeTile.tsx",
+      "sha256": "e355d39f821380c0d8b7d682d2d279421a3513458761efeffc63e3281df63104"
+    },
+    {
+      "path": "../../../../web/src/features/pipelines/workflow/nodes/EditorTaskNode.tsx",
+      "sha256": "9d2210c466c97e1454c6009b113d2180c4d822233169e31cc98df3ce685e582c"
+    },
+    {
+      "path": "../../../../web/src/features/pipelines/workflow/nodes/EditorSubPipelineNode.tsx",
+      "sha256": "87ef57372d2fc861aa0e50bd705bce105f5751075aac83a1f59eca551092a0e1"
+    },
+    {
+      "path": "../../../../web/src/features/pipelines/workflow/nodes/NodeHoverCard.tsx",
+      "sha256": "980e3d3a4a51104033619bca559b19449757a33737fd38d0b9b4546598d52941"
+    },
+    {
+      "path": "../../../../web/src/features/pipelines/workflow/nodes/NodeHoverCardContext.ts",
+      "sha256": "b7a2b7279a17a4212127de433f0983c31958201693347329c334fc85c6bb26ff"
+    },
+    {
+      "path": "../../../../web/src/features/pipelines/YamlEditor.tsx",
+      "sha256": "3b85d9f3ffed9cd95f0e6f574d4be36bf7cd5d9678d045202546f2679d587556"
+    },
+    {
+      "path": "../../../../web/src/features/runs/ExecutionLogDialog.tsx",
+      "sha256": "8c0375cc265c5abdc493590ed2bdff362acb7e878893ac2acd009449bac7943d"
+    },
+    {
+      "path": "../../../../web/src/features/runs/mergeTaskStatuses.ts",
+      "sha256": "34d0a8c42372674188fef11ab883ad8eb6f6d7805609ee0bd830462cef402a68"
+    },
+    {
+      "path": "../../../../web/src/features/runs/runTime.ts",
+      "sha256": "c60981f02c6d993681b04983168fbda57c7f22151a3610da597d3d10fafe5ca1"
+    },
+    {
+      "path": "../../../../web/src/features/runs/hooks/useSSELogs.ts",
+      "sha256": "0bd5ef7abaec01c9d9311f2f159c9c8916160375b2c6a09f64766284d1aabec7"
+    },
+    {
+      "path": "../../../../web/src/components/TriggerRunModal.tsx",
+      "sha256": "903704f18461fa92d5085f0d33d8d3faa5b7c38fec603bbc8f01f17c7da848b8"
+    },
+    {
+      "path": "../../../../web/src/features/pipelines/pipelinePaths.ts",
+      "sha256": "2964ac1ebb06f99cb64b565a3f7dbcfef22cf88d82ef5c0f3f33afc99f09d688"
+    }
+  ],
+  "comparison": "existing-system",
+  "requiredChecks": [
+    {
+      "id": "light-running",
+      "kind": "visual"
+    },
+    {
+      "id": "light-finished",
+      "kind": "visual"
+    },
+    {
+      "id": "light-node-log",
+      "kind": "interaction"
+    },
+    {
+      "id": "light-all-log",
+      "kind": "interaction"
+    },
+    {
+      "id": "dark-finished",
+      "kind": "visual"
+    },
+    {
+      "id": "dark-node-log",
+      "kind": "visual"
+    },
+    {
+      "id": "width-1280",
+      "kind": "visual"
+    },
+    {
+      "id": "modal-1280",
+      "kind": "visual"
+    }
+  ],
+  "checks": [
+    {
+      "id": "light-running",
+      "status": "pass",
+      "state": "运行中（prepare.install 运行中，其余排队，只读锁提示可见）",
+      "observed": "节点卡片下边框小条显示「运行中 1.4s」与旋转图标，节点有蓝色高亮环；组头显示「运行中」汇总；页头显示「运行中，画布与 YAML 已锁定」，触发/保存按钮禁用；无横向溢出。",
+      "environment": {
+        "kind": "browser",
+        "name": "Chromium (Playwright)",
+        "width": 1440,
+        "height": 900
+      },
+      "artifacts": [
+        {
+          "path": "02-running-light.png",
+          "kind": "image",
+          "sha256": "689f291c14aec4579618255de64886a8c7c9cb033b890325d899c3565d53a06c"
+        }
+      ]
+    },
+    {
+      "id": "light-finished",
+      "status": "pass",
+      "state": "运行结束（成功/跳过状态保持叠加、画布恢复可编辑）",
+      "observed": "Task 节点显示「成功 3.0s / 4.0s / 2.0s」等耗时，when=false 的节点显示「跳过」，组头显示聚合状态与时间跨度；无状态错位、小条与 label 不重叠。",
+      "environment": {
+        "kind": "browser",
+        "name": "Chromium (Playwright)",
+        "width": 1440,
+        "height": 900
+      },
+      "artifacts": [
+        {
+          "path": "03-finished-light.png",
+          "kind": "image",
+          "sha256": "e2869b29e59d25d2c38481237890cdb4f110439ebeace2c8f7205a58f85c2265"
+        }
+      ]
+    },
+    {
+      "id": "light-node-log",
+      "status": "pass",
+      "state": "点击节点状态小条打开居中日志弹窗并筛选到 build.compile",
+      "observed": "弹窗标题「运行日志」、120×17 头部信息与 LogViewer 可见；筛选 chip 为 build.compile，可见 11 / 66 行日志与 compile 输出；弹窗为居中大尺寸而非抽屉。",
+      "steps": [
+        "详情页触发运行并等待结束",
+        "点击 build.compile 节点底边状态小条",
+        "确认弹窗标题、任务筛选与日志内容",
+        "按 Esc 关闭弹窗"
+      ],
+      "environment": {
+        "kind": "browser",
+        "name": "Chromium (Playwright)",
+        "width": 1440,
+        "height": 900
+      },
+      "artifacts": [
+        {
+          "path": "04-node-log-modal-light.png",
+          "kind": "image",
+          "sha256": "0899b1d8c6f9b7ca380e472ac3ea37191897a20e0988d604f11091d77dd3c9a8"
+        }
+      ]
+    },
+    {
+      "id": "light-all-log",
+      "status": "pass",
+      "state": "点击顶部「运行日志」打开全部任务日志",
+      "observed": "弹窗显示「按任务过滤」选择器、66 / 66 行全部日志，虚拟列表自动贴底显示末尾任务 build.package / verify.smoke 日志。",
+      "steps": [
+        "点击页头「运行日志」按钮",
+        "确认弹窗内全部任务日志与行数",
+        "按 Esc 关闭弹窗"
+      ],
+      "environment": {
+        "kind": "browser",
+        "name": "Chromium (Playwright)",
+        "width": 1440,
+        "height": 900
+      },
+      "artifacts": [
+        {
+          "path": "05-all-log-modal-light.png",
+          "kind": "image",
+          "sha256": "1001a1a8a62a7473805ebb94bff1ea159c13ff611542d9053c74a66c2f2e43cf"
+        }
+      ]
+    },
+    {
+      "id": "dark-finished",
+      "status": "pass",
+      "state": "深色主题下结束态节点状态叠加",
+      "observed": "深色语义 token 下节点小条、组头汇总与页头动作仍保持对比度；状态图标/文字与浅色一致，无溢出或遮挡。",
+      "environment": {
+        "kind": "browser",
+        "name": "Chromium (Playwright)",
+        "width": 1440,
+        "height": 900
+      },
+      "artifacts": [
+        {
+          "path": "07-finished-dark.png",
+          "kind": "image",
+          "sha256": "d81a2116248bd92d007c38684ae279d8d3385dcc7a37c6cccb6ca758b1c8e246"
+        }
+      ]
+    },
+    {
+      "id": "dark-node-log",
+      "status": "pass",
+      "state": "深色主题下节点日志居中弹窗",
+      "observed": "深色弹窗与终端日志面层次清楚，任务筛选 chip、级别过滤与日志正文可读，无悬浮节点卡遮挡。",
+      "environment": {
+        "kind": "browser",
+        "name": "Chromium (Playwright)",
+        "width": 1440,
+        "height": 900
+      },
+      "artifacts": [
+        {
+          "path": "08-node-log-modal-dark.png",
+          "kind": "image",
+          "sha256": "539d73552d38b311e885b418bda0917e1e5cddcc83c16248b140ced9b4aadfec"
+        }
+      ]
+    },
+    {
+      "id": "width-1280",
+      "status": "pass",
+      "state": "1280×800 下结束态画布与节点状态",
+      "observed": "横向溢出 0；节点小条贴合卡片底边，label top 位于小条底部下方（badge bottom = card bottom，label 425.6 > badge bottom 421.3），组头汇总与动作未挤压溢出。",
+      "environment": {
+        "kind": "browser",
+        "name": "Chromium (Playwright)",
+        "width": 1280,
+        "height": 800
+      },
+      "artifacts": [
+        {
+          "path": "09-finished-light-1280.png",
+          "kind": "image",
+          "sha256": "2ad697c34e794749462af25725b11018202a7cff2f10ed9703b6e934e46b2a93"
+        }
+      ]
+    },
+    {
+      "id": "modal-1280",
+      "status": "pass",
+      "state": "1280×800 下运行日志弹窗",
+      "observed": "弹窗宽 1120、高 656，左右各留 80px、上下各留 72px，未超出视口；日志工具栏与虚拟列表完整可见。",
+      "environment": {
+        "kind": "browser",
+        "name": "Chromium (Playwright)",
+        "width": 1280,
+        "height": 800
+      },
+      "artifacts": [
+        {
+          "path": "10-log-modal-light-1280.png",
+          "kind": "image",
+          "sha256": "5efd886409bd25cec055c9b3bbb1d4d835e2ad5a76d8317350945a761e6dd3d0"
+        }
+      ]
+    }
+  ],
+  "unresolved": []
+}

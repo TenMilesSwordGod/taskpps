@@ -63,7 +63,11 @@ const pipeline: PipelineDetail = {
 describe('<TriggerRunModal />', () => {
   beforeEach(() => {
     apiMocks.mutateAsync.mockReset()
-    apiMocks.mutateAsync.mockResolvedValue({ id: 'run-123' })
+    apiMocks.mutateAsync.mockResolvedValue({
+      id: 'run-123',
+      project_id: 'proj-1',
+      definition_id: 'def-1',
+    })
     apiMocks.usePipelineById.mockReset()
     apiMocks.usePipelineById.mockReturnValue({ data: undefined, isLoading: false })
     apiMocks.useAgentsWithConfig.mockReset()
@@ -71,7 +75,7 @@ describe('<TriggerRunModal />', () => {
     mockNavigate.mockReset()
   })
 
-  it('修改 retry 与环境变量后提交，输出差异参数并跳转运行详情', async () => {
+  it('修改 retry 与环境变量后提交，输出差异参数并跳转流水线详情页', async () => {
     const user = userEvent.setup()
     const onClose = vi.fn()
     renderWithProviders(
@@ -109,7 +113,44 @@ describe('<TriggerRunModal />', () => {
       }),
     )
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
-    expect(mockNavigate).toHaveBeenCalledWith('/runs/run-123')
+    expect(mockNavigate).toHaveBeenCalledWith('/projects/proj-1/pipelines/def-1')
+  })
+
+  it('优先使用创建结果里的项目与定义坐标跳转（无项目上下文的运行历史页触发）', async () => {
+    const user = userEvent.setup()
+    apiMocks.mutateAsync.mockResolvedValue({
+      id: 'run-456',
+      project_id: 'proj-9',
+      definition_id: 'def-9',
+    })
+    renderWithProviders(<TriggerRunModal open onClose={vi.fn()} />)
+
+    await user.type(screen.getByLabelText(/流水线 ID/), 'def-9')
+    await user.click(screen.getByRole('button', { name: '触发运行' }))
+
+    await waitFor(() =>
+      expect(mockNavigate).toHaveBeenCalledWith('/projects/proj-9/pipelines/def-9'),
+    )
+  })
+
+  it('创建结果缺少坐标时回退到弹窗默认项目与定义', async () => {
+    const user = userEvent.setup()
+    apiMocks.mutateAsync.mockResolvedValue({ id: 'run-123' })
+    renderWithProviders(
+      <TriggerRunModal
+        open
+        onClose={vi.fn()}
+        defaultDefinitionId="def-1"
+        defaultProjectId="proj-1"
+        pipelineData={pipeline}
+      />,
+    )
+
+    await user.click(screen.getByRole('button', { name: '触发运行' }))
+
+    await waitFor(() =>
+      expect(mockNavigate).toHaveBeenCalledWith('/projects/proj-1/pipelines/def-1'),
+    )
   })
 
   it('未修改任何参数时不产生覆盖项', async () => {
@@ -137,6 +178,7 @@ describe('<TriggerRunModal />', () => {
     expect(await screen.findByText('请输入流水线 ID')).toBeInTheDocument()
     expect(apiMocks.mutateAsync).not.toHaveBeenCalled()
 
+    apiMocks.mutateAsync.mockResolvedValue({ id: 'run-123' })
     await user.type(screen.getByLabelText(/流水线 ID/), 'def-2')
     await user.click(screen.getByRole('button', { name: '触发运行' }))
 
@@ -148,6 +190,10 @@ describe('<TriggerRunModal />', () => {
       }),
     )
     expect(await screen.findByRole('button', { name: '触发运行' })).toBeInTheDocument()
+    // 结果没带 project_id 时默认落到 _default 项目段，仍指向该流水线自己的详情页。
+    await waitFor(() =>
+      expect(mockNavigate).toHaveBeenCalledWith('/projects/_default/pipelines/def-2'),
+    )
   })
 
   it('提交失败时保留弹窗并展示错误信息', async () => {

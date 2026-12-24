@@ -389,6 +389,10 @@ class PipelineService:
             "version_changed": version_changed,
             "status": run.status,
             "display_name": display_name,
+            # 前端触发成功后要跳到被触发流水线自己的详情页；运行历史页的触发弹窗没有项目上下文，
+            # 必须由创建接口把目标坐标带回来，避免再发一次查询或猜 project_id。
+            "project_id": project_id,
+            "definition_id": definition_id,
         }
 
     @staticmethod
@@ -492,6 +496,8 @@ class PipelineService:
         pipeline: str | None = None,
         status: str | None = None,
         project_id: str | None = None,
+        definition_id: str | None = None,
+        active: bool | None = None,
         limit: int = 50,
         offset: int = 0,
         search: str | None = None,
@@ -505,6 +511,8 @@ class PipelineService:
                 pipeline=pipeline,
                 status=status,
                 project_id=project_id,
+                definition_id=definition_id,
+                active=active,
                 limit=limit,
                 offset=offset,
                 search=search,
@@ -568,6 +576,8 @@ class PipelineService:
                 pipeline=pipeline,
                 status=status,
                 project_id=project_id,
+                definition_id=definition_id,
+                active=active,
                 search=search,
                 created_after=created_after,
                 created_before=created_before,

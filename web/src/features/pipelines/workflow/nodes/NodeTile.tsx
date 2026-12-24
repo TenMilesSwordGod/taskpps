@@ -7,6 +7,7 @@ import { NodeActionsToolbar } from './NodeActionsToolbar';
 import { WORKFLOW_NODE_SIZES, WORKFLOW_TILE } from '../nodeMetrics';
 import { WorkflowNodeHoverCard } from './NodeHoverCard';
 import type { NodeHoverInfo } from '../nodeHover';
+import type { TaskStatus } from '@/types';
 
 type TileIcon = ComponentType<{
   className?: string;
@@ -32,6 +33,13 @@ interface NodeTileProps {
   selected?: boolean;
   /** 瓦片右下角的角标（如 when 条件标记） */
   badge?: ReactNode;
+  /**
+   * 2026-12：运行状态小条（挂在卡片下边框上）。
+   * 单独作为插槽传入，不写进 node.data，避免被 YAML 序列化。
+   */
+  runBadge?: ReactNode;
+  /** 2026-12：节点运行状态，仅用于运行中/失败卡片的静态/动效强调 */
+  runStatus?: TaskStatus;
   /** 额外的 data-* 属性（data-task-type / data-variant 等） */
   attrs?: Record<string, string | undefined>;
   /** 端口（Handle）节点 */
@@ -63,6 +71,8 @@ export function NodeTile({
   hoverInfo,
   selected,
   badge,
+  runBadge,
+  runStatus,
   attrs,
   handles,
   allowAddNext = true,
@@ -96,18 +106,29 @@ export function NodeTile({
           选中态按 n8n 用柔和光圈而不是粗描边；hover 不位移，保持画布稳定。 */}
       <div
         data-node-card="true"
+        data-run-status={runStatus}
         style={{ width: WORKFLOW_TILE.taskSize, height: WORKFLOW_TILE.taskSize }}
         className={cn(
-          'relative flex shrink-0 items-center justify-center rounded-[8px] border-[1.5px] bg-card transition-[border-color,box-shadow] duration-150',
+          'workflow-node-card relative flex shrink-0 items-center justify-center rounded-[8px] border-[1.5px] bg-card transition-[border-color,box-shadow] duration-150',
+          runStatus === 'running' && 'workflow-node-card--running',
           selected
             ? 'border-ring/50 ring-[6px] ring-ring/15'
-            : 'border-border',
+            : runStatus === 'running'
+              ? 'border-info/45'
+              : runStatus === 'failed'
+                ? 'border-destructive/45'
+                : 'border-border',
         )}
       >
         <span className={cn('flex items-center justify-center', iconClassName)}>
           <Icon className="size-10" strokeWidth={1.5} aria-hidden="true" />
         </span>
         {badge}
+        {runBadge ? (
+          // v2 (2026-12-24): 外层用 flex 去掉 inline 基线下方的空隙，让小条真正骑在卡片下边框上
+          // （像用户描述的电阻挂在边框线上）；-bottom-1 探出 4px，label 间隙为 6px，仍余 2px。
+          <div className="absolute -bottom-1 left-1/2 z-10 flex -translate-x-1/2">{runBadge}</div>
+        ) : null}
       </div>
 
       {/* 标签：与 n8n 一致放在卡片下方；v21 对齐 n8n 的 description：

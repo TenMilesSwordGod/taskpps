@@ -6,6 +6,8 @@ import { WorkflowHandle } from './WorkflowHandle';
 import { useReadOnly } from './ReadOnlyContext';
 import { applyCollapse } from '../collapse';
 import { NodeActionsToolbar } from './NodeActionsToolbar';
+import { useNodeRunState } from '../RunStatusContext';
+import { NodeRunBadge } from './NodeRunBadge';
 
 interface EditorSubPipelineNodeData {
   label?: string;
@@ -61,6 +63,7 @@ function SubPipelineHandles({ readOnly, hasPost }: { readOnly: boolean; hasPost:
  */
 function EditorSubPipelineNode({ id, data, selected }: { id: string; data: EditorSubPipelineNodeData; selected?: boolean }) {
   const readOnly = useReadOnly();
+  const runState = useNodeRunState(id);
   const label = data.label || 'SubPipeline';
   const strategy = data.executionStrategy || 'sequential';
   const maxParallel = data.maxConcurrentTasks;
@@ -121,6 +124,7 @@ function EditorSubPipelineNode({ id, data, selected }: { id: string; data: Edito
         <span className="min-w-0 shrink truncate text-[13px] font-semibold leading-[18px] text-foreground" title={label}>
           {label}
         </span>
+        {runState ? <NodeRunBadge state={runState} variant="inline" className="shrink-0" /> : null}
         {summaryText && (
           <span className="shrink-0 text-xs leading-4 text-muted-foreground">{summaryText}</span>
         )}
@@ -178,6 +182,7 @@ function EditorSubPipelineNode({ id, data, selected }: { id: string; data: Edito
         >
           {label}
         </span>
+        {runState ? <NodeRunBadge state={runState} variant="inline" className="shrink-0" /> : null}
         <span className="shrink-0 text-[11.5px] leading-4 text-muted-foreground">
           {strategyText}
         </span>

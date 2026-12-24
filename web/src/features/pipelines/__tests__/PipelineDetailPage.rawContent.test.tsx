@@ -46,6 +46,13 @@ const mockPipeline: PipelineDetail = {
   ],
 }
 
+// 2026-12：详情页新增最新执行/活跃 run 查询；本文件只测页面加载，隔离运行接口避免真实网络请求
+vi.mock('@/api/runs', () => ({
+  useLatestRun: () => ({ data: { items: [], total: 0 }, isLoading: false }),
+  useActiveRun: () => ({ data: { items: [], total: 0 }, isLoading: false }),
+  useRun: () => ({ data: undefined, isLoading: false }),
+}))
+
 vi.mock('@/api/pipelines', () => ({
   usePipelineById: () => ({ data: mockPipeline, isLoading: false }),
   usePipelineByFile: () => ({ data: undefined, isLoading: false }),

@@ -55,6 +55,8 @@ import { fitSubPipelineContainers } from './containerAutoFit';
 import { WorkflowActionsCtx, type WorkflowActions } from './WorkflowActionsContext';
 import AddNextNodeDialog from './AddNextNodeDialog';
 import { createTaskDefaults } from './taskDefaults';
+import { RunStatusCtx, type NodeRunState } from './RunStatusContext';
+import { NodeHoverCardSuppressCtx } from './nodes/NodeHoverCardContext';
 
 /**
  * 可编辑工作流画布组件
@@ -112,6 +114,18 @@ interface WorkflowEditorProps {
   /** dirty 状态变化回调，供父组件驱动"保存"按钮的 disabled 状态 */
   onDirtyChange?: (dirty: boolean) => void;
   readOnly?: boolean;
+  /**
+   * 2026-12：运行中只读锁。
+   * 与 readOnly（查看模式）区分：查看模式会随 pipeline prop 重建画布，
+   * 运行锁只禁用编辑交互，不重建画布，避免运行开始时冲掉用户尚未保存的草稿。
+   */
+  locked?: boolean;
+  /** 画布节点运行态（按节点 id），由流水线详情页从最新一次 run 映射而来；不写入 node.data */
+  runStates?: Record<string, NodeRunState>;
+  /** 点击节点状态小条的日志入口 */
+  onOpenRunLog?: (taskName: string) => void;
+  /** 日志弹窗等覆盖层打开时抑制节点悬浮卡，避免其 portal 盖在弹窗上 */
+  suppressHoverCards?: boolean;
   /**
    * v13 (2026-12-21，n8n 式画布)：双击节点 / 点击悬浮工具条「节点属性」时请求打开三栏详情。
    * 不直接复用 onNodeSelect：单击只负责选中（显示工具条），详情打开由父页面决定，
@@ -218,9 +232,15 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
   onGraphChange,
   onDirtyChange,
   readOnly = false,
+  locked = false,
+  runStates,
+  onOpenRunLog,
+  suppressHoverCards = false,
   onNodeOpenDetails,
   onRun,
 }, ref) {
+  // 交互是否锁死：查看模式与运行中只读锁都禁止编辑；查看模式另有「跟随 pipeline 重建」语义。
+  const interactionsLocked = readOnly || locked;
   const wrapperRef = useRef<HTMLDivElement>(null);
   const reactFlowInstanceRef = useRef<ReactFlowInstance | null>(null);
 
@@ -277,7 +297,7 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
   // 连线处理
   const onConnect: OnConnect = useCallback(
     (connection: Connection) => {
-      if (readOnly) return;
+      if (interactionsLocked) return;
       if (connection.source === connection.target) return;
 
       // bug #35 关联：连线改变 edges，需同步回传父组件 editEdges，
@@ -303,14 +323,14 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
       // v5 (2026-07): 连线属于内容变更，必须标记 dirty（否则保存按钮保持 disabled）
       setDirty(true);
     },
-    [readOnly, setEdges, edges, nodes, onGraphChange, setDirty],
+    [interactionsLocked, setEdges, edges, nodes, onGraphChange, setDirty],
   );
 
   // 节点变化处理 — 标记 dirty
   // 节点变化处理 — 标记 dirty
   const handleNodesChange: OnNodesChange = useCallback(
     (changes) => {
-      if (readOnly) {
+      if (interactionsLocked) {
         // v9 (2026-12): 只读模式仍需回写 dimensions/select 等被动变化，
         // 否则节点 measured 缺失 → MiniMap 过滤掉全部节点（查看模式白块根因），
         // 且这些变化不算内容修改，不应触发 dirty。
@@ -347,19 +367,19 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
       );
       if (hasContentChange) setDirty(true);
     },
-    [readOnly, onNodesChangeRaw, setNodes, setDirty],
+    [interactionsLocked, onNodesChangeRaw, setNodes, setDirty],
   );
 
   // 边变化处理 — 标记 dirty
   const handleEdgesChange = useCallback(
     (changes: Parameters<OnEdgesChange>[0]) => {
-      if (readOnly) return;
+      if (interactionsLocked) return;
       onEdgesChangeRaw(changes as never);
       // v6 (2026-07): 仅选中变化不算内容修改
       const hasContentChange = changes.some((c) => c.type !== 'select');
       if (hasContentChange) setDirty(true);
     },
-    [readOnly, onEdgesChangeRaw, setDirty],
+    [interactionsLocked, onEdgesChangeRaw, setDirty],
   );
 
   // 节点点击 → 选中
@@ -369,9 +389,9 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
   const handleNodeClick = useCallback(
     (_event: React.MouseEvent, node: Node) => {
       onNodeSelect(node.id);
-      if (!readOnly) onNodeOpenDetails?.(node.id);
+      if (!interactionsLocked) onNodeOpenDetails?.(node.id);
     },
-    [onNodeSelect, onNodeOpenDetails, readOnly],
+    [onNodeSelect, onNodeOpenDetails, interactionsLocked],
   );
 
   // 画布空白点击 → 取消选中 + 关闭右键菜单
@@ -389,6 +409,7 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
   const handleDrop = useCallback(
     (event: DragEvent) => {
       event.preventDefault();
+      if (interactionsLocked) return;
 
       const typeData = event.dataTransfer.getData('application/reactflow-type');
       const nodeTypeName = event.dataTransfer.getData('application/reactflow-node-type');
@@ -559,7 +580,7 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
 
       toast.success(`已添加节点: ${label || nodeTypeName}`);
     },
-    [setNodes, nodes, edges, onGraphChange, setDirty],
+    [interactionsLocked, setNodes, nodes, edges, onGraphChange, setDirty],
   );
 
   // === 右键菜单处理 ===
@@ -568,7 +589,7 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
   const handleNodeContextMenu: NodeMouseHandler = useCallback(
     (event, node) => {
       event.preventDefault();
-      if (readOnly) return;
+      if (interactionsLocked) return;
 
       setContextMenu({
         open: true,
@@ -579,13 +600,13 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
         nodeType: node.type ?? undefined,
       });
     },
-    [readOnly],
+    [interactionsLocked],
   );
 
   const handlePaneContextMenu = useCallback(
     (event: React.MouseEvent | MouseEvent) => {
       event.preventDefault();
-      if (readOnly) return;
+      if (interactionsLocked) return;
 
       setContextMenu({
         open: true,
@@ -594,7 +615,7 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
         type: 'pane',
       });
     },
-    [readOnly],
+    [interactionsLocked],
   );
 
   const handleCloseContextMenu = useCallback(() => {
@@ -628,7 +649,7 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
   // 原实现只在画布交互层禁用拖拽/连线，键盘删除仍可触发，属于只读漏洞。
   const handleKeyDown = useCallback(
     (event: React.KeyboardEvent) => {
-      if (readOnly) return;
+      if (interactionsLocked) return;
       if ((event.key === 'Delete' || event.key === 'Backspace') && selectedNodeId) {
         const node = nodes.find(n => n.id === selectedNodeId);
         // 不允许删除哨兵节点（Start/End/Pipeline）
@@ -638,7 +659,7 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
         }
       }
     },
-    [readOnly, selectedNodeId, nodes, handleDeleteNode],
+    [interactionsLocked, selectedNodeId, nodes, handleDeleteNode],
   );
 
   // 折叠/展开节点
@@ -1023,26 +1044,27 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
    */
   const handleNodeDoubleClick = useCallback(
     (_event: React.MouseEvent, node: Node) => {
-      if (readOnly) return;
+      if (interactionsLocked) return;
       if (node.type === 'editorStartEnd') return;
       onNodeSelect(node.id);
       onNodeOpenDetails?.(node.id);
     },
-    [readOnly, onNodeSelect, onNodeOpenDetails],
+    [interactionsLocked, onNodeSelect, onNodeOpenDetails],
   );
 
   // v13: 节点悬浮工具条动作统一走 context，避免往 node.data 塞函数
   const actions = useMemo<WorkflowActions>(
     () => ({
-      readOnly,
+      readOnly: interactionsLocked,
       deleteNode: handleDeleteNode,
       openProperties: (nodeId: string) => {
         onNodeSelect(nodeId);
         onNodeOpenDetails?.(nodeId);
       },
       openAddNext: (nodeId: string) => setAddNextSourceId(nodeId),
+      openRunLog: (taskName: string) => onOpenRunLog?.(taskName),
     }),
-    [readOnly, handleDeleteNode, onNodeSelect, onNodeOpenDetails],
+    [interactionsLocked, handleDeleteNode, onNodeSelect, onNodeOpenDetails, onOpenRunLog],
   );
 
   const addNextSource = useMemo(
@@ -1076,8 +1098,10 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
     >
       {/* 画布区域（v9 2026-12: 工具栏浮层 + 画布整体作为相对定位容器，占满剩余高度） */}
       <div className="relative min-h-0 flex-1">
-        <ReadOnlyCtx.Provider value={readOnly}>
+        <ReadOnlyCtx.Provider value={interactionsLocked}>
         <WorkflowActionsCtx.Provider value={actions}>
+        <RunStatusCtx.Provider value={runStates}>
+        <NodeHoverCardSuppressCtx.Provider value={suppressHoverCards}>
         <ReactFlow
           nodes={syncedNodes}
           edges={edges}
@@ -1101,8 +1125,9 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
             // v22: n8n 连线交互热区为 40px，细线更容易 hover/点选（视觉宽度仍 2px 补偿）
             interactionWidth: 40,
           }}
-          nodesDraggable={!readOnly}
-          nodesConnectable={!readOnly}
+          nodesDraggable={!interactionsLocked}
+          nodesConnectable={!interactionsLocked}
+          // 运行锁只禁止编辑，仍允许选中节点查看定位；查看模式保持原有不可选语义
           elementsSelectable={!readOnly}
           isValidConnection={isValidConnection}
         >
@@ -1138,6 +1163,8 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
           )}
           <CanvasZoomReadout canvasRef={wrapperRef} />
         </ReactFlow>
+        </NodeHoverCardSuppressCtx.Provider>
+        </RunStatusCtx.Provider>
         </WorkflowActionsCtx.Provider>
 
         </ReadOnlyCtx.Provider>
@@ -1149,7 +1176,7 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
           className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-end gap-3 p-4"
         >
           <div className="pointer-events-auto flex flex-col items-center gap-0.5 rounded-full border border-border/70 bg-background/80 p-1 shadow-[var(--shadow-soft)] backdrop-blur-xl">
-            {!readOnly && (
+            {!interactionsLocked && (
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
@@ -1179,7 +1206,7 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
               </TooltipTrigger>
               <TooltipContent>适应窗口</TooltipContent>
             </Tooltip>
-            {!readOnly && (
+            {!interactionsLocked && (
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
@@ -1196,7 +1223,7 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
               </Tooltip>
             )}
           </div>
-          {!readOnly && isDirty && (
+          {!interactionsLocked && isDirty && (
             <span
               role="status"
               className="pointer-events-auto inline-flex h-8 items-center gap-1.5 self-start rounded-full border border-border/70 bg-background/80 px-3 text-xs font-medium text-foreground shadow-[var(--shadow-soft)] backdrop-blur-xl"
@@ -1208,7 +1235,7 @@ const WorkflowEditor = forwardRef<WorkflowEditorRef, WorkflowEditorProps>(functi
         </div>
 
         {/* v13: 底部居中 n8n 式 Execute 胶囊；由父页面的触发运行处理器统一守卫 dirty */}
-        {onRun && (
+        {onRun && !locked && (
           <div className="pointer-events-none absolute inset-x-0 bottom-4 z-20 flex justify-center">
             <Button
               type="button"

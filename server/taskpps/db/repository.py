@@ -32,6 +32,7 @@ def _build_run_filter_conditions(
     project_id: str | None = None,
     pipeline_file: str | None = None,
     definition_id: str | None = None,
+    active: bool | None = None,
     search: str | None = None,
     created_after: datetime | None = None,
     created_before: datetime | None = None,
@@ -50,6 +51,10 @@ def _build_run_filter_conditions(
         conditions.append(PipelineRun.project_id == project_id)
     if definition_id:
         conditions.append(PipelineRun.definition_id == definition_id)
+    # 为什么用 active 而不是让前端分别查 pending / running：
+    # 页面只需要判断“这条流水线是否还有活跃运行”来锁定编辑，一次查询即可，避免前端并发发两次请求。
+    if active:
+        conditions.append(PipelineRun.status.in_([RunStatus.PENDING, RunStatus.RUNNING]))
     if search and search.strip():
         pattern = f"%{search.strip()}%"
         # 项目名不在 runs 表内，用子查询匹配，保证关键字搜索覆盖与页面展示一致的字段
@@ -145,6 +150,7 @@ class RunRepository:
         project_id: str | None = None,
         pipeline_file: str | None = None,
         definition_id: str | None = None,
+        active: bool | None = None,
         search: str | None = None,
         created_after: datetime | None = None,
         created_before: datetime | None = None,
@@ -156,6 +162,7 @@ class RunRepository:
             project_id=project_id,
             pipeline_file=pipeline_file,
             definition_id=definition_id,
+            active=active,
             search=search,
             created_after=created_after,
             created_before=created_before,
@@ -172,6 +179,7 @@ class RunRepository:
         limit: int = 50,
         pipeline_file: str | None = None,
         definition_id: str | None = None,
+        active: bool | None = None,
         offset: int = 0,
         search: str | None = None,
         created_after: datetime | None = None,
@@ -184,6 +192,7 @@ class RunRepository:
             project_id=project_id,
             pipeline_file=pipeline_file,
             definition_id=definition_id,
+            active=active,
             search=search,
             created_after=created_after,
             created_before=created_before,

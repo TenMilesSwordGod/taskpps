@@ -13,6 +13,8 @@ export interface WorkflowActions {
   deleteNode: (nodeId: string) => void;
   openProperties: (nodeId: string) => void;
   openAddNext: (nodeId: string) => void;
+  /** 2026-12：打开某任务的运行日志（居中弹窗），由父页面提供 */
+  openRunLog: (taskName: string) => void;
 }
 
 const noop = () => {};
@@ -23,6 +25,7 @@ export const WorkflowActionsCtx = createContext<WorkflowActions>({
   deleteNode: noop,
   openProperties: noop,
   openAddNext: noop,
+  openRunLog: noop,
 });
 
 export function useWorkflowActions(): WorkflowActions {

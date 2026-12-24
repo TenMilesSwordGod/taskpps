@@ -1,9 +1,10 @@
-import { useState, type ComponentType, type ReactNode } from 'react';
+import { useContext, useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card';
 import { Separator } from '@/components/ui/separator';
 import { cn } from '@/lib/utils';
 import type { NodeHoverInfo } from '../nodeHover';
+import { NodeHoverCardSuppressCtx } from './NodeHoverCardContext';
 
 /**
  * 节点悬浮信息卡（v24 2026-12-22，用户反馈）
@@ -28,9 +29,38 @@ export function WorkflowNodeHoverCard({ info, children }: WorkflowNodeHoverCardP
   const Icon: ComponentType<{ className?: string; strokeWidth?: number | string; 'aria-hidden'?: boolean | 'true' | 'false' }> = info.icon;
   const hasBody = Boolean(info.code) || (info.rows?.length ?? 0) > 0;
   const [open, setOpen] = useState(false);
+  const suppressed = useContext(NodeHoverCardSuppressCtx);
+  // 弹窗打开时立即收起已显示的悬浮卡；否则即使 pointerdown 已收起，仍可能因指针停留而重新打开
+  useEffect(() => {
+    if (suppressed) setOpen(false);
+  }, [suppressed]);
+  /**
+   * 2026-12：点击节点状态小条打开居中日志弹窗时，指针仍停在节点上；
+   * 旧实现 pointerdown 收起后 Radix 会因指针未离开而重新打开悬浮卡，
+   * 且悬浮卡 portal 晚于 Dialog 挂载，导致它盖在弹窗上并抢走 Esc（首次 Esc 只关悬浮卡）。
+   * 这里在 pointerdown 后抑制重新打开，直到指针真正离开节点。
+   */
+  const suppressReopenRef = useRef(false);
   return (
-    <HoverCard open={open} onOpenChange={setOpen} openDelay={280} closeDelay={120}>
-      <HoverCardTrigger asChild onPointerDownCapture={() => setOpen(false)}>
+    <HoverCard
+      open={open && !suppressed}
+      onOpenChange={(next) => {
+        if (next && (suppressReopenRef.current || suppressed)) return;
+        setOpen(next);
+      }}
+      openDelay={280}
+      closeDelay={120}
+    >
+      <HoverCardTrigger
+        asChild
+        onPointerDownCapture={() => {
+          suppressReopenRef.current = true;
+          setOpen(false);
+        }}
+        onPointerLeave={() => {
+          suppressReopenRef.current = false;
+        }}
+      >
         {children}
       </HoverCardTrigger>
       <HoverCardContent

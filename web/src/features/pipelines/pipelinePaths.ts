@@ -45,6 +45,15 @@ export function fileDetailUrl(projectId: string | null, filePath: string): strin
 }
 
 /**
+ * 合法流水线详情路由（definition_id 路径）。
+ * 2026-12：触发运行成功后统一跳到这里，避免各触发入口各自拼 URL 导致新旧路由混用；
+ * encodeURIComponent 防止 definition_id 中的异常字符破坏路径。
+ */
+export function pipelineDetailUrl(projectId: string | null, definitionId: string): string {
+  return `${projectUrl(projectId)}/pipelines/${encodeURIComponent(definitionId)}`
+}
+
+/**
  * 流水线路由：合法定义沿用 definition_id，非法 YAML 无 definition_id 时走文件模式。
  * 保持既有详情 URL 形态，避免已收藏链接/测试失效。
  */
@@ -55,7 +64,7 @@ export function pipelineUrl(
   if (pipeline.valid === false || !pipeline.id) {
     return fileDetailUrl(projectId, pipeline.file)
   }
-  return `${projectUrl(projectId)}/pipelines/${encodeURIComponent(pipeline.id)}`
+  return pipelineDetailUrl(projectId, pipeline.id)
 }
 
 /**

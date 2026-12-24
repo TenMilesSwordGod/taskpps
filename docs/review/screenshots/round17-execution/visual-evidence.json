@@ -1,0 +1,389 @@
+{
+  "schemaVersion": "uizze.visual-evidence.v1",
+  "scope": "执行状态节点小条、SubPipeline 分组汇总、运行中强调、页头运行日志入口与居中日志弹窗的画风精修（V27 → V28，Web 1440×900 / 1280×800，light/dark）",
+  "platform": "web",
+  "sources": [
+    {
+      "path": "../../../../web/src/features/pipelines/PipelineDetailPage.tsx",
+      "sha256": "7ba74d77c907c02937d4ebcb06f673993c2db752743347f0fd5847b6a1192165"
+    },
+    {
+      "path": "../../../../web/src/features/pipelines/usePipelineExecution.ts",
+      "sha256": "dcab94808fb15761a86dbbd0afc94feecb2bba3f2a1550be603aa5085593e2ed"
+    },
+    {
+      "path": "../../../../web/src/features/pipelines/executionRunStates.ts",
+      "sha256": "10bf68902118dc9efbdd61e7930b4246c88a2609205e2ae8f96dedbd125d7aa4"
+    },
+    {
+      "path": "../../../../web/src/features/pipelines/workflow/WorkflowEditor.tsx",
+      "sha256": "6112aeab78c20c37354bff52dc7a131e03e2ec00e88d6d2cc396ad03fcb6b398"
+    },
+    {
+      "path": "../../../../web/src/features/pipelines/workflow/RunStatusContext.ts",
+      "sha256": "fdb13fe366359d8eed6207c4fdef2bf3d61fbd8c3a4a92cee833dc5b925eedd4"
+    },
+    {
+      "path": "../../../../web/src/features/pipelines/workflow/WorkflowActionsContext.ts",
+      "sha256": "285afb56221227c9bddb67b3b4eeec38d85c2cec6a3ffb542f9dc2b25dc40451"
+    },
+    {
+      "path": "../../../../web/src/features/pipelines/workflow/workflow.css",
+      "sha256": "385213d924f0486fd95a710a40004901bd1e2ed188df6d8c4f13ae2f03b44030"
+    },
+    {
+      "path": "../../../../web/src/features/pipelines/workflow/nodeMetrics.ts",
+      "sha256": "958b11def39f5026d26340669ec2448d4beede7ab46961b4af963ddc690b8227"
+    },
+    {
+      "path": "../../../../web/src/features/pipelines/workflow/nodes/NodeRunBadge.tsx",
+      "sha256": "1385ef87a3b330655c4b6e39511f9e7969c03fe7158aceccf9a67f5d6bfb4048"
+    },
+    {
+      "path": "../../../../web/src/features/pipelines/workflow/nodes/runDuration.ts",
+      "sha256": "430539f8a07a7acceb6f0cef6ef954e50838ca90b7645cd848a16a48b473b3d3"
+    },
+    {
+      "path": "../../../../web/src/features/pipelines/workflow/nodes/NodeTile.tsx",
+      "sha256": "1d1eca748feaba3e9f292078c8b4c4e84e4f94c9bef670048fa931a9022116b6"
+    },
+    {
+      "path": "../../../../web/src/features/pipelines/workflow/nodes/EditorTaskNode.tsx",
+      "sha256": "9d2210c466c97e1454c6009b113d2180c4d822233169e31cc98df3ce685e582c"
+    },
+    {
+      "path": "../../../../web/src/features/pipelines/workflow/nodes/EditorSubPipelineNode.tsx",
+      "sha256": "ebd1bb19dd8f8ce50597ba522f8e819600c140398273e20dffe5d3a3be0d0d8a"
+    },
+    {
+      "path": "../../../../web/src/features/pipelines/workflow/nodes/NodeHoverCard.tsx",
+      "sha256": "980e3d3a4a51104033619bca559b19449757a33737fd38d0b9b4546598d52941"
+    },
+    {
+      "path": "../../../../web/src/features/pipelines/workflow/nodes/NodeHoverCardContext.ts",
+      "sha256": "b7a2b7279a17a4212127de433f0983c31958201693347329c334fc85c6bb26ff"
+    },
+    {
+      "path": "../../../../web/src/features/pipelines/YamlEditor.tsx",
+      "sha256": "3b85d9f3ffed9cd95f0e6f574d4be36bf7cd5d9678d045202546f2679d587556"
+    },
+    {
+      "path": "../../../../web/src/features/runs/ExecutionLogDialog.tsx",
+      "sha256": "3dea6fd62702639df5ce22a8c2f700c494349a13694d634e344b7c29795f4269"
+    },
+    {
+      "path": "../../../../web/src/features/runs/mergeTaskStatuses.ts",
+      "sha256": "34d0a8c42372674188fef11ab883ad8eb6f6d7805609ee0bd830462cef402a68"
+    },
+    {
+      "path": "../../../../web/src/features/runs/runTime.ts",
+      "sha256": "c60981f02c6d993681b04983168fbda57c7f22151a3610da597d3d10fafe5ca1"
+    },
+    {
+      "path": "../../../../web/src/features/runs/hooks/useSSELogs.ts",
+      "sha256": "0bd5ef7abaec01c9d9311f2f159c9c8916160375b2c6a09f64766284d1aabec7"
+    },
+    {
+      "path": "../../../../web/src/components/TriggerRunModal.tsx",
+      "sha256": "903704f18461fa92d5085f0d33d8d3faa5b7c38fec603bbc8f01f17c7da848b8"
+    },
+    {
+      "path": "../../../../web/src/components/app/status-badge.tsx",
+      "sha256": "8c73db0837d89125b84229b70b182f30446ee820accc1665a94bc250e298f43e"
+    },
+    {
+      "path": "../../../../web/src/index.css",
+      "sha256": "eff4f37edf26cec76c2a3f8ba8cb8697e32d17cc84737e7ed38dec260d8c109d"
+    },
+    {
+      "path": "../../../../web/src/features/pipelines/pipelinePaths.ts",
+      "sha256": "2964ac1ebb06f99cb64b565a3f7dbcfef22cf88d82ef5c0f3f33afc99f09d688"
+    }
+  ],
+  "comparison": "existing-system",
+  "requiredChecks": [
+    {
+      "id": "light-running",
+      "kind": "visual"
+    },
+    {
+      "id": "light-finished",
+      "kind": "visual"
+    },
+    {
+      "id": "light-node-log",
+      "kind": "interaction"
+    },
+    {
+      "id": "light-all-log",
+      "kind": "interaction"
+    },
+    {
+      "id": "dark-finished",
+      "kind": "visual"
+    },
+    {
+      "id": "dark-node-log",
+      "kind": "visual"
+    },
+    {
+      "id": "width-1280",
+      "kind": "visual"
+    },
+    {
+      "id": "modal-1280",
+      "kind": "visual"
+    },
+    {
+      "id": "hover-expanded",
+      "kind": "interaction"
+    },
+    {
+      "id": "dark-hover",
+      "kind": "visual"
+    },
+    {
+      "id": "reduced-motion",
+      "kind": "visual"
+    }
+  ],
+  "checks": [
+    {
+      "id": "light-running",
+      "status": "pass",
+      "state": "运行中（prepare.install 运行中，其余排队）",
+      "observed": "Task 小条改为居中骑在卡片下边框的中性细边嵌入件：无阴影、无状态色描边，成功/排队标签为中性文字、耗时全对比度中性；运行中仅保留蓝色图标/文字、卡片单层低透明 outline 呼吸，去掉外圈；组头为无容器 inline 状态；页头「运行日志」为 ghost 操作；锁定提示与禁用态正常，无横向溢出。",
+      "environment": {
+        "kind": "browser",
+        "name": "Chromium (Playwright)",
+        "width": 1440,
+        "height": 900
+      },
+      "artifacts": [
+        {
+          "path": "02-running-light.png",
+          "kind": "image",
+          "sha256": "dad7f0362c7b3cf54188509bb583a910e252b842db07fabc17179647b33b2bad"
+        }
+      ]
+    },
+    {
+      "id": "light-finished",
+      "status": "pass",
+      "state": "结束态（成功/跳过状态叠加、画布可编辑）",
+      "observed": "成功节点使用中性文本 + 绿色对勾图标，不再出现绿色文字/彩色描边胶囊墙；小条无阴影、背景与卡片一致，组头 inline 状态与策略同排；节点名称仍是主层级；无遮挡、无溢出。",
+      "environment": {
+        "kind": "browser",
+        "name": "Chromium (Playwright)",
+        "width": 1440,
+        "height": 900
+      },
+      "artifacts": [
+        {
+          "path": "03-finished-light.png",
+          "kind": "image",
+          "sha256": "9fa9f337a6be13ccacbef0727940b795e3d7b0965771792516e2bc08bde88745"
+        }
+      ]
+    },
+    {
+      "id": "light-node-log",
+      "status": "pass",
+      "state": "点击节点小条打开居中日志弹窗并预筛选任务",
+      "observed": "弹窗标题 20px 与应用 Dialog 一致、头部 pr-12 对齐 FormDialog；弹窗居中，筛选 chip 为 build.compile，日志 11 / 66 行可见；不出现悬浮节点卡遮挡，Esc 可一次关闭。",
+      "steps": [
+        "详情页触发运行并等待结束",
+        "点击 build.compile 节点的小条",
+        "确认弹窗标题、任务筛选与日志内容",
+        "按 Esc 关闭弹窗"
+      ],
+      "environment": {
+        "kind": "browser",
+        "name": "Chromium (Playwright)",
+        "width": 1440,
+        "height": 900
+      },
+      "artifacts": [
+        {
+          "path": "04-node-log-modal-light.png",
+          "kind": "image",
+          "sha256": "8a6e77875b5431809db61c312840c0d1bf4da7255d2fbfc03c3267ca2a376ef2"
+        }
+      ]
+    },
+    {
+      "id": "light-all-log",
+      "status": "pass",
+      "state": "顶部「运行日志」ghost 入口打开全部任务日志",
+      "observed": "页头「运行日志」不再带描边，与「导出」同级；弹窗内显示按任务过滤与 66 / 66 行全部日志，虚拟列表贴底显示末尾任务输出。",
+      "steps": [
+        "点击页头「运行日志」",
+        "确认弹窗为全部任务视图与行数",
+        "按 Esc 关闭"
+      ],
+      "environment": {
+        "kind": "browser",
+        "name": "Chromium (Playwright)",
+        "width": 1440,
+        "height": 900
+      },
+      "artifacts": [
+        {
+          "path": "05-all-log-modal-light.png",
+          "kind": "image",
+          "sha256": "cbbdc2edd7a3ae4b467272025a38e3ad132902bc86f363445c20bc7a5ba0848a"
+        }
+      ]
+    },
+    {
+      "id": "dark-finished",
+      "status": "pass",
+      "state": "深色主题结束态节点状态",
+      "observed": "深色 token 下小条为卡片同色背景 + 中性 hairline 边框，成功图标保留绿色但标签/耗时为中性；组头 inline 状态与 ghost 日志入口不抢主操作；无彩色胶囊墙或阴影。",
+      "environment": {
+        "kind": "browser",
+        "name": "Chromium (Playwright)",
+        "width": 1440,
+        "height": 900
+      },
+      "artifacts": [
+        {
+          "path": "07-finished-dark.png",
+          "kind": "image",
+          "sha256": "6de85748e002ac498c51405e57b1cade5ab4726386e5afdd18c20478c85e3e9a"
+        }
+      ]
+    },
+    {
+      "id": "dark-node-log",
+      "status": "pass",
+      "state": "深色主题节点日志弹窗",
+      "observed": "深色弹窗头部与深色终端层次清晰；标题、元信息、筛选 chip 与日志正文可读；无悬浮卡遮挡。",
+      "environment": {
+        "kind": "browser",
+        "name": "Chromium (Playwright)",
+        "width": 1440,
+        "height": 900
+      },
+      "artifacts": [
+        {
+          "path": "08-node-log-modal-dark.png",
+          "kind": "image",
+          "sha256": "170bb5df9c48e007c42204d1c5a34c5875856196018a5bd13592ef8fa6c3b22b"
+        }
+      ]
+    },
+    {
+      "id": "width-1280",
+      "status": "pass",
+      "state": "1280×800 结束态画布与节点状态",
+      "observed": "0 横向溢出；小条底部 423.47、卡片底部 421.29、label top 425.65（均屏幕 px），小条探出 3px 骑在边框上、与 label 仍余 2px，badgeOverlapsLabel=false；组头状态与策略完整显示。",
+      "environment": {
+        "kind": "browser",
+        "name": "Chromium (Playwright)",
+        "width": 1280,
+        "height": 800
+      },
+      "artifacts": [
+        {
+          "path": "09-finished-light-1280.png",
+          "kind": "image",
+          "sha256": "7e4ed42259a76609be96318b9e28f66fb9dd92400b84f4fe0e14db9a063783d9"
+        },
+        {
+          "path": "09-finished-dark-1280.png",
+          "kind": "image",
+          "sha256": "fc6a4e7b165078beb697236f766983ca610d42823cfbf03192896674e4cb01b9"
+        }
+      ]
+    },
+    {
+      "id": "modal-1280",
+      "status": "pass",
+      "state": "1280×800 居中日志弹窗",
+      "observed": "弹窗 1120×656，左右各 80px、上下各 72px；light/dark 均不超出视口。",
+      "environment": {
+        "kind": "browser",
+        "name": "Chromium (Playwright)",
+        "width": 1280,
+        "height": 800
+      },
+      "artifacts": [
+        {
+          "path": "10-log-modal-light-1280.png",
+          "kind": "image",
+          "sha256": "b14e72ad878f5637fd860c275fb4d9461a456bad6e8544af48fd40c827840530"
+        },
+        {
+          "path": "10-log-modal-dark-1280.png",
+          "kind": "image",
+          "sha256": "39fe793669ae06c2cba8bd00344972bc1309eb79e6aaac5dc1bf0649431b8891"
+        }
+      ]
+    },
+    {
+      "id": "hover-expanded",
+      "status": "pass",
+      "state": "hover 节点小条：横向展开露出「日志」",
+      "observed": "hover 后宽度由 63.5px 展开到 112.26px，文本为「成功 4.0s 日志」；hover card 计数 0（按 Esc 关闭悬浮卡后截图），按钮无阴影、非彩色描边；focus-visible 同样展开。",
+      "steps": [
+        "打开结束态详情页",
+        "hover build.compile 状态小条并等待展开",
+        "按 Esc 关闭节点悬浮信息卡",
+        "截图并读取按钮宽度与文本"
+      ],
+      "environment": {
+        "kind": "browser",
+        "name": "Chromium (Playwright)",
+        "width": 1440,
+        "height": 900
+      },
+      "artifacts": [
+        {
+          "path": "hover-clean-light-1440.png",
+          "kind": "image",
+          "sha256": "cf998b73f2bb10f4d90bab441614861a1e37f2e8c24100eaa716b2fa6f95ff95"
+        }
+      ]
+    },
+    {
+      "id": "dark-hover",
+      "status": "pass",
+      "state": "深色主题 hover 展开小条",
+      "observed": "深色下展开后的日志入口仍可见；按钮背景为深色卡片、边框中性、无阴影，与流水线深色画布一致。",
+      "environment": {
+        "kind": "browser",
+        "name": "Chromium (Playwright)",
+        "width": 1440,
+        "height": 900
+      },
+      "artifacts": [
+        {
+          "path": "hover-clean-dark-1440.png",
+          "kind": "image",
+          "sha256": "db3b02ae685379e01605302be14e761faffbf51a109aa21be7788ca893e6853e"
+        }
+      ]
+    },
+    {
+      "id": "reduced-motion",
+      "status": "pass",
+      "state": "运行中动画与 reduced-motion",
+      "observed": "no-preference 下卡片 animation=workflow-running-outline、spinner animation=spin；reduce 下两者 animation=none，outline 保留 static solid（16% info），运行态仍可识别。",
+      "environment": {
+        "kind": "browser",
+        "name": "Chromium (Playwright)",
+        "width": 1440,
+        "height": 900
+      },
+      "artifacts": [
+        {
+          "path": "reduced-motion-running-light.png",
+          "kind": "image",
+          "sha256": "870e31c8780ffdf946aa9e0913b4eac96974fde413c42ad8cfa1e3e0949e9bc0"
+        }
+      ]
+    }
+  ],
+  "unresolved": []
+}

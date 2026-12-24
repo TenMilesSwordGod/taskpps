@@ -207,7 +207,19 @@ export function useSSELogs(runId: string | undefined) {
   }, [cancelPendingFlush, flushPendingLogs, scheduleLogFlush]);
 
   useEffect(() => {
-    if (!runId) return;
+    // 2026-12：流水线详情页会在「同一次执行结束 / 日志弹窗开关」时切换 runId，
+    // 旧实现不在 runId 变化时清空 logs/taskStatusMap，重连后服务端从 position 0
+    // 重发全部日志，造成同屏重复行或把上一 run 的状态带到新 run。统一在切换时作废旧状态。
+    cancelPendingFlush();
+    pendingLogsRef.current = [];
+    setLogs([]);
+    setTaskStatusMap({});
+    setConnected(false);
+    if (!runId) {
+      setStreamState('idle');
+      return;
+    }
+    setStreamState('connecting');
     connect();
 
     return () => {

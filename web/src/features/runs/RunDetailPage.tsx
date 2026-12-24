@@ -60,9 +60,11 @@ import ArtifactsDrawer from './ArtifactsDrawer';
 import { useSSELogs } from './hooks/useSSELogs';
 import { mergePhaseAndTaskLogs, parsePhaseLogEntries } from './consoleLog';
 import { stripTerminalControl } from './logText';
-import type { RunResponse, TaskStatus, TaskYAML } from '@/types';
+import type { RunResponse, TaskYAML } from '@/types';
 import type { LogEntry } from './hooks/useSSELogs';
 import { cn } from '@/lib/utils';
+import { mergeTaskStatuses } from './mergeTaskStatuses';
+import { formatRunDurationMs } from './runTime';
 
 /** 计算任务进度 */
 function calcProgress(run: RunResponse | undefined) {
@@ -74,42 +76,6 @@ function calcProgress(run: RunResponse | undefined) {
     else if (t.status === 'running') running++;
   }
   return { done, total: run.tasks.length, failed, running };
-}
-
-/** 终态任务状态集合 */
-const TERMINAL_TASK_STATUS: Record<string, boolean> = {
-  success: true, failed: true, skipped: true, cancelled: true,
-};
-
-/**
- * 将 SSE 推送的任务状态合并到 run 数据中。
- * Issue #61: useRun 每 3s refetch 会覆盖 queryClient 缓存中的 SSE 更新，
- * 因此在组件层用 useMemo 重新合并，确保 UI 始终反映最新状态。
- * 防护：服务端已是终态时不回退到非终态的 SSE 状态（SSE 断连重连期间可能过期）。
- */
-function mergeTaskStatuses(run: RunResponse | undefined, statusMap: Record<string, TaskStatus>): RunResponse | undefined {
-  if (!run || !statusMap || !Object.keys(statusMap).length) return run;
-  let changed = false;
-  const tasks = run.tasks.map((t) => {
-      const newStatus = statusMap[t.task_name];
-      if (!newStatus || newStatus === t.status) return t;
-      // Issue #99: 服务端已是终态时，不回退到任何 SSE 状态（含过期的终态），
-      // 避免手动切换最终版本后，陈旧 SSE 覆盖任务状态。
-      if (TERMINAL_TASK_STATUS[t.status]) return t;
-      changed = true;
-      return { ...t, status: newStatus };
-    });
-  return changed ? { ...run, tasks } : run;
-}
-
-/** 把毫秒格式化为 mm:ss / hh:mm:ss */
-function formatDuration(ms: number): string {
-  const total = Math.floor(ms / 1000);
-  const h = Math.floor(total / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  const s = total % 60;
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return h > 0 ? `${pad(h)}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
 }
 
 /**
@@ -467,7 +433,7 @@ export default function RunDetailPage() {
                       >
                         <span>耗时</span>
                         <span className="font-mono tabular-nums text-foreground/80">
-                          {formatDuration(durationMs)}
+                          {formatRunDurationMs(durationMs)}
                         </span>
                       </span>
                     </TooltipTrigger>

@@ -54,14 +54,19 @@ async def test_create_run(app, setup_project, tmp_project, db_engine):
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         headers = await register_and_auth_headers(client)
+        definition_id = await resolve_def_id(client, "deploy.yaml")
         response = await client.post(
             "/api/runs/",
-            json={"definition_id": await resolve_def_id(client, "deploy.yaml"), "params": {}},
+            json={"definition_id": definition_id, "params": {}},
             headers=headers,
         )
         assert response.status_code in (200, 201)
         data = response.json()
         assert "id" in data
+        # 2026-12：触发成功后前端要跳转到被触发流水线详情页；运行历史页的触发弹窗
+        # 没有项目上下文，需要创建接口把 project_id / definition_id 一并带回。
+        assert data["definition_id"] == definition_id
+        assert data["project_id"] is not None
 
 
 @pytest.mark.asyncio
@@ -216,6 +221,57 @@ async def test_list_runs_filter(app, setup_project, tmp_project, db_engine):
         items = data["items"]
         for item in items:
             assert item["pipeline_name"] == "deploy"
+
+
+@pytest.mark.asyncio
+async def test_list_runs_filter_definition_id_and_active(app, setup_project, tmp_project, db_engine):
+    """运行列表支持按 definition_id 与活跃态过滤：详情页据此显示最新执行并判定只读锁。"""
+    import taskpps.config as cfg
+    from taskpps.db.engine import get_session_factory
+    from taskpps.db.repository import RunRepository
+    from taskpps.models.run import RunStatus
+
+    cfg.set_project_root(tmp_project)
+    cfg._settings = None
+    cfg.load_settings(str(tmp_project / "taskpps.yaml"))
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        headers = await register_and_auth_headers(client)
+        deploy_def = await resolve_def_id(client, "deploy.yaml")
+        simple_def = await resolve_def_id(client, "simple.yaml")
+        deploy_resp = await client.post(
+            "/api/runs/",
+            json={"definition_id": deploy_def, "params": {}},
+            headers=headers,
+        )
+        simple_resp = await client.post(
+            "/api/runs/",
+            json={"definition_id": simple_def, "params": {}},
+            headers=headers,
+        )
+        deploy_run_id = deploy_resp.json()["id"]
+        simple_run_id = simple_resp.json()["id"]
+
+        async with get_session_factory()() as session:
+            repo = RunRepository(session)
+            await repo.update_run_status(deploy_run_id, RunStatus.RUNNING)
+            await repo.update_run_status(simple_run_id, RunStatus.SUCCESS)
+            await session.commit()
+
+        filtered = await client.get("/api/runs/", params={"definition_id": deploy_def, "active": "true"})
+        assert filtered.status_code == 200
+        body = filtered.json()
+        assert body["total"] == 1
+        assert [item["id"] for item in body["items"]] == [deploy_run_id]
+
+        finished = await client.get("/api/runs/", params={"definition_id": simple_def, "active": "true"})
+        assert finished.status_code == 200
+        assert finished.json()["total"] == 0
+
+        by_def = await client.get("/api/runs/", params={"definition_id": simple_def, "limit": 1})
+        assert by_def.status_code == 200
+        assert [item["id"] for item in by_def.json()["items"]] == [simple_run_id]
 
 
 @pytest.mark.asyncio

@@ -1,0 +1,66 @@
+[
+  {
+    "theme": "light",
+    "metrics": {
+      "overflowX": 0,
+      "card": {
+        "bottom": 421.2879638671875,
+        "height": 69.72479248046875
+      },
+      "badge": {
+        "top": 410.3934326171875,
+        "bottom": 423.46685791015625,
+        "width": 63.505859375,
+        "height": 13.07342529296875
+      },
+      "label": {
+        "top": 425.645751953125,
+        "bottom": 454.69775390625
+      },
+      "badgeOverlapsLabel": false
+    },
+    "modalMetrics": {
+      "left": 80,
+      "top": 72,
+      "width": 1120,
+      "height": 656,
+      "viewport": {
+        "w": 1280,
+        "h": 800
+      }
+    },
+    "errors": []
+  },
+  {
+    "theme": "dark",
+    "metrics": {
+      "overflowX": 0,
+      "card": {
+        "bottom": 421.2879638671875,
+        "height": 69.72479248046875
+      },
+      "badge": {
+        "top": 410.3934326171875,
+        "bottom": 423.46685791015625,
+        "width": 63.505859375,
+        "height": 13.07342529296875
+      },
+      "label": {
+        "top": 425.645751953125,
+        "bottom": 454.69775390625
+      },
+      "badgeOverlapsLabel": false
+    },
+    "modalMetrics": {
+      "left": 80,
+      "top": 72,
+      "width": 1120,
+      "height": 656,
+      "viewport": {
+        "w": 1280,
+        "h": 800
+      }
+    },
+    "errors": []
+  }
+]

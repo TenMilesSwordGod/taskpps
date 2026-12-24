@@ -1,9 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { ReactFlowProvider } from '@xyflow/react';
 import { renderWithProvider } from './test-utils';
 import EditorTaskNode from '../nodes/EditorTaskNode';
 import EditorPostChildNode from '../nodes/EditorPostChildNode';
+import { NodeHoverCardSuppressCtx } from '../nodes/NodeHoverCardContext';
 
 /**
  * v24 (2026-12-22，用户反馈):
@@ -115,6 +117,31 @@ describe('节点悬浮信息卡（v24）', () => {
     expect(within(card).getByText(command)).toBeInTheDocument();
     expect(within(card).getByText('失败时')).toBeInTheDocument();
     expect(within(card).getByText('执行命令')).toBeInTheDocument();
+  });
+
+  it('日志弹窗等覆盖层打开时抑制悬浮卡并收起已显示的卡', async () => {
+    const user = userEvent.setup();
+    const tree = (suppressed: boolean) => (
+      <NodeHoverCardSuppressCtx.Provider value={suppressed}>
+        <EditorTaskNode
+          data={{
+            task: { name: 'compile', command: 'echo compile', env: {}, retry: 0, depends_on: [] },
+            taskType: 'command',
+          }}
+        />
+      </NodeHoverCardSuppressCtx.Provider>
+    );
+    const { container, rerender } = renderWithProvider(tree(false));
+    const root = container.querySelector('[data-testid="workflow-node"]') as HTMLElement;
+    await user.hover(root);
+    await waitFor(() => expect(screen.getByTestId('node-hover-card')).toBeInTheDocument());
+
+    rerender(
+      <ReactFlowProvider>
+        {tree(true)}
+      </ReactFlowProvider>,
+    );
+    await waitFor(() => expect(screen.queryByTestId('node-hover-card')).toBeNull());
   });
 
   it('steps 悬浮卡展示每步的目录与环境变量摘要，而不只是 run', async () => {

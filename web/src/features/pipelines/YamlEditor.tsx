@@ -216,6 +216,9 @@ const YamlEditor = forwardRef<YamlEditorRef, YamlEditorProps>(function YamlEdito
   const editorRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
+  // 2026-12：运行中只读锁会在页面不卸载的情况下切换 readOnly，需要能动态重配 Compartment；
+  // 旧实现只在创建 EditorState 时写一次，锁定/解锁不会生效。
+  const readOnlyCompartmentRef = useRef<Compartment | null>(null);
   // v8 (2026-12): React 19 类型要求 useRef 必须给初值；未定时为 undefined
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // v15 (2026-12-21): 记录 debounce 窗口内尚未提交给父组件的最新值，供 flushValue 同步冲刷。
@@ -313,6 +316,7 @@ const YamlEditor = forwardRef<YamlEditorRef, YamlEditorProps>(function YamlEdito
     if (!editorRef.current) return;
 
     const readOnlyCompartment = new Compartment();
+    readOnlyCompartmentRef.current = readOnlyCompartment;
     // v8 (2026-12): darkTheme facet 切换 compartment（初始值按当前 <html> 主题）
     const themeCompartment = new Compartment();
 
@@ -383,7 +387,12 @@ const YamlEditor = forwardRef<YamlEditorRef, YamlEditorProps>(function YamlEdito
           indentWithTab,
           { key: 'Mod-s', run: () => { saveRef.current(); return true; } },
         ]),
-        readOnlyCompartment.of(EditorState.readOnly.of(readOnly)),
+        // 2026-12：除事务层 readOnly 外同时关闭 EditorView.editable，
+        // 让 DOM 的 contenteditable 也变成 false，屏幕阅读器/自动化不会把它当成可输入区域。
+        readOnlyCompartment.of([
+          EditorState.readOnly.of(readOnly),
+          EditorView.editable.of(!readOnly),
+        ]),
         updateListener,
         EditorView.lineWrapping,
       ],
@@ -418,6 +427,19 @@ const YamlEditor = forwardRef<YamlEditorRef, YamlEditorProps>(function YamlEdito
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // 运行开始/结束（或 YAML 从非法恢复合法）时动态切换编辑器只读，保留撤销历史与光标。
+  useEffect(() => {
+    const view = viewRef.current;
+    const compartment = readOnlyCompartmentRef.current;
+    if (!view || !compartment) return;
+    view.dispatch({
+      effects: compartment.reconfigure([
+        EditorState.readOnly.of(readOnly),
+        EditorView.editable.of(!readOnly),
+      ]),
+    });
+  }, [readOnly]);
 
   // 外部 value 变化时同步到编辑器（仅当内容不同时）
   useEffect(() => {

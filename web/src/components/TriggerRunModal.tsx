@@ -11,6 +11,7 @@ import { FormDialog } from '@/components/app/form-dialog'
 import { FormField } from '@/components/form/form-field'
 import { Input } from '@/components/ui/input'
 import { PageLoader } from '@/components/app/page-loader'
+import { pipelineDetailUrl } from '@/features/pipelines/pipelinePaths'
 
 interface TriggerRunModalProps {
   open: boolean
@@ -29,7 +30,8 @@ interface TriggerRunModalProps {
  *   避免两套参数的默认值/覆盖语义分叉；
  * - 弹窗表单用 FormDialog（统一标题/描述/关闭拦截/pending），提交失败保留弹窗并 toast 错误；
  * - 无默认 definition_id 时显示必填输入框（FormField rules 校验），与旧行为一致；
- * - 运行创建成功后跳转运行详情，保持原导航语义。
+ * - 2026-12（用户要求）：运行创建成功后跳到被触发流水线自己的详情画布页，
+ *   由页面叠加显示最新执行状态；不再跳 /runs/:id。运行历史/rerun 的导航不受影响。
  */
 export default function TriggerRunModal({
   open,
@@ -75,7 +77,11 @@ export default function TriggerRunModal({
       })
       toast.success('运行已创建')
       onClose()
-      navigate(`/runs/${result.id}`)
+      // 优先用后端返回的真实坐标：运行历史页的触发弹窗没有 defaultProjectId，
+      // 且用户输入 definition_id 后也只有创建结果能可靠给出项目归属。
+      const targetProjectId = result.project_id ?? defaultProjectId ?? null
+      const targetDefinitionId = result.definition_id || definitionId
+      navigate(pipelineDetailUrl(targetProjectId, targetDefinitionId))
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : '创建运行失败'
       setSubmitError(message)

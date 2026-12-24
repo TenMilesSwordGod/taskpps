@@ -7,8 +7,10 @@ import {
   Copy,
   Download,
   FileImage,
+  Loader2,
   Play,
   Save,
+  Terminal,
   TriangleAlert,
   X,
 } from 'lucide-react';
@@ -69,6 +71,9 @@ import { yamlToNodes } from './workflow/yamlToNodes';
 import type { EditorNodeData, EditorEdgeData } from './workflow/yamlToNodes';
 import type { Node, Edge } from '@xyflow/react';
 import { cn } from '@/lib/utils';
+import { usePipelineExecution } from './usePipelineExecution';
+import { buildRunNodeStates } from './executionRunStates';
+import ExecutionLogDialog from '@/features/runs/ExecutionLogDialog';
 
 // v2 (2026-07): issue #195 补充 — 非法 pipeline 无 definition_id
 // 通过 _file_/* 路由参数获取文件路径，从文件系统加载原始 YAML
@@ -146,6 +151,9 @@ export default function PipelineDetailPage() {
 
   const graphWrapperRef = useRef<HTMLDivElement>(null);
   const [triggerOpen, setTriggerOpen] = useState(false);
+  // 2026-12：运行日志居中弹窗（用户明确不要抽屉）；task filter 由节点小条预填、弹窗内可清除后切换。
+  const [logDialogOpen, setLogDialogOpen] = useState(false);
+  const [logTaskFilter, setLogTaskFilter] = useState<string | null>(null);
   // v8 (2026-12): 受控确认弹窗（替代 AntD Modal.confirm）
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
   // v8 (2026-12): 画布 YAML 错误横幅可手动关闭（对应旧 Alert closable）
@@ -240,6 +248,16 @@ export default function PipelineDetailPage() {
   const [propertyPanelVisible, setPropertyPanelVisible] = useState(false);
   const [editingNode, setEditingNode] = useState<Node<EditorNodeData> | null>(null);
   const workflowEditorRef = useRef<WorkflowEditorRef>(null);
+
+  // 2026-12：流水线详情页叠加「最新一次执行」状态。运行中只读锁以后端是否存在活跃 run 为准，
+  // 包括 Cron / API / 其他页面触发的运行；页面空闲时通过 5s 轮询发现外部触发。
+  const execution = usePipelineExecution({
+    projectId: apiProjectId,
+    definitionId: isFileMode ? undefined : definitionId,
+    enabled: !isFileMode,
+    logOpen: logDialogOpen,
+  });
+  const isRunLocked = !isFileMode && execution.hasActiveRun;
   // 进入编辑模式时是否已用 yamlToNodes(pipeline) 初始化过 editNodes/editEdges。
   // 用 ref 防重入：避免后续 render 因 pipeline 引用变化而覆盖用户在画布上的编辑结果。
   // v16 (2026-12-21): 画布改为在进入编辑模式 / YAML 合法解析 / 面板开合时显式同步并重挂，
@@ -265,6 +283,8 @@ export default function PipelineDetailPage() {
    * 处于 dirty，则先报错阻止保存旧内容。
    */
   const handleSave = useCallback((contentOverride?: string) => {
+    // 2026-12：运行中只读锁（页面/快捷键/YAML 保存共用此入口，统一拦截）
+    if (isRunLocked) return;
     // v7 (2026-08): 请求进行中忽略重复触发（Ctrl+S 不受按钮 loading 限制）
     if (saving) return;
     // v16: 画布序列化失败（如无法映射的连线）且仍在画布 dirty 状态时，拒绝静默保存旧草稿
@@ -309,7 +329,7 @@ export default function PipelineDetailPage() {
         onError: (err: Error) => toast.error(`保存失败: ${err.message}`),
       });
     }
-  }, [saving, isFileMode, editorDirty, yamlPanelOpen, yamlText, yamlSourceKey, actualFilePath, definitionId, saveByFileMutation, saveByIdMutation]);
+  }, [isRunLocked, saving, isFileMode, editorDirty, yamlPanelOpen, yamlText, yamlSourceKey, actualFilePath, definitionId, saveByFileMutation, saveByIdMutation]);
 
   /**
    * v16 (2026-12-21，用户反馈「就不能一边看画布 一边编辑渲染吗？」):
@@ -377,9 +397,11 @@ export default function PipelineDetailPage() {
    * 避免还在用旧宽度计算居中的视口导致节点被裁切。
    */
   const handleToggleNodePalette = useCallback(() => {
+    // 运行中只读：不打开节点面板，避免用户误以为可以拖入新节点
+    if (isRunLocked) return;
     setNodePaletteOpen((open) => !open);
     setCanvasRevision((v) => v + 1);
-  }, []);
+  }, [isRunLocked]);
 
   // v2 (2026-07): 未保存修改的离开守卫
   // v5 (2026-09, issue #216): 守卫范围从「仅编辑模式」扩展到「编辑模式或查看模式 YAML 编辑器」；
@@ -437,25 +459,29 @@ export default function PipelineDetailPage() {
 
   // v13: 打开节点三栏详情（NDV）—— 选中并把最新节点数据交给 PropertyPanel
   const handleEditorNodeOpenDetails = useCallback((nodeId: string) => {
+    // 运行中只读：不允许打开可编辑属性面板（仍可通过节点状态小条查看日志）
+    if (isRunLocked) return;
     setSelectedTaskId(nodeId);
     const node = editNodes.find((n) => n.id === nodeId);
     if (node) {
       setEditingNode(node);
       setPropertyPanelVisible(true);
     }
-  }, [editNodes]);
+  }, [editNodes, isRunLocked]);
 
   // 编辑器节点属性保存
   // v4 (2026-07): 同步画布内部状态，否则属性面板改名后画布节点文字不变
   const handlePropertySave = useCallback((updatedNode: Node<EditorNodeData>) => {
+    if (isRunLocked) return;
     workflowEditorRef.current?.updateNode(updatedNode);
     setEditNodes(prev => prev.map(n => n.id === updatedNode.id ? updatedNode : n));
-  }, []);
+  }, [isRunLocked]);
 
   // 2026-12-23：属性弹窗同时可能增删上下游依赖，节点与连线必须一次性写回画布，
   // 再由 WorkflowEditor 的 onGraphChange 序列化为 YAML，保证「所见即所跑」。
   const handlePropertySaveGraph = useCallback(
     (updatedNodes: Node<EditorNodeData>[], updatedEdges: Edge<EditorEdgeData>[]) => {
+      if (isRunLocked) return;
       if (workflowEditorRef.current) {
         workflowEditorRef.current.updateGraph(updatedNodes, updatedEdges);
       } else {
@@ -463,14 +489,15 @@ export default function PipelineDetailPage() {
         setEditEdges(updatedEdges);
       }
     },
-    [],
+    [isRunLocked],
   );
 
   // 编辑器节点删除
   // v4 (2026-07): 委托给 WorkflowEditor 的 handleDeleteNode（单数据源）
   const handlePropertyDelete = useCallback((nodeId: string) => {
+    if (isRunLocked) return;
     workflowEditorRef.current?.deleteNode(nodeId);
-  }, []);
+  }, [isRunLocked]);
 
   // graph 变化回调
   // v16 (2026-12-21，用户反馈「就不能一边看画布 一边编辑渲染吗？」):
@@ -621,6 +648,22 @@ export default function PipelineDetailPage() {
     [editedPipeline, pipeline],
   );
 
+  // 2026-12：把最新 run 的 task 状态映射到画布节点（Task + SubPipeline 汇总）。
+  // 用 displayPipeline 而不是仅用运行快照，使运行结束后的 YAML 编辑仍能按任务名匹配；
+  // 匹配不到的新节点不显示状态小条。
+  const nodeRunStates = useMemo(
+    () => buildRunNodeStates(execution.run, displayPipeline),
+    [execution.run, displayPipeline],
+  );
+
+  // 运行中只读锁生效时，收起属性编辑面板与节点面板；不触碰 YAML/画布草稿（仍保留在状态里，解锁后继续编辑）。
+  useEffect(() => {
+    if (!isRunLocked) return;
+    setPropertyPanelVisible(false);
+    setEditingNode(null);
+    setNodePaletteOpen(false);
+  }, [isRunLocked]);
+
   // v12 (2026-12): 列表行匹配 + 详情元信息聚合。
   // 为什么放在 displayPipeline 之后：YAML 编辑时的未保存内容也应实时反映任务/子流水线计数。
   const metaRow = useMemo(() => {
@@ -719,12 +762,20 @@ export default function PipelineDetailPage() {
   // v15 (2026-12-21): 守卫覆盖画布与 YAML 两份草稿（state 标记，兼容画布已卸载的 YAML 工作区）
   // v17 (2026-12-21，直接编辑): 始终检查画布/YAML 未保存草稿，避免用户误以为运行包含未保存改动
   const handleTriggerRun = useCallback(() => {
+    // 2026-12：运行中禁用触发，避免连续创建导致页面展示的最新 run 频繁变化
+    if (isRunLocked) return;
     if (editorDirty || yamlDirty || workflowEditorRef.current?.isDirty) {
       setPendingConfirm('trigger-with-dirty');
       return;
     }
     setTriggerOpen(true);
-  }, [editorDirty, yamlDirty]);
+  }, [editorDirty, yamlDirty, isRunLocked]);
+
+  // 打开运行日志居中大弹窗：taskName 有值时按该节点筛选（来自节点状态小条），否则查看全部任务。
+  const openRunLog = useCallback((taskName?: string) => {
+    setLogTaskFilter(taskName ?? null);
+    setLogDialogOpen(true);
+  }, []);
 
   // 加载状态
   const isLoading = isFileMode ? fileLoading : pipelineLoading;
@@ -873,6 +924,11 @@ export default function PipelineDetailPage() {
           onRun={handleTriggerRun}
           // v16: 非法 YAML 时画布保持上次有效渲染但禁止编辑，防止画布改动覆盖未修复的 YAML 草稿
           readOnly={!!yamlError}
+          // 2026-12：运行中只读锁；与查看模式分离，不重建画布、不丢未保存草稿
+          locked={isRunLocked}
+          runStates={nodeRunStates}
+          onOpenRunLog={openRunLog}
+          suppressHoverCards={logDialogOpen}
         />
       </div>
     </div>
@@ -906,6 +962,7 @@ export default function PipelineDetailPage() {
           showSaveButton={false}
           variableHover={variableHover}
           fileLabel={meta.filePath}
+          readOnly={isRunLocked}
         />
       </Suspense>
     </Card>
@@ -972,7 +1029,7 @@ export default function PipelineDetailPage() {
                       {yamlPanelOpen ? '隐藏 YAML 编辑器' : '显示 YAML 编辑器'}
                     </TooltipContent>
                   </Tooltip>
-                  {!yamlPanelOpen && !yamlError && (
+                  {!yamlPanelOpen && !yamlError && !isRunLocked && (
                     <Tooltip>
                       <TooltipTrigger asChild>
                         <Button
@@ -998,7 +1055,7 @@ export default function PipelineDetailPage() {
                       <SubmitButton
                         type="button"
                         pending={saving}
-                        disabled={!hasUnsavedChanges}
+                        disabled={!hasUnsavedChanges || isRunLocked}
                         onClick={() => handleSave()}
                       >
                         {!saving && <Save data-icon="inline-start" aria-hidden="true" />}
@@ -1066,11 +1123,31 @@ export default function PipelineDetailPage() {
                 </DropdownMenu>
               )}
               {!isFileMode && (
+                // 2026-12：整体运行日志入口（居中大弹窗）；节点小条的 log 也打开同一个弹窗，
+                // 只是预筛选到对应 task。没有执行记录时不显示，避免出现一个空日志入口。
+                execution.latestRunId ? (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        onClick={() => openRunLog()}
+                      >
+                        <Terminal data-icon="inline-start" aria-hidden="true" />
+                        运行日志
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent side="bottom">查看最近一次执行的全部日志</TooltipContent>
+                  </Tooltip>
+                ) : null
+              )}
+              {!isFileMode && (
                 <Button
                   type="button"
                   // v6 (2026-08): critique P2 — 高风险时机守卫：编辑模式有未保存修改时，
                   // 运行的将是服务器上已保存的旧版本，须让用户显式确认而非静默执行
                   onClick={handleTriggerRun}
+                  disabled={isRunLocked}
                 >
                   <Play data-icon="inline-start" aria-hidden="true" />
                   触发运行
@@ -1125,6 +1202,18 @@ export default function PipelineDetailPage() {
               <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-current" />
               {meta.validationFailed ? 'YAML 校验失败' : 'YAML 校验通过'}
             </span>
+            {isRunLocked ? (
+              <>
+                <span aria-hidden="true" className="text-border">·</span>
+                <span role="status" className="inline-flex shrink-0 items-center gap-1.5 text-info">
+                  <Loader2
+                    className="size-3.5 animate-spin motion-reduce:animate-none"
+                    aria-hidden="true"
+                  />
+                  运行中，画布与 YAML 已锁定
+                </span>
+              </>
+            ) : null}
           </div>
       </header>
 
@@ -1186,7 +1275,7 @@ export default function PipelineDetailPage() {
             {/* v16: YAML 面板打开时隐藏节点面板，避免 1440/1280 下画布被挤窄；折叠后恢复
                 v23: 折叠 YAML 后不自动恢复节点面板（会把 84% 画布重新挤到 61%）；
                 改为页头「节点面板」按钮显式打开，默认仍是整宽画布。 */}
-            {!yamlPanelOpen && !yamlError && nodePaletteOpen && <NodePalette />}
+            {!yamlPanelOpen && !yamlError && nodePaletteOpen && !isRunLocked && <NodePalette />}
             {/* v10.2 (Impeccable nested-cards)：编辑画布同样是工作台表面（无卡片外框），节点/组框不再嵌套卡片。
                 v16 (2026-12-21): 并排时用官方 Resizable 分栏（默认画布 68% / YAML 32%，可拖拽调整），
                 而不是固定百分比 + 节点面板/帮助面板同时占位导致画布被压到不可用。
@@ -1254,7 +1343,27 @@ export default function PipelineDetailPage() {
           open={triggerOpen}
           onClose={() => setTriggerOpen(false)}
           defaultDefinitionId={definitionId}
+          defaultProjectId={apiProjectId}
           pipelineData={pipeline!}
+        />
+      )}
+
+      {/* 2026-12：运行日志居中大弹窗（节点小条 / 顶部「运行日志」共用） */}
+      {!isFileMode && (
+        <ExecutionLogDialog
+          open={logDialogOpen}
+          onOpenChange={(open) => {
+            setLogDialogOpen(open);
+            if (!open) setLogTaskFilter(null);
+          }}
+          run={execution.run}
+          logs={execution.logs}
+          connected={execution.connected}
+          streamState={execution.streamState}
+          runActive={execution.runActive}
+          selectedTaskId={logTaskFilter}
+          onSelectedTaskIdChange={setLogTaskFilter}
+          onClearLogs={execution.clearLogs}
         />
       )}
 

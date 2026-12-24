@@ -9,6 +9,9 @@ import { NodeTile } from './NodeTile';
 import { WorkflowNodeHoverCard } from './NodeHoverCard';
 import { buildTaskHoverInfo } from '../nodeHover';
 import { WORKFLOW_TILE } from '../nodeMetrics';
+import { useNodeRunState } from '../RunStatusContext';
+import { useWorkflowActions } from '../WorkflowActionsContext';
+import { NodeRunBadge } from './NodeRunBadge';
 
 interface EditorTaskNodeData {
   task?: TaskYAML;
@@ -63,6 +66,8 @@ function TaskHandles({ readOnly, collapsed = false }: { readOnly: boolean; colla
 function EditorTaskNode({ data, selected }: { data: EditorTaskNodeData; selected?: boolean }) {
   const readOnly = useReadOnly();
   const nodeId = useNodeId();
+  const runState = useNodeRunState(nodeId);
+  const actions = useWorkflowActions();
   const task = data.task;
   const taskName = task?.name || 'Task';
   const taskType = data.taskType || inferTaskType(task);
@@ -104,6 +109,14 @@ function EditorTaskNode({ data, selected }: { data: EditorTaskNodeData; selected
         <span className="min-w-0 flex-1 truncate text-[13px] font-semibold leading-[18px] text-foreground">
           {taskName}
         </span>
+        {runState ? (
+          <NodeRunBadge
+            state={runState}
+            interactive
+            onOpenLog={actions.openRunLog}
+            className="shrink-0"
+          />
+        ) : null}
       </div>
     );
     return hoverInfo ? (
@@ -125,6 +138,12 @@ function EditorTaskNode({ data, selected }: { data: EditorTaskNodeData; selected
       selected={selected}
       handles={<TaskHandles readOnly={readOnly} />}
       allowAddNext
+      runBadge={
+        runState ? (
+          <NodeRunBadge state={runState} interactive onOpenLog={actions.openRunLog} />
+        ) : undefined
+      }
+      runStatus={runState?.status}
       attrs={{ 'data-task-type': taskType, 'data-collapsed': 'false' }}
       badge={
         whenText ? (

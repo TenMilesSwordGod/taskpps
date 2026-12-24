@@ -231,6 +231,28 @@
   to { opacity: 1; }
 }
 
+/* 节点运行中动效（v2 2026-12-24，用户反馈画风不搭）：
+ * 去掉独立外圈 + 蓝色粗边 + 蓝色文字的多重强调，只在卡片自身加一层低透明 outline 呼吸；
+ * 呼吸仅改 outline-color，不改尺寸/位置，也不与选中环（box-shadow ring）抢占。
+ * reduced-motion 下停用动画但保留静态 outline，仍能一眼识别运行中节点。 */
+@keyframes workflow-running-outline {
+  0%, 100% { outline-color: color-mix(in oklch, var(--info) 14%, transparent); }
+  50% { outline-color: color-mix(in oklch, var(--info) 30%, transparent); }
+}
+
+.workflow-canvas .workflow-node-card--running {
+  outline: 3px solid color-mix(in oklch, var(--info) 16%, transparent);
+  outline-offset: 2px;
+  animation: workflow-running-outline 1.8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workflow-canvas .workflow-node-card--running {
+    animation: none;
+    outline-color: color-mix(in oklch, var(--info) 16%, transparent);
+  }
+}
+
 /* 连线：n8n 参考为圆滑曲线 + 小箭头；hover/选中时加深/变蓝
  * v22 (2026-12-22，用户反馈连线也不好看): 对齐 n8n CanvasEdge.vue：
  * - 主连接统一实线（n8n 仅非主连接才使用 5,6 虚线；本应用所有边都是主流程连接）；

@@ -1,0 +1,116 @@
+[
+  {
+    "step": "locked-while-running",
+    "editable": "false"
+  },
+  {
+    "step": "live-badges",
+    "liveBadges": [
+      {
+        "status": "running",
+        "text": "运行中1.5s"
+      },
+      {
+        "status": "pending",
+        "text": "排队"
+      },
+      {
+        "status": "pending",
+        "text": "排队"
+      },
+      {
+        "status": "running",
+        "text": "运行中1.5s日志"
+      },
+      {
+        "status": "pending",
+        "text": "排队日志"
+      },
+      {
+        "status": "pending",
+        "text": "排队日志"
+      },
+      {
+        "status": "pending",
+        "text": "排队日志"
+      },
+      {
+        "status": "pending",
+        "text": "排队日志"
+      },
+      {
+        "status": "pending",
+        "text": "排队日志"
+      },
+      {
+        "status": "pending",
+        "text": "排队日志"
+      }
+    ]
+  },
+  {
+    "step": "finished-badges",
+    "finishedBadges": [
+      {
+        "status": "success",
+        "text": "成功5.1s"
+      },
+      {
+        "status": "success",
+        "text": "成功10s"
+      },
+      {
+        "status": "success",
+        "text": "成功2.0s"
+      },
+      {
+        "status": "success",
+        "text": "成功3.0s日志"
+      },
+      {
+        "status": "success",
+        "text": "成功2.0s日志"
+      },
+      {
+        "status": "success",
+        "text": "成功4.0s日志"
+      },
+      {
+        "status": "success",
+        "text": "成功6.1s日志"
+      },
+      {
+        "status": "success",
+        "text": "成功2.1s日志"
+      },
+      {
+        "status": "success",
+        "text": "成功2.0s日志"
+      },
+      {
+        "status": "skipped",
+        "text": "跳过日志"
+      }
+    ]
+  },
+  {
+    "step": "node-log",
+    "text": "运行日志\n\n执行状态演示\nresilient_bear\n成功\n耗时 00:17\n\nbuild.compile\nERROR (0)\nWARN (0)\nINFO (48)\nDEBUG (0)\n清空\n导出\n任务名\n日志已加载完成\n11 / 66 行\nLOG\n[build.compile]\n[VERSION] executor=v4-direct python=3.14.2 time=2026-12-23T16:21:58.234980+00:00\nINFO\n[build.compile]\n[INFO] Command length: 54 chars\nINFO\n[build.compile]\n[IN"
+  },
+  {
+    "step": "all-log",
+    "text": "运行日志\n\n执行状态演示\nresilient_bear\n成功\n耗时 00:17\n\n按任务过滤\nERROR (0)\nWARN (0)\nINFO (48)\nDEBUG (0)\n清空\n导出\n任务名\n日志已加载完成\n66 / 66 行\nINFO\n[build.unit-test]\n[INFO] Process started, PID: 199\nLOG\n[build.unit-test]\n[unit-test] start\nLOG\n[build.unit-test]\n[unit-test] done\nINFO\n[build.unit-test]\n[INFO] Exit code: 0\nLOG\n[build.package]\n[VERSION] executor=v4-direct python=3.14.2 time=2026-12-23T16:22:02.311774+00:00\nINFO\n[b"
+  },
+  {
+    "step": "list-trigger-url",
+    "url": "http://127.0.0.1:5174/projects/80496e54d6da/pipelines/5023c9a6c7bd"
+  },
+  {
+    "step": "console-errors-light",
+    "errors": []
+  },
+  {
+    "step": "console-errors-dark",
+    "errors": []
+  }
+]

@@ -1,0 +1,20 @@
+[
+  {
+    "reducedMotion": "no-preference",
+    "metrics": {
+      "cardAnimation": "workflow-running-outline",
+      "cardOutline": "solid",
+      "cardOutlineColor": "oklab(0.562905 -0.0462417 -0.187701 / 0.245009)",
+      "spinnerAnimation": "spin"
+    }
+  },
+  {
+    "reducedMotion": "reduce",
+    "metrics": {
+      "cardAnimation": "none",
+      "cardOutline": "solid",
+      "cardOutlineColor": "oklch(0.562905 0.193313 256.16 / 0.16)",
+      "spinnerAnimation": "none"
+    }
+  }
+]

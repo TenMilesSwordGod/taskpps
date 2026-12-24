@@ -25,6 +25,9 @@ export interface RunListParams {
   pipeline?: string;
   status?: string;
   project_id?: string;
+  definition_id?: string;
+  /** 仅返回活跃运行（pending / running），用于流水线详情页的只读锁 */
+  active?: boolean;
   limit?: number;
   offset?: number;
   search?: string;
@@ -37,10 +40,12 @@ export function useRuns(params?: RunListParams) {
   return useQuery<RunListResponse>({
     queryKey: ['runs', params],
     queryFn: async () => {
-      const cleanParams: Record<string, string | number> = {};
+      const cleanParams: Record<string, string | number | boolean> = {};
       if (params?.pipeline) cleanParams.pipeline = params.pipeline;
       if (params?.status) cleanParams.status = params.status;
       if (params?.project_id) cleanParams.project_id = params.project_id;
+      if (params?.definition_id) cleanParams.definition_id = params.definition_id;
+      if (params?.active) cleanParams.active = true;
       if (params?.limit) cleanParams.limit = params.limit;
       // offset=0 也要显式传给后端，方便日志/调试确认分页位置
       if (params?.offset !== undefined) cleanParams.offset = params.offset;
@@ -56,6 +61,47 @@ export function useRuns(params?: RunListParams) {
       );
       return hasActive ? 3000 : false;
     },
+  });
+}
+
+/**
+ * 最新一次运行摘要（2026-12 新增）
+ *
+ * 为什么单独包一层：流水线详情页需要在空闲时也能发现外部触发（Cron / API / 其他页面），
+ * 因此按 5s 轮询 limit=1 的轻量摘要；queryKey 仍以 ['runs'] 开头，
+ * 触发成功后 useCreateRun 失效 ['runs'] 会连带刷新这里，不需要额外的缓存协调。
+ */
+export function useLatestRun(projectId: string | null | undefined, definitionId: string | undefined) {
+  return useQuery<RunListResponse>({
+    queryKey: ['runs', 'latest', projectId ?? null, definitionId ?? null],
+    queryFn: async () => {
+      const params: Record<string, string | number> = { definition_id: definitionId!, limit: 1 };
+      if (projectId) params.project_id = projectId;
+      const res = await apiClient.get('/api/runs/', { params });
+      return res.data;
+    },
+    enabled: !!definitionId,
+    // 轮询发现外部触发；页面存在活跃 run 时由 useRun/SSE 提供更快更新，这里 5s 足够发现锁状态。
+    refetchInterval: 5000,
+  });
+}
+
+/** 该流水线是否存在活跃 run（pending / running），决定画布与 YAML 的只读锁。 */
+export function useActiveRun(projectId: string | null | undefined, definitionId: string | undefined) {
+  return useQuery<RunListResponse>({
+    queryKey: ['runs', 'active', projectId ?? null, definitionId ?? null],
+    queryFn: async () => {
+      const params: Record<string, string | number | boolean> = {
+        definition_id: definitionId!,
+        active: true,
+        limit: 1,
+      };
+      if (projectId) params.project_id = projectId;
+      const res = await apiClient.get('/api/runs/', { params });
+      return res.data;
+    },
+    enabled: !!definitionId,
+    refetchInterval: 5000,
   });
 }
 
@@ -108,7 +154,14 @@ export function useCreateRun() {
   return useMutation({
     mutationFn: async (body: { definition_id: string; params?: Record<string, unknown>; project_id?: string | null }) => {
       const res = await apiClient.post('/api/runs/', body);
-      return res.data as { id: string; pipeline_name: string; status: string };
+      return res.data as {
+        id: string;
+        pipeline_name: string;
+        status: string;
+        // 2026-12：触发后统一跳转流水线详情页；无项目上下文的触发弹窗依赖这两个坐标。
+        project_id?: string | null;
+        definition_id?: string;
+      };
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['runs'] });

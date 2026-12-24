@@ -4,6 +4,7 @@ import {
   folderUrl,
   normalizeProjectId,
   parseFolderSplat,
+  pipelineDetailUrl,
   pipelineUrl,
   projectUrl,
 } from './pipelinePaths'
@@ -18,6 +19,8 @@ describe('pipelinePaths', () => {
   })
 
   it('流水线详情保持既有定义 id 路由，非法 YAML 走文件模式', () => {
+    expect(pipelineDetailUrl('p1', 'def-1')).toBe('/projects/p1/pipelines/def-1')
+    expect(pipelineDetailUrl(null, 'def-1')).toBe(`/projects/${DEFAULT_PROJECT_SLUG}/pipelines/def-1`)
     expect(pipelineUrl('p1', { id: 'def-1', file: 'deploy.yaml', valid: true })).toBe(
       '/projects/p1/pipelines/def-1',
     )

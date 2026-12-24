@@ -34,6 +34,13 @@ import type { PipelineDetail } from '@/types'
 const mockGet = vi.fn()
 const mockPut = vi.fn()
 
+// 2026-12：详情页新增最新执行/活跃 run 查询；本文件测 YAML 保存链路，隔离运行接口
+vi.mock('@/api/runs', () => ({
+  useLatestRun: () => ({ data: { items: [], total: 0 }, isLoading: false }),
+  useActiveRun: () => ({ data: { items: [], total: 0 }, isLoading: false }),
+  useRun: () => ({ data: undefined, isLoading: false }),
+}))
+
 vi.mock('@/api/client', () => ({
   default: {
     get: (...args: unknown[]) => mockGet(...args),
